@@ -187,12 +187,7 @@ pub(super) fn write_domains(
             };
             let field_type = to_native(&CODE_TYPES, &code_type);
             // Existing definitions are shared between layers; reject conflicts upstream.
-            if ds
-                .field_domains()
-                .map_err(|_| invalid())?
-                .iter()
-                .any(|d| d.name == name)
-            {
+            if ds.field_domain(&name).map_err(|_| invalid())?.is_some() {
                 continue;
             }
             let _written = ds

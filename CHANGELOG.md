@@ -6,6 +6,7 @@
 - Codec validati e chiavi qualificate nella tabella delle proprieta. Le perdite residue usano i codici enumerati `native_domain_not_transported`, `native_subtype_not_transported` e `native_alias_not_transported`; i metadati consegnati non sono perdite.
 - Scrittura FileGDB dei domini e degli alias tramite GDAL; sottotipi non scrivibili tramite API GDAL e metadati non supportati dal writer GeoPackage dichiarati con i nuovi codici.
 - Fixture GDAL indipendente con nomi non ASCII e prove Rust/SDK. Le misure fuzz FileGDB devono essere rifatte al congelamento della 10.1.0.
+- Lettura dei domini su GDAL 3.4 (minimo del fork): i nomi vengono dalle definizioni dei campi dei layer, perche' l'enumerazione nativa dei domini esiste solo da GDAL 3.5. Limite dichiarato: su GDAL 3.4 un dominio che nessun campo usa non viene elencato ne' contato in `native_domain_not_transported`; da GDAL 3.5 il conteggio e' completo. La scrittura controlla l'esistenza di un dominio per nome su ogni versione.
 
 ## 10.0.0 - 2026-11-18
 

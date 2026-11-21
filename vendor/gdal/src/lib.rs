@@ -112,7 +112,7 @@ pub mod domains {
     //! Owned snapshots of GDAL field domains. Borrowed C handles never escape.
     use crate::{
         errors::{GdalError, Result},
-        utils::{_string, _string_array},
+        utils::_string,
         Dataset,
     };
     use std::ffi::CString;
@@ -243,109 +243,139 @@ pub mod domains {
             }
             Ok(result)
         }
-        /// GDAL 3.3 API; the fork's minimum GDAL version is 3.4.
-        pub fn field_domains(&self) -> Result<Vec<FieldDomain>> {
+        /// The names of the field domains of the dataset.
+        ///
+        /// GDAL >= 3.5 enumerates every domain of the dataset
+        /// (`GDALDatasetGetFieldDomainNames`).
+        #[cfg(any(major_ge_4, all(major_is_3, minor_ge_5)))]
+        pub fn field_domain_names(&self) -> Result<Vec<String>> {
             let names = unsafe {
                 gdal_sys::GDALDatasetGetFieldDomainNames(self.c_dataset(), std::ptr::null_mut())
             };
             if names.is_null() {
                 return Ok(Vec::new());
             }
-            let owned = _string_array(names);
+            let owned = crate::utils::_string_array(names);
             unsafe { gdal_sys::CSLDestroy(names) };
-            owned
+            Ok(owned)
+        }
+
+        /// The names of the field domains of the dataset.
+        ///
+        /// GDAL 3.4 (the fork's minimum) has no call that enumerates the
+        /// domains: the names come from the field definitions of the layers,
+        /// deduplicated in order of first appearance. Declared limit: a domain
+        /// that no field references is not listed on GDAL < 3.5.
+        #[cfg(not(any(major_ge_4, all(major_is_3, minor_ge_5))))]
+        pub fn field_domain_names(&self) -> Result<Vec<String>> {
+            use crate::vector::LayerAccess;
+            let mut names: Vec<String> = Vec::new();
+            for layer in self.layers() {
+                for field in layer.defn().fields() {
+                    let name = field.domain_name();
+                    if !name.is_empty() && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            Ok(names)
+        }
+
+        /// Every field domain of the dataset (see [`Self::field_domain_names`]
+        /// for what "every" means on GDAL < 3.5).
+        pub fn field_domains(&self) -> Result<Vec<FieldDomain>> {
+            self.field_domain_names()?
                 .into_iter()
-                .map(|name| {
-                    let c_name = CString::new(name.as_str())?;
-                    let handle = unsafe {
-                        gdal_sys::GDALDatasetGetFieldDomain(self.c_dataset(), c_name.as_ptr())
-                    };
-                    if handle.is_null() {
+                .map(|name| self.field_domain(&name)?.ok_or_else(invalid))
+                .collect()
+        }
+
+        /// One field domain by name, `None` when the dataset has none with
+        /// that name (GDAL 3.3 API, available on every supported version).
+        pub fn field_domain(&self, name: &str) -> Result<Option<FieldDomain>> {
+            let name = name.to_owned();
+            let c_name = CString::new(name.as_str())?;
+            let handle =
+                unsafe { gdal_sys::GDALDatasetGetFieldDomain(self.c_dataset(), c_name.as_ptr()) };
+            if handle.is_null() {
+                return Ok(None);
+            }
+            let field_type = unsafe { gdal_sys::OGR_FldDomain_GetFieldType(handle) };
+            let field_subtype = unsafe { gdal_sys::OGR_FldDomain_GetFieldSubType(handle) };
+            let split_policy = unsafe { gdal_sys::OGR_FldDomain_GetSplitPolicy(handle) };
+            let merge_policy = unsafe { gdal_sys::OGR_FldDomain_GetMergePolicy(handle) };
+            let description = _string(unsafe { gdal_sys::OGR_FldDomain_GetDescription(handle) })
+                .filter(|value| !value.is_empty());
+            let kind = unsafe { gdal_sys::OGR_FldDomain_GetDomainType(handle) };
+            let values = match kind {
+                gdal_sys::OGRFieldDomainType::OFDT_CODED => {
+                    let entries = unsafe { gdal_sys::OGR_CodedFldDomain_GetEnumeration(handle) };
+                    if entries.is_null() {
                         return Err(invalid());
                     }
-                    let field_type = unsafe { gdal_sys::OGR_FldDomain_GetFieldType(handle) };
-                    let field_subtype = unsafe { gdal_sys::OGR_FldDomain_GetFieldSubType(handle) };
-                    let split_policy = unsafe { gdal_sys::OGR_FldDomain_GetSplitPolicy(handle) };
-                    let merge_policy = unsafe { gdal_sys::OGR_FldDomain_GetMergePolicy(handle) };
-                    let description = _string(unsafe { gdal_sys::OGR_FldDomain_GetDescription(handle) })
-                        .filter(|value| !value.is_empty());
-                    let kind = unsafe { gdal_sys::OGR_FldDomain_GetDomainType(handle) };
-                    let values = match kind {
-                        gdal_sys::OGRFieldDomainType::OFDT_CODED => {
-                            let entries =
-                                unsafe { gdal_sys::OGR_CodedFldDomain_GetEnumeration(handle) };
-                            if entries.is_null() {
-                                return Err(invalid());
-                            }
-                            let mut values = Vec::new();
-                            let mut index = 0;
-                            loop {
-                                let entry = unsafe { &*entries.add(index) };
-                                let Some(code) = _string(entry.pszCode) else {
-                                    break;
-                                };
-                                values.push((code, _string(entry.pszValue)));
-                                index += 1;
-                            }
-                            FieldDomainValues::Coded(values)
+                    let mut values = Vec::new();
+                    let mut index = 0;
+                    loop {
+                        let entry = unsafe { &*entries.add(index) };
+                        let Some(code) = _string(entry.pszCode) else {
+                            break;
+                        };
+                        values.push((code, _string(entry.pszValue)));
+                        index += 1;
+                    }
+                    FieldDomainValues::Coded(values)
+                }
+                gdal_sys::OGRFieldDomainType::OFDT_RANGE => {
+                    let mut min_inclusive = false;
+                    let mut max_inclusive = false;
+                    let min =
+                        unsafe { gdal_sys::OGR_RangeFldDomain_GetMin(handle, &mut min_inclusive) };
+                    let max =
+                        unsafe { gdal_sys::OGR_RangeFldDomain_GetMax(handle, &mut max_inclusive) };
+                    if min.is_null() || max.is_null() {
+                        return Err(invalid());
+                    }
+                    let scalar = |value: *const gdal_sys::OGRField| -> Result<String> {
+                        if unsafe {
+                            gdal_sys::OGR_RawField_IsUnset(value) != 0
+                                || gdal_sys::OGR_RawField_IsNull(value) != 0
+                        } {
+                            return Err(invalid());
                         }
-                        gdal_sys::OGRFieldDomainType::OFDT_RANGE => {
-                            let mut min_inclusive = false;
-                            let mut max_inclusive = false;
-                            let min = unsafe {
-                                gdal_sys::OGR_RangeFldDomain_GetMin(handle, &mut min_inclusive)
-                            };
-                            let max = unsafe {
-                                gdal_sys::OGR_RangeFldDomain_GetMax(handle, &mut max_inclusive)
-                            };
-                            if min.is_null() || max.is_null() {
-                                return Err(invalid());
-                            }
-                            let scalar = |value: *const gdal_sys::OGRField| -> Result<String> {
-                                if unsafe {
-                                    gdal_sys::OGR_RawField_IsUnset(value) != 0
-                                        || gdal_sys::OGR_RawField_IsNull(value) != 0
-                                } {
-                                    return Err(invalid());
+                        unsafe {
+                            match field_type {
+                                gdal_sys::OGRFieldType::OFTInteger => {
+                                    Ok((*value).Integer.to_string())
                                 }
-                                unsafe {
-                                    match field_type {
-                                        gdal_sys::OGRFieldType::OFTInteger => {
-                                            Ok((*value).Integer.to_string())
-                                        }
-                                        gdal_sys::OGRFieldType::OFTInteger64 => {
-                                            Ok((*value).Integer64.to_string())
-                                        }
-                                        gdal_sys::OGRFieldType::OFTReal => {
-                                            Ok((*value).Real.to_string())
-                                        }
-                                        _ => Err(invalid()),
-                                    }
+                                gdal_sys::OGRFieldType::OFTInteger64 => {
+                                    Ok((*value).Integer64.to_string())
                                 }
-                            };
-                            match (scalar(min), scalar(max)) {
-                                (Ok(min), Ok(max)) => FieldDomainValues::Range {
-                                    min,
-                                    max,
-                                    min_inclusive,
-                                    max_inclusive,
-                                },
-                                _ => FieldDomainValues::Unsupported,
+                                gdal_sys::OGRFieldType::OFTReal => Ok((*value).Real.to_string()),
+                                _ => Err(invalid()),
                             }
                         }
-                        _ => FieldDomainValues::Unsupported,
                     };
-                    Ok(FieldDomain {
-                        name,
-                        description,
-                        field_type,
-                        field_subtype,
-                        split_policy,
-                        merge_policy,
-                        values,
-                    })
-                })
-                .collect()
+                    match (scalar(min), scalar(max)) {
+                        (Ok(min), Ok(max)) => FieldDomainValues::Range {
+                            min,
+                            max,
+                            min_inclusive,
+                            max_inclusive,
+                        },
+                        _ => FieldDomainValues::Unsupported,
+                    }
+                }
+                _ => FieldDomainValues::Unsupported,
+            };
+            Ok(Some(FieldDomain {
+                name,
+                description,
+                field_type,
+                field_subtype,
+                split_policy,
+                merge_policy,
+                values,
+            }))
         }
     }
 }
