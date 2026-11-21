@@ -375,12 +375,12 @@
       "invariante": "La candidate corrente deve avere revisione congelata, artefatti identificati, qualifica, tag sulla candidate e decisione esplicita prima della pubblicazione.",
       "prova": {
         "tipo": "interna",
-        "funzione": "condizione_candidate_coerente",
+        "funzione": "verifica_release_pubblicata",
         "artefatto": "assurance/current-state.json"
       },
       "stato": "verified",
-      "sintesi": "Decisione del 21/11 registrata; quattro attestazioni correnti, 24 asset della bozza verificati e tag locale sulla candidate. Restano gate completo e pubblicazione con verifica successiva.",
-      "nota": "Decisione del 21/11 registrata; quattro attestazioni correnti, 24 asset della bozza verificati e tag locale sulla candidate. Restano gate completo e pubblicazione con verifica successiva."
+      "sintesi": "10.0.0 pubblicata e verificata (24/24 asset dopo la pubblicazione); la release resta candidate pubblicata, non ancora in archivio, come per 7.0.3, 8.0.0 e 9.0.0.",
+      "nota": "Come nei precedenti 1471ffb e #106: la prova ordinaria verifica la release pubblicata. Il permesso operativo e consumato; archivio e candidate iniziale 10.1.0 in un passo successivo."
     },
     {
       "id": "lotto.s10",

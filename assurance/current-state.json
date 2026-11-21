@@ -119,7 +119,7 @@
       "tag_sulla_candidate": true,
       "release_action_allowed": false,
       "release_blocking": false,
-      "stato": "attiva",
+      "stato": "pubblicata",
       "nota": "Pubblicata il 2026-11-21T16:06:05Z dalla bozza 453533887 immutata (solo PATCH draft=false): https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v10.0.0, tag annotato v10.0.0 sulla candidate e4c9762f. Verifica dopo la pubblicazione: 24/24 asset identici alla bozza verificata. Gate --release verde (36 invarianti, nessun blocco), concluso dopo la pubblicazione: deviazione dichiarata in checkpoint-e4c9762.json. release_authorized resta decisione storica; release_action_allowed consumato.",
       "revisione_candidate": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f",
       "assurance_entro_l_allowlist": true,
@@ -167,7 +167,8 @@
           "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
         }
       ],
-      "tag_revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
+      "tag_revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f",
+      "commit_di_assurance": "8d1391c66f3246c79cd6bce472a2db1d7015d4cd"
     }
   },
   "docset": {

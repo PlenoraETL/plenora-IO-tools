@@ -47,7 +47,7 @@ alla classificazione conservato in `archiviazione`.
 | capacità differite | 2 |
 | S9, qualificato su | `e4c9762` |
 | candidate, versione del manifesto | `10.0.0` |
-| candidate, stato | attiva |
+| candidate, stato | pubblicata |
 | candidate, revisione congelata | `e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f` |
 | candidate, versione del workspace | `10.0.0` |
 | candidate, artefatti congelati | 7 |
