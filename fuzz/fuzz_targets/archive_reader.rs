@@ -1,10 +1,12 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use plenora_io_core::{Source, ReadOptions, LimitiArchivio, elenca_archivio};
+use plenora_io_core::{elenca_archivio, LimitiArchivio, ReadOptions, Sorgente};
 use plenora_io_model::budget::PipelineBudget;
 fuzz_target!(|data: &[u8]| {
-    let src = Source::Bytes { nome: "fuzz.zip".into(), dati: data.into() };
-    let limits = LimitiArchivio { max_voci: 32, max_byte_decompressi: 262_144, max_rapporto: 64 };
+    let src = Sorgente::byte("fuzz.zip", data.to_vec());
+    let Ok(limits) = LimitiArchivio::nuovi(32, 262_144, 64) else {
+        return;
+    };
     if let Ok(entries) = elenca_archivio(&src, &limits) {
         if let Ok(bundle) = PipelineBudget::builder().build() {
             let opts = ReadOptions::from_read_parts(bundle.into_read_parts());
