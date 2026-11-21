@@ -194,23 +194,26 @@ impl FormatDriver for IpcDriver {
     }
 
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
-        let path = source.into_data_observed(self.descriptor(), &mut opts, |path, options| {
-            match serializzazione_del_file(path)? {
-                Serializzazione::File => driver_common::prevalida_arrow::valida_file_ipc_prefix(
-                    "arrow",
-                    path,
-                    options.row_limit,
-                ),
-                Serializzazione::Flusso => {
-                    driver_common::prevalida_arrow::valida_flusso_ipc_prefix(
-                        "arrow",
-                        path,
-                        options.row_limit,
-                    )
+        let path = source
+            .into_data_observed(self.descriptor(), &mut opts, |path, options| {
+                match serializzazione_del_file(path)? {
+                    Serializzazione::File => {
+                        driver_common::prevalida_arrow::valida_file_ipc_prefix(
+                            "arrow",
+                            path,
+                            options.row_limit,
+                        )
+                    }
+                    Serializzazione::Flusso => {
+                        driver_common::prevalida_arrow::valida_flusso_ipc_prefix(
+                            "arrow",
+                            path,
+                            options.row_limit,
+                        )
+                    }
                 }
-            }
-        })
-        .map_err(|error| driver_common::structure::con_formato_atteso("ipc", error))?;
+            })
+            .map_err(|error| driver_common::structure::con_formato_atteso("ipc", error))?;
         // FZ-0: schema e buffer dichiarati vengono verificati **prima** che
         // arrow li converta. `try_new` restituisce `Result`, ma la conversione
         // dello schema e l'affettamento del corpo sono infallibili nel tipo e

@@ -49,7 +49,7 @@ class Replay(unittest.TestCase):
 
     def test_real_inventory_includes_history_and_all_targets(self):
         data = gate.inventory()
-        self.assertEqual(len(data), 15)
+        self.assertEqual(len(data), 16)
         self.assertIn('fuzz/seeds/dxf_reader/datatable-conteggio-negativo.dxf', data['dxf_reader'])
         self.assertIn('fuzz/seeds/kml_reader/fuzz_utf16_sniff_regression.kml', data['kml_reader'])
         self.assertEqual(len((gate.ROOT / 'fuzz/seeds/kml_reader/fuzz_utf16_sniff_regression.kml').read_bytes()), 314)

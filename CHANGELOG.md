@@ -62,8 +62,16 @@ accetta gli stessi tipi di prima.
   `x.shp.d/` come sottoalbero.
 - `write` misura il content type sui byte della sorgente (file, stdin o voce),
   non sul posizionale.
-- Nuovo target `archive_reader`, semi e perimetro registrati. Campagna e
-  misure di copertura/profondita da eseguire al congelamento 10.1.0;
+- Nuovo target `archive_reader` con i suoi semi. Nessuna misura storica di
+  profondita' qualifica questo perimetro: il registro `profondita-fuzz-archivio`
+  nascera' con la prima misura, al congelamento 10.1.0, insieme al bersaglio
+  in `check_profondita_fuzz.py` (un registro senza consumatore eseguibile non
+  e' ammesso). Perimetro da dichiarare allora: `Cargo.lock`,
+  `crates/plenora-io-core/{Cargo.toml, src/archivio.rs, src/archivio,
+  src/source_data.rs, src/dataset_files.rs, src/filegdb_names.rs}`,
+  `fuzz/{Cargo.toml, Cargo.lock, fuzz_targets/archive_reader.rs,
+  seeds/archive_reader}`. Campagna, replay, copertura e misura di
+  profondita da eseguire al congelamento 10.1.0;
   le evidenze 10.0.0 non qualificano queste modifiche.
 
 ### Limiti dichiarati
