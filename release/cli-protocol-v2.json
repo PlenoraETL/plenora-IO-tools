@@ -2822,12 +2822,26 @@
           "sempre": true,
           "descrizione": "Metadati Arrow di schema, inclusi domini e sottotipi validati."
         },
+        ".result.layers[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true,
+          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di schema, inclusi domini e sottotipi validati."
+        },
         ".result.layers[].fields[].metadata": {
           "tipi": [
             "object"
           ],
           "sempre": true,
           "descrizione": "Metadati Arrow di campo, inclusi alias e dominio."
+        },
+        ".result.layers[].fields[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false,
+          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di campo, inclusi alias e dominio."
         }
       },
       "required_result_fields": [
@@ -3629,12 +3643,26 @@
           "sempre": true,
           "descrizione": "Metadati Arrow di schema, inclusi domini e sottotipi validati."
         },
+        ".result.layer.metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true,
+          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di schema, inclusi domini e sottotipi validati."
+        },
         ".result.layer.fields[].metadata": {
           "tipi": [
             "object"
           ],
           "sempre": true,
           "descrizione": "Metadati Arrow di campo, inclusi alias e dominio."
+        },
+        ".result.layer.fields[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false,
+          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di campo, inclusi alias e dominio."
         }
       },
       "semantica": {
