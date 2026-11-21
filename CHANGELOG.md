@@ -7,6 +7,7 @@
 - Scrittura FileGDB dei domini e degli alias tramite GDAL; sottotipi non scrivibili tramite API GDAL e metadati non supportati dal writer GeoPackage dichiarati con i nuovi codici.
 - Fixture GDAL indipendente con nomi non ASCII e prove Rust/SDK. Le misure fuzz FileGDB devono essere rifatte al congelamento della 10.1.0.
 - Lettura dei domini su GDAL 3.4 (minimo del fork): i nomi vengono dalle definizioni dei campi dei layer, perche' l'enumerazione nativa dei domini esiste solo da GDAL 3.5. Limite dichiarato: su GDAL 3.4 un dominio che nessun campo usa non viene elencato ne' contato in `native_domain_not_transported`; da GDAL 3.5 il conteggio e' completo. La scrittura controlla l'esistenza di un dominio per nome su ogni versione.
+- Registri allineati a L-IO7: snapshot del quartetto con due siti di costruzione nuovi (`driver.rs::domini`, `domains.rs::invalid`, entrambi `Schema/Validate/Schema/Never`: un dominio dichiarato ma non valido e' un errore di schema in validazione, nessun codice nuovo); manifesto della qualifica di sistema con le cinque proprieta' nuove (`field_alias`, `field_domain`, `domains`, `subtypes`, `layer_alias`) e blocco di RELEASE.md rigenerato; registro dei fallback +1 (alias dal nome alternativo GDAL quando la definizione del layer non lo porta); tabella delle perdite di PRODUCT.md rigenerata dal codice.
 
 ## 10.0.0 - 2026-11-18
 
