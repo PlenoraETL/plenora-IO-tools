@@ -72,6 +72,26 @@ impl Geometry {
         Ok(unsafe { Geometry::with_c_geometry(c_geom, true) })
     }
 
+    /// Whether this geometry (including its children) has curve geometry types.
+    pub fn has_curve_geometry(&self) -> bool {
+        unsafe { gdal_sys::OGR_G_HasCurveGeometry(self.c_geometry(), 0) != 0 }
+    }
+
+    /// Return an owned linear approximation with the specified angular step in degrees.
+    pub fn linear_geometry(&self, max_angle_step_degrees: f64) -> Result<Geometry> {
+        let geometry = unsafe {
+            gdal_sys::OGR_G_GetLinearGeometry(
+                self.c_geometry(),
+                max_angle_step_degrees,
+                std::ptr::null_mut(),
+            )
+        };
+        if geometry.is_null() {
+            return Err(_last_null_pointer_err("OGR_G_GetLinearGeometry"));
+        }
+        Ok(unsafe { Geometry::with_c_geometry(geometry, true) })
+    }
+
     pub fn is_empty(&self) -> bool {
         unsafe { gdal_sys::OGR_G_IsEmpty(self.c_geometry()) == 1 }
     }

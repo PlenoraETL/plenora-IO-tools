@@ -9,7 +9,7 @@ use plenora_io_core::descriptor::{
     ReaderConcurrency, Runtime, WriteMode,
 };
 use plenora_io_core::driver::{
-    FormatDriver, FormatWriter, OpenDatasetHandle, ReadOptions, Sink, Source, WriteOptions,
+    Curve, FormatDriver, FormatWriter, OpenDatasetHandle, ReadOptions, Sink, Source, WriteOptions,
 };
 use plenora_io_core::{
     validate_write, AttributeWriteSupport, CrsDerivation, CrsRepresentationCapabilities,
@@ -18,6 +18,60 @@ use plenora_io_core::{
 };
 use plenora_io_model::contract::{GeometryEncoding, GeometryType, SpatialSemantics};
 use plenora_io_model::Result;
+
+use plenora_io_model::format_options::{
+    FaseOpzione, OpzioneFormato, SchemaOpzioniFormato, ValoreAmmesso,
+};
+
+const SCHEMA_OPZIONI: SchemaOpzioniFormato = SchemaOpzioniFormato::nuovo(&[
+    OpzioneFormato {
+        chiave: "curve",
+        fase: FaseOpzione::Lettura,
+        valore: ValoreAmmesso::Enumerato(&["conserva", "linearizza", "rifiuta"]),
+        predefinito: Some("conserva"),
+        descrizione: "trattamento delle curve native",
+    },
+    OpzioneFormato {
+        chiave: "curve.passo_gradi",
+        fase: FaseOpzione::Lettura,
+        valore: ValoreAmmesso::RealePositivo,
+        predefinito: Some("4.0"),
+        descrizione: "passo angolare della linearizzazione in gradi",
+    },
+]);
+
+// Le opzioni di formato esplicite prevalgono sulla politica tipizzata.
+#[cfg_attr(not(feature = "gdal-backend"), allow(dead_code))]
+fn curve_di_lettura(opts: &ReadOptions) -> Result<Curve> {
+    plenora_io_model::format_options::valida_opzioni(
+        "filegdb",
+        SCHEMA_OPZIONI,
+        &opts.format_options,
+        FaseOpzione::Lettura,
+    )?;
+    let errore = || {
+        plenora_io_model::error_table::Situation::InvalidConfiguration.error_with(
+            &plenora_io_model::PublicMessage::Curated(
+                "FileGDB: curve.passo_gradi deve essere finito e maggiore di zero",
+            ),
+        )
+    };
+    let mut curve = match opts.format_options.get("curve").map(String::as_str) {
+        Some("conserva") => Curve::Conserva,
+        Some("rifiuta") => Curve::Rifiuta,
+        Some("linearizza") => Curve::Linearizza { passo_gradi: 4.0 },
+        _ => opts.curve,
+    };
+    if let Curve::Linearizza { passo_gradi } = &mut curve {
+        if let Some(passo) = opts.format_options.get("curve.passo_gradi") {
+            *passo_gradi = passo.parse().map_err(|_| errore())?;
+        }
+        if !passo_gradi.is_finite() || *passo_gradi <= 0.0 {
+            return Err(errore());
+        }
+    }
+    Ok(curve)
+}
 
 const FILEGDB_GEOMETRY: GeometryWriteSupport = GeometryWriteSupport {
     supported: true,
@@ -85,9 +139,7 @@ static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
         multi_layer: true,
         sink_path: SinkPathConstraint::Free,
     }),
-    // Il driver non interpreta alcuna format_option (L0.7): l'elenco vuoto
-    // e' l'affermazione che qualunque chiave e' sconosciuta, non un'omissione.
-    plenora_io_model::format_options::SchemaOpzioniFormato::VUOTO,
+    SCHEMA_OPZIONI,
     &["gdb"],
     1,
     10,
@@ -389,7 +441,9 @@ impl FormatDriver for FileGdbDriver {
         {
             radici::applica();
             let path = driver_common::structure::preflight(self.descriptor(), source, &mut opts)?;
-            let dataset = backend::open_selected(&path, opts.assume_crs.as_deref(), selected)?;
+            let curve = curve_di_lettura(&opts)?;
+            let dataset =
+                backend::open_selected_curve(&path, opts.assume_crs.as_deref(), selected, curve)?;
             plenora_io_core::with_read_budget(dataset, &opts, false)
         }
         #[cfg(not(feature = "gdal-backend"))]
@@ -566,7 +620,7 @@ mod backend {
     use gdal::vector::{Feature, FieldDefn, Geometry, LayerOptions, OGRwkbGeometryType};
     use gdal::DriverManager;
 
-    use plenora_io_core::driver::{FormatWriter, Published, WriteOptions};
+    use plenora_io_core::driver::{Curve, FormatWriter, Published, WriteOptions};
     use plenora_io_core::loss::LossReport;
     use plenora_io_core::loss_table::{
         native_write_report, observe_native, NativeDriver, NativeElement, TransportDirection,
@@ -1777,13 +1831,23 @@ mod backend {
         open_selected(path, assume_crs, None)
     }
 
+    #[cfg(test)]
     pub fn open_selected(
         path: &std::path::Path,
         assume_crs: Option<&str>,
         selected: Option<LayerId>,
     ) -> Result<Box<dyn OpenDatasetHandle>> {
+        open_selected_curve(path, assume_crs, selected, Curve::Conserva)
+    }
+
+    pub fn open_selected_curve(
+        path: &std::path::Path,
+        assume_crs: Option<&str>,
+        selected: Option<LayerId>,
+        curve: Curve,
+    ) -> Result<Box<dyn OpenDatasetHandle>> {
         install_diagnostics();
-        with_native_diagnostics(|| open_objects(path, assume_crs, selected))
+        with_native_diagnostics(|| open_objects(path, assume_crs, selected, curve))
     }
 
     // Each native handle sees its own physical dependencies, even with canonical input.
@@ -1830,6 +1894,7 @@ mod backend {
         path: &std::path::Path,
         assume_crs: Option<&str>,
         selected: Option<LayerId>,
+        curve: Curve,
     ) -> Result<Box<dyn OpenDatasetHandle>> {
         let catalog = canonical_view(path, driver_common::filegdb_names::Operation::Catalog, None)
             .map_err(|_| plenora_io_model::error_table::Situation::InvalidContent.error())?;
@@ -2121,6 +2186,7 @@ mod backend {
             metas.push(meta);
         }
         Ok(Box::new(GdbDataset {
+            curve,
             unowned_members,
             diagnostics,
             layers,
@@ -2471,6 +2537,7 @@ mod backend {
     /// un layer che quel campo non ha.
     #[derive(Clone, Copy)]
     struct GeometriaDelLayer {
+        curve: Curve,
         row_limit: usize,
         presente: bool,
         inclusa: bool,
@@ -2495,6 +2562,7 @@ mod backend {
     }
 
     struct GdbDataset {
+        curve: Curve,
         unowned_members: u64,
         diagnostics: Diagnostics,
         layers: Vec<LayerContract>,
@@ -2588,6 +2656,7 @@ mod backend {
                     layer_contract.contract.schema.clone(),
                     fields,
                     GeometriaDelLayer {
+                        curve: self.curve,
                         row_limit: match request.scope {
                             plenora_io_core::ReadScope::Complete => usize::MAX,
                             plenora_io_core::ReadScope::AcceptedRows(limit) => {
@@ -2683,6 +2752,41 @@ mod backend {
         );
     }
 
+    fn geometria_wkb(
+        geometry: &Geometry,
+        curve: Curve,
+        loss: &mut LossReport,
+        layer: u64,
+    ) -> Result<Vec<u8>> {
+        let linear;
+        let geometry = if geometry.has_curve_geometry() {
+            match curve {
+                Curve::Conserva => geometry,
+                Curve::Rifiuta => {
+                    return Err(err(&PublicMessage::Curated(
+                        "FileGDB: geometria con curve rifiutata dalla politica di lettura",
+                    )))
+                }
+                Curve::Linearizza { passo_gradi } => {
+                    linear = geometry.linear_geometry(passo_gradi).map_err(|_| {
+                        err(&PublicMessage::Curated(
+                            "FileGDB: linearizzazione della geometria fallita",
+                        ))
+                    })?;
+                    plenora_io_core::loss_table::observe_curve_linearization(loss, layer);
+                    &linear
+                }
+            }
+        } else {
+            geometry
+        };
+        geometry.iso_wkb().map_err(|_| {
+            err(&PublicMessage::Curated(
+                "conversione della geometria FileGDB in WKB fallita",
+            ))
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn spawn_reader(
         diagnostics: Diagnostics,
@@ -2726,11 +2830,12 @@ mod backend {
                         if let Some(builder) = &mut geom {
                             match feature.geometry_by_index(0) {
                                 Ok(geometry) => {
-                                    let bytes = geometry.iso_wkb().map_err(|_| {
-                                        err(&PublicMessage::Curated(
-                                            "conversione della geometria FileGDB in WKB fallita",
-                                        ))
-                                    })?;
+                                    let bytes = geometria_wkb(
+                                        geometry,
+                                        geometria.curve,
+                                        &mut batch_loss,
+                                        layer_index,
+                                    )?;
                                     builder.append_value(&bytes);
                                 }
                                 Err(GdalError::NullPointer {
@@ -3018,6 +3123,120 @@ mod backend {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn curve_gdal_politiche_e_passo() {
+            let curve = Geometry::from_wkt("CIRCULARSTRING (0 0, 1 1, 2 0)").unwrap();
+            let mut loss = LossReport::default();
+            assert_eq!(
+                geometria_wkb(&curve, Curve::Conserva, &mut loss, 0).unwrap(),
+                curve.iso_wkb().unwrap()
+            );
+            assert!(loss.is_empty());
+            let error = geometria_wkb(&curve, Curve::Rifiuta, &mut loss, 0).unwrap_err();
+            assert_eq!(
+                error.code,
+                err(&PublicMessage::Curated("errore di formato")).code
+            );
+            assert!(loss.is_empty());
+            let coarse =
+                geometria_wkb(&curve, Curve::Linearizza { passo_gradi: 4.0 }, &mut loss, 0)
+                    .unwrap();
+            let fine = geometria_wkb(&curve, Curve::Linearizza { passo_gradi: 2.0 }, &mut loss, 0)
+                .unwrap();
+            let coarse = Geometry::from_wkb(&coarse).unwrap();
+            let fine = Geometry::from_wkb(&fine).unwrap();
+            assert!(!fine.has_curve_geometry());
+            assert!(fine.point_count() > coarse.point_count());
+            assert_eq!(loss.counts["native_curve_linearized"], 2);
+            let straight = Geometry::from_wkt("LINESTRING (0 0, 2 0)").unwrap();
+            assert_eq!(
+                geometria_wkb(&straight, Curve::Rifiuta, &mut loss, 0).unwrap(),
+                straight.iso_wkb().unwrap()
+            );
+            assert_eq!(loss.counts["native_curve_linearized"], 2);
+        }
+
+        #[test]
+        fn curve_filegdb_fixture_reader_e_loss() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("curve.gdb");
+            {
+                let driver = DriverManager::get_driver_by_name("OpenFileGDB").unwrap();
+                let mut ds = driver.create_vector_only(&path).unwrap();
+                let srs = SpatialRef::from_epsg(3857).unwrap();
+                let mut layer = ds
+                    .create_layer(LayerOptions {
+                        name: "curve",
+                        srs: Some(&srs),
+                        ty: OGRwkbGeometryType::wkbMultiCurve,
+                        ..LayerOptions::default()
+                    })
+                    .unwrap();
+                layer
+                    .create_feature(Geometry::from_wkt("CIRCULARSTRING (0 0, 1 1, 2 0)").unwrap())
+                    .unwrap();
+            }
+            let driver = super::super::FileGdbDriver;
+            for options in [
+                opzioni_lettura().with_curve(Curve::Linearizza { passo_gradi: 2.0 }),
+                opzioni_lettura().with_format_options(std::collections::BTreeMap::from([
+                    ("curve".into(), "linearizza".into()),
+                    ("curve.passo_gradi".into(), "2".into()),
+                ])),
+            ] {
+                let dataset = driver.open(Source::Path(path.clone()), options).unwrap();
+                let mut reader = dataset.open_layer_reader(&read_request()).unwrap();
+                let batch = reader.next_batch().unwrap().unwrap();
+                let bytes = batch
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<BinaryArray>()
+                    .unwrap();
+                assert!(!Geometry::from_wkb(bytes.value(0))
+                    .unwrap()
+                    .has_curve_geometry());
+                assert!(reader.next_batch().unwrap().is_none());
+                assert_eq!(reader.loss_report().counts["native_curve_linearized"], 1);
+            }
+            let dataset = driver
+                .open(
+                    Source::Path(path),
+                    opzioni_lettura().with_curve(Curve::Rifiuta),
+                )
+                .unwrap();
+            let mut reader = dataset.open_layer_reader(&read_request()).unwrap();
+            let error = reader.next_batch().unwrap_err();
+            assert_eq!(
+                error.code,
+                err(&PublicMessage::Curated("errore di formato")).code
+            );
+        }
+
+        #[test]
+        fn curve_gdal_tipi_e_collezioni() {
+            for wkt in [
+                "COMPOUNDCURVE (CIRCULARSTRING (0 0, 1 1, 2 0))",
+                "CURVEPOLYGON (CIRCULARSTRING (0 0, 1 1, 2 0, 1 -1, 0 0))",
+                "MULTICURVE (CIRCULARSTRING (0 0, 1 1, 2 0))",
+                "MULTISURFACE (CURVEPOLYGON (CIRCULARSTRING (0 0, 1 1, 2 0, 1 -1, 0 0)))",
+                "GEOMETRYCOLLECTION (CIRCULARSTRING (0 0, 1 1, 2 0))",
+            ] {
+                let geometry = Geometry::from_wkt(wkt).unwrap();
+                let mut loss = LossReport::default();
+                assert!(geometria_wkb(&geometry, Curve::Rifiuta, &mut loss, 0).is_err());
+                let bytes = geometria_wkb(
+                    &geometry,
+                    Curve::Linearizza { passo_gradi: 4.0 },
+                    &mut loss,
+                    0,
+                )
+                .unwrap();
+                assert!(!Geometry::from_wkb(&bytes).unwrap().has_curve_geometry());
+                assert_eq!(loss.counts["native_curve_linearized"], 1);
+            }
+        }
+
         use crate::test_contract::declared;
         use arrow_array::RecordBatch;
         use plenora_io_core::descriptor::Fidelity;

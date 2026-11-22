@@ -162,6 +162,22 @@ errori `crs` che non sono un CRS assente escono `CRS_INVALID` invece di
   fixture `qualification_i_cases.json` con `CRS_INVALID`), docset (PRODUCT.md,
   README dell'SDK), impronte, matrice di handoff rigenerata.
 
+### L-IO8: curve FileGDB (conserva, linearizza, rifiuta)
+
+- `ReadOptions::with_curve` seleziona la politica serializzabile `Curve`;
+  `Conserva` mantiene il comportamento precedente. CLI e SDK ricevono le
+  stesse politiche con `curve=conserva|linearizza|rifiuta` e
+  `curve.passo_gradi` (reale finito positivo, default `4.0`). Le opzioni
+  di formato esplicite prevalgono sulla politica tipizzata.
+- Con il backend GDAL, `Linearizza` applica `OGR_G_GetLinearGeometry` prima
+  del WKB e registra una perdita `native_curve_linearized` per geometria;
+  `Rifiuta` produce un errore di formato curato, senza payload. Sono incluse
+  le curve nelle geometrie composte e nelle collezioni.
+- Limiti: sola lettura FileGDB; la linearizzazione e' un'approssimazione
+  angolare, non una tolleranza metrica. La politica si applica alle geometrie
+  lette (non alle colonne escluse dalla proiezione); `Conserva` non estende
+  i tipi WKB supportati dai consumatori. Senza GDAL resta lo stub tipizzato.
+
 ## 10.0.0 - 2026-11-18
 
 ### Cambiamenti incompatibili

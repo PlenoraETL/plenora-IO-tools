@@ -332,6 +332,19 @@ impl WriteLimitsView {
     }
 }
 
+/// Trattamento delle curve native in lettura.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    /// Mantiene il comportamento storico del driver.
+    #[default]
+    Conserva,
+    /// Approssima le curve con segmenti; passo angolare finito e positivo.
+    Linearizza { passo_gradi: f64 },
+    /// Rifiuta le geometrie contenenti curve.
+    Rifiuta,
+}
+
 /// Opzioni di lettura.
 ///
 /// Non hanno `Default`, e non e' una dimenticanza: le opzioni portano un
@@ -341,6 +354,8 @@ impl WriteLimitsView {
 /// fino a S4.d la seconda strada era quella presa: costruiva un ramo legacy
 /// con i valori storici, che nessun chiamante aveva chiesto.
 pub struct ReadOptions {
+    /// Politica per le curve native.
+    pub curve: Curve,
     /// Limiti degli archivi ZIP, stretti dalle quote della pipeline.
     pub limiti_archivio: crate::LimitiArchivio,
     pub(crate) vista: Option<std::sync::Arc<crate::archivio::Vista>>,
@@ -362,6 +377,13 @@ pub struct ReadOptions {
 }
 
 impl ReadOptions {
+    /// Imposta il trattamento delle curve native.
+    #[must_use]
+    pub const fn with_curve(mut self, curve: Curve) -> Self {
+        self.curve = curve;
+        self
+    }
+
     /// Costruisce le opzioni dalle parti di lettura.
     ///
     /// Permit e snapshot arrivano **per move**: rigenerarli darebbe un permit
@@ -371,6 +393,7 @@ impl ReadOptions {
     pub fn from_read_parts(parts: ReadBudgetParts) -> Self {
         let (budget, permit, expected) = parts.into_components();
         Self {
+            curve: Curve::default(),
             limiti_archivio: crate::LimitiArchivio::default(),
             vista: None,
             sorgente: None,
@@ -1333,4 +1356,22 @@ fn next_external_batch(reader: &mut dyn LayerReader) -> Result<Option<RecordBatc
         validate_external_batch(batch, ErrorPhase::Read)?;
     }
     Ok(batch)
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::Curve;
+
+    #[test]
+    fn curve_default_e_serde() {
+        assert_eq!(Curve::default(), Curve::Conserva);
+        for curve in [
+            Curve::Conserva,
+            Curve::Rifiuta,
+            Curve::Linearizza { passo_gradi: 2.0 },
+        ] {
+            let json = serde_json::to_string(&curve).unwrap();
+            assert_eq!(serde_json::from_str::<Curve>(&json).unwrap(), curve);
+        }
+    }
 }

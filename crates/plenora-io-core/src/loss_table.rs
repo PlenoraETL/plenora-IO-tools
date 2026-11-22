@@ -370,6 +370,7 @@ pub fn metadata_rule(
 /// Native observations use the same rules as schema transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeChange {
+    CurveLinearized,
     DomainNotTransported,
     SubtypeNotTransported,
     AliasNotTransported,
@@ -440,6 +441,7 @@ impl NativeChange {
     #[must_use]
     pub const fn category(self) -> &'static str {
         match self {
+            Self::CurveLinearized => "native_curve_linearized",
             Self::DomainNotTransported => NATIVE_DOMAIN,
             Self::SubtypeNotTransported => NATIVE_SUBTYPE,
             Self::AliasNotTransported => NATIVE_ALIAS,
@@ -789,6 +791,21 @@ pub fn observe_native(
             NativeChange::ExtendedData => "ExtendedData fields are emitted but not read, including SchemaData",
             _ => "native element transformed or omitted; structural indices only",
         }.to_owned() + &format!("; element={element:?}"),
+    });
+}
+
+/// Registra una geometria approssimata, senza coordinate o payload.
+pub fn observe_curve_linearization(report: &mut crate::LossReport, layer: u64) {
+    let category = NativeChange::CurveLinearized.category();
+    report.record(category, 1);
+    report.add_example(crate::loss::LossExample {
+        category: category.to_owned(),
+        posizione: crate::loss::Posizione {
+            layer_index: Some(layer),
+            field_index: Some(0),
+            type_class: None,
+        },
+        context: "curve native approssimate con segmenti".to_owned(),
     });
 }
 

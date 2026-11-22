@@ -212,6 +212,9 @@ const BOOLEANI_FALSI: [&str; 3] = ["false", "0", "no"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ValoreAmmesso {
+    /// Numero reale finito strettamente positivo.
+    #[serde(rename = "positive_real")]
+    RealePositivo,
     /// Testo non vuoto: nome di colonna, nome di foglio.
     #[serde(rename = "text")]
     Testo,
@@ -254,7 +257,7 @@ impl ValoreAmmesso {
                 tutti.extend_from_slice(&BOOLEANI_FALSI);
                 tutti
             }
-            Self::Testo | Self::Carattere | Self::Intero { .. } => Vec::new(),
+            Self::RealePositivo | Self::Testo | Self::Carattere | Self::Intero { .. } => Vec::new(),
         }
     }
 
@@ -266,6 +269,7 @@ impl ValoreAmmesso {
     #[must_use]
     pub const fn forma(self) -> &'static str {
         match self {
+            Self::RealePositivo => "un reale finito maggiore di zero",
             Self::Testo => "testo non vuoto",
             Self::Enumerato(_) => "uno dei valori enumerati dallo schema",
             Self::Booleano => "un booleano",
@@ -287,6 +291,10 @@ impl ValoreAmmesso {
     /// messaggio d'errore.
     pub fn verifica(self, valore: &str) -> std::result::Result<(), String> {
         match self {
+            Self::RealePositivo => match valore.parse::<f64>() {
+                Ok(n) if n.is_finite() && n > 0.0 => Ok(()),
+                _ => Err("un reale finito maggiore di zero".to_owned()),
+            },
             Self::Testo => {
                 if valore.is_empty() {
                     return Err("un testo non vuoto".to_owned());

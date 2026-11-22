@@ -118,3 +118,51 @@ fn piu_campi_geometrici_rendono_il_layer_non_supportato() {
         plenora_io_model::ErrorCategory::Unsupported
     );
 }
+
+#[test]
+fn curve_opzioni_e_precedenza() {
+    assert_eq!(
+        curve_di_lettura(&opzioni_lettura()).unwrap(),
+        Curve::Conserva
+    );
+    let opts = opzioni_lettura().with_curve(Curve::Rifiuta);
+    assert_eq!(curve_di_lettura(&opts).unwrap(), Curve::Rifiuta);
+    let mut opts = opts.with_format_options(std::collections::BTreeMap::from([(
+        "curve".into(),
+        "linearizza".into(),
+    )]));
+    assert_eq!(
+        curve_di_lettura(&opts).unwrap(),
+        Curve::Linearizza { passo_gradi: 4.0 }
+    );
+    opts.format_options
+        .insert("curve.passo_gradi".into(), "2".into());
+    assert_eq!(
+        curve_di_lettura(&opts).unwrap(),
+        Curve::Linearizza { passo_gradi: 2.0 }
+    );
+    opts.format_options.insert("curve".into(), "rifiuta".into());
+    assert_eq!(curve_di_lettura(&opts).unwrap(), Curve::Rifiuta);
+}
+
+#[test]
+fn curve_rifiuta_passi_invalidi() {
+    for value in ["0", "-1", "NaN", "inf", "-inf", "", "abc"] {
+        let opts = opzioni_lettura().with_format_options(std::collections::BTreeMap::from([(
+            "curve.passo_gradi".into(),
+            value.into(),
+        )]));
+        assert!(curve_di_lettura(&opts).is_err(), "{value}");
+    }
+    for passo_gradi in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(
+            curve_di_lettura(&opzioni_lettura().with_curve(Curve::Linearizza { passo_gradi }))
+                .is_err()
+        );
+    }
+    let opts = opzioni_lettura().with_format_options(std::collections::BTreeMap::from([(
+        "curve".into(),
+        "ignora".into(),
+    )]));
+    assert!(curve_di_lettura(&opts).is_err());
+}
