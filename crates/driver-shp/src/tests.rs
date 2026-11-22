@@ -6408,7 +6408,6 @@ fn r1_distinct_stems_follow_native_case_rules_without_modifying_old_members() {
     }
 }
 
-
 // --- L-IO3: apertura tollerante con proposte ---------------------------------
 
 /// Due punti geografici scritti dal driver, con il `.prj` poi tolto.
@@ -6419,9 +6418,7 @@ fn punti_senza_prj(dir: &Path, nome: &str, coordinate: [(f64, f64); 2]) -> PathB
     let out = dir.join(nome);
     let wkb: Vec<Vec<u8>> = coordinate
         .iter()
-        .map(|(x, y)| {
-            to_wkb(&geo_types::Geometry::Point(geo_types::Point::new(*x, *y))).unwrap()
-        })
+        .map(|(x, y)| to_wkb(&geo_types::Geometry::Point(geo_types::Point::new(*x, *y))).unwrap())
         .collect();
     let schema: SchemaRef = Arc::new(Schema::new(vec![
         geometry_field(GEOMETRY, "EPSG:4326"),
@@ -6467,14 +6464,29 @@ fn senza_prj_il_layer_si_descrive_non_si_legge_e_propone_epsg_4326() {
         .open(Source::Path(out.clone()), opzioni_lettura())
         .expect("senza .prj l'apertura riesce e descrive il layer");
     let layer = &ds.layers()[0];
-    assert_eq!(layer.contract.schema.fields().len(), 2, "lo schema c'e' tutto");
+    assert_eq!(
+        layer.contract.schema.fields().len(),
+        2,
+        "lo schema c'e' tutto"
+    );
     let geometria = layer.contract.geometry.as_ref().expect("la geometria c'e'");
-    assert!(matches!(geometria.crs, CrsResolution::Missing), "{:?}", geometria.crs);
     assert!(
-        !layer.contract.schema.field(0).metadata().contains_key(GEO_CRS_KEY),
+        matches!(geometria.crs, CrsResolution::Missing),
+        "{:?}",
+        geometria.crs
+    );
+    assert!(
+        !layer
+            .contract
+            .schema
+            .field(0)
+            .metadata()
+            .contains_key(GEO_CRS_KEY),
         "senza CRS il campo non porta la chiave crs"
     );
-    let rifiuto = ds.rifiuto_del_layer(LayerId(0)).expect("il layer e' rifiutato");
+    let rifiuto = ds
+        .rifiuto_del_layer(LayerId(0))
+        .expect("il layer e' rifiutato");
     assert_eq!(rifiuto.code, plenora_io_model::IoErrorCode::CrsRequired);
     assert_eq!(rifiuto.category, plenora_io_model::ErrorCategory::Crs);
     let proposte = ds.proposte(LayerId(0));
@@ -6521,7 +6533,10 @@ fn un_riquadro_proiettato_non_propone_un_crs() {
     let ds = ShpDriver
         .open(Source::Path(out), opzioni_lettura())
         .unwrap();
-    assert_eq!(ds.rifiuto_del_layer(LayerId(0)).unwrap().code, plenora_io_model::IoErrorCode::CrsRequired);
+    assert_eq!(
+        ds.rifiuto_del_layer(LayerId(0)).unwrap().code,
+        plenora_io_model::IoErrorCode::CrsRequired
+    );
     assert!(ds.proposte(LayerId(0)).crs.is_empty());
 }
 

@@ -261,7 +261,6 @@ fn tempo_remoto_dbf_dates() {
     assert!(read(&path).is_ok());
 }
 
-
 // --- L-IO3: candidate di codifica e scelta ------------------------------------
 
 use plenora_io_model::proposte::RagioneCodifica;
@@ -285,7 +284,10 @@ fn una_codepage_ignota_rifiuta_il_layer_e_propone_le_candidate() {
         .open(Source::Path(path.clone()), opzioni_lettura())
         .expect("l'apertura e' tollerante");
     let rifiuto = dataset.rifiuto_del_layer(LayerId(0)).expect("rifiutato");
-    assert!(crate::dbf_fidelity::e_errore_di_codifica(&rifiuto), "{rifiuto:?}");
+    assert!(
+        crate::dbf_fidelity::e_errore_di_codifica(&rifiuto),
+        "{rifiuto:?}"
+    );
     assert!(dataset.layers()[0].contract.schema.fields().is_empty());
     assert!(dataset.righe_stimate(LayerId(0)).is_none());
     let proposte = dataset.proposte(LayerId(0));
@@ -299,7 +301,11 @@ fn una_codepage_ignota_rifiuta_il_layer_e_propone_le_candidate() {
     assert!(nomi.contains(&"windows-1252"), "{nomi:?}");
     assert!(nomi.contains(&"iso-8859-1"), "{nomi:?}");
     for (_, ragione) in candidate(dataset.as_ref()) {
-        assert_eq!(ragione, RagioneCodifica::ExactDecode, "nessuna e' dichiarata");
+        assert_eq!(
+            ragione,
+            RagioneCodifica::ExactDecode,
+            "nessuna e' dichiarata"
+        );
     }
     assert!(read(&path).is_err(), "la lettura resta rifiutata");
 
@@ -357,7 +363,9 @@ fn la_codifica_dichiarata_che_decodifica_e_segnata_come_dichiarata() {
         candidate.contains(&("iso-8859-1".to_owned(), RagioneCodifica::ExactDecode)),
         "{candidate:?}"
     );
-    assert!(candidate.iter().all(|(nome, _)| nome != "utf-8" && nome != "ascii"));
+    assert!(candidate
+        .iter()
+        .all(|(nome, _)| nome != "utf-8" && nome != "ascii"));
 }
 
 /// Un `.cpg` che dichiara UTF-8 su byte Windows-1252 rifiuta il layer; la

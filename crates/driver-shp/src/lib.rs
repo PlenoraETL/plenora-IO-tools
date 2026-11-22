@@ -34,8 +34,8 @@ use shapefile::{
 #[cfg(test)]
 use driver_common::geometry_field;
 use driver_common::{
-    classify_i64, geometry_index, ColType, InferredColumnBuilder,
-    ObservedValueClass, TypeAccumulator, ValidatedArray,
+    classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
+    TypeAccumulator, ValidatedArray,
 };
 use plenora_io_core::descriptor::{
     CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
@@ -65,9 +65,9 @@ use plenora_io_model::contract::{
     LayerContract, LayerId,
 };
 use plenora_io_model::crs::{CrsDefinitionFormat, CrsResolution, RawCrs, ResolvedCrs};
-use plenora_io_model::proposte::{FonteRighe, PropostaCrs, Proposte, RagioneCrs, RigheStimate};
 use plenora_io_model::geometry::{with_geometry_contract_metadata, GEO_CRS_KEY};
 use plenora_io_model::limits::WkbLimits;
+use plenora_io_model::proposte::{FonteRighe, PropostaCrs, Proposte, RagioneCrs, RigheStimate};
 use plenora_io_model::wkb::{
     decode_wkb, encode_wkb, WkbCoordinate, WkbFlavor, WkbGeometry, WkbValue,
 };
@@ -644,6 +644,10 @@ impl FormatDriver for ShpDriver {
         &DESCRIPTOR
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "apertura con inferenza, rifiuto e proposte nello stesso flusso"
+    )]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         // Il nome logico, anche per byte e voci d'archivio (`x.shp.d` in uno ZIP).
         let source_name = match &source {
@@ -957,8 +961,12 @@ fn proposta_crs_dal_riquadro(path: &Path) -> Vec<PropostaCrs> {
         coordinata(52),
         coordinata(60),
     );
-    let geografico = [xmin, xmax].iter().all(|x| x.is_finite() && (-180.0..=180.0).contains(x))
-        && [ymin, ymax].iter().all(|y| y.is_finite() && (-90.0..=90.0).contains(y))
+    let geografico = [xmin, xmax]
+        .iter()
+        .all(|x| x.is_finite() && (-180.0..=180.0).contains(x))
+        && [ymin, ymax]
+            .iter()
+            .all(|y| y.is_finite() && (-90.0..=90.0).contains(y))
         && xmin <= xmax
         && ymin <= ymax;
     if geografico {
@@ -998,7 +1006,10 @@ impl OpenDatasetHandle for ShpDataset {
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         let vuoto = LossReport::default();
-        let loss = self.contenuto.as_ref().map_or(&vuoto, |contenuto| &contenuto.loss);
+        let loss = self
+            .contenuto
+            .as_ref()
+            .map_or(&vuoto, |contenuto| &contenuto.loss);
         let mut assessment = plenora_io_core::FidelityAssessment::for_format(
             DESCRIPTOR.id(),
             DESCRIPTOR.fidelity_class(),
@@ -1934,11 +1945,11 @@ fn leggi_prj(prj: &Path) -> Result<Option<String>> {
 fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
     match risolvi_crs(path, opts)? {
         CrsResolution::Resolved(crs) => Ok(crs),
-        CrsResolution::Missing | CrsResolution::DeclaredButUnresolved(_) => Err(
-            PlenoraIoError::crs_redatto(&PublicMessage::Curated(
+        CrsResolution::Missing | CrsResolution::DeclaredButUnresolved(_) => {
+            Err(PlenoraIoError::crs_redatto(&PublicMessage::Curated(
                 "Shapefile senza .prj: fornire --assume-crs",
-            )),
-        ),
+            )))
+        }
     }
 }
 

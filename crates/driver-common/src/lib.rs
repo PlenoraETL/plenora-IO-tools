@@ -1108,7 +1108,7 @@ pub fn proposte_geometria(
     colonne: &[(&str, ClasseColonna)],
 ) -> Vec<plenora_io_model::proposte::PropostaGeometria> {
     use plenora_io_model::proposte::{PropostaGeometria, RagioneGeometria};
-    let nomi: Vec<&str> = colonne.iter().map(|(nome, _)| *nome).collect();
+    let intestazione: Vec<&str> = colonne.iter().map(|(nome, _)| *nome).collect();
     // Una colonna per nome minuscolo, solo se unica nell'intestazione per
     // quel nome esatto: e' la stessa condizione che `colonna_per_nome` impone
     // all'opzione che ne nascerebbe.
@@ -1120,7 +1120,11 @@ pub fn proposte_geometria(
         if trovate.next().is_some() || *classe_trovata != classe {
             return None;
         }
-        matches!(colonna_per_nome(&nomi, nome), ColonnaPerNome::Unica(_)).then_some(*nome)
+        matches!(
+            colonna_per_nome(&intestazione, nome),
+            ColonnaPerNome::Unica(_)
+        )
+        .then_some(*nome)
     };
     let mut proposte = Vec::new();
     for nome in NOMI_WKT {
@@ -1178,10 +1182,9 @@ mod proposte_tests {
             ("GEOM", ClasseColonna::Testo),
         ])
         .is_empty());
-        assert!(proposte_geometria(&[
-            ("a", ClasseColonna::Testo),
-            ("b", ClasseColonna::Numero),
-        ])
-        .is_empty());
+        assert!(
+            proposte_geometria(&[("a", ClasseColonna::Testo), ("b", ClasseColonna::Numero),])
+                .is_empty()
+        );
     }
 }

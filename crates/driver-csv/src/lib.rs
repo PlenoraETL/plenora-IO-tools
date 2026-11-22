@@ -419,6 +419,10 @@ impl FormatDriver for CsvDriver {
         &DESCRIPTOR
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "apertura con inferenza, rifiuto e proposte nello stesso flusso"
+    )]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         let path = driver_common::structure::preflight_data(self.descriptor(), source, &mut opts)?;
         let delim = delimiter(&opts.format_options).ok_or_else(delimiter_non_valido)?;
@@ -457,29 +461,25 @@ impl FormatDriver for CsvDriver {
                 GeomSpec::Wkt(wi) => infer_wkt_geometry(&path, delim, wi, quote)?,
                 GeomSpec::Xy(_, _) => (CoordinateDimensions::Xy, vec![GeometryType::Point]),
             };
-            let crs_dichiarato = match opts.assume_crs.clone() {
-                Some(crs) => {
-                    // Il genere con la regola comune dei driver: prima un elenco
-                    // proprio, che distingueva le maiuscole (`epsg:4326` era
-                    // ignoto) e non conosceva `EPSG:3857`.
-                    let kind = plenora_io_model::crs::crs_kind_for(Some(&crs), None, "csv")?;
-                    // L'ordine memorizzato lo dichiara la richiesta (GEO-002):
-                    // con `x_column`/`y_column` la x e' l'est, e i valori escono
-                    // (x, y). Una colonna WKT non fissa l'ordine e la richiesta
-                    // non lo dice: il produttore non lo sa, e dichiara `unknown`.
-                    let crs_dichiarato = ResolvedCrs::new(Some(crs), kind, None);
-                    CrsResolution::from(match geom {
-                        GeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
-                        GeomSpec::Wkt(_) => crs_dichiarato,
-                    })
-                }
-                None => {
-                    let mut errore =
-                        plenora_io_model::error_table::Situation::CrsRequired.error();
-                    errore.driver = Some("csv".to_owned());
-                    rifiuto = Some(errore);
-                    CrsResolution::Missing
-                }
+            let crs_dichiarato = if let Some(crs) = opts.assume_crs.clone() {
+                // Il genere con la regola comune dei driver: prima un elenco
+                // proprio, che distingueva le maiuscole (`epsg:4326` era
+                // ignoto) e non conosceva `EPSG:3857`.
+                let kind = plenora_io_model::crs::crs_kind_for(Some(&crs), None, "csv")?;
+                // L'ordine memorizzato lo dichiara la richiesta (GEO-002):
+                // con `x_column`/`y_column` la x e' l'est, e i valori escono
+                // (x, y). Una colonna WKT non fissa l'ordine e la richiesta
+                // non lo dice: il produttore non lo sa, e dichiara `unknown`.
+                let crs_dichiarato = ResolvedCrs::new(Some(crs), kind, None);
+                CrsResolution::from(match geom {
+                    GeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
+                    GeomSpec::Wkt(_) => crs_dichiarato,
+                })
+            } else {
+                let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
+                errore.driver = Some("csv".to_owned());
+                rifiuto = Some(errore);
+                CrsResolution::Missing
             };
             let mut geometry_contract =
                 GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs_dichiarato, true);

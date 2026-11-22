@@ -21,14 +21,14 @@ mod date_native;
 use date_native::{NativeKind, NativeStyles};
 use serde_json::Value as JsonValue;
 
-use driver_common::wkt_lossless::{format_wkt, parse_wkt_bounded};
-use driver_common::{
-    classify_i64, geometry_index, ColType, InferredColumnBuilder,
-    ObservedValueClass, TypeAccumulator, ValidatedArray,
-};
-use driver_common::{colonna_per_nome, ColonnaPerNome};
 #[cfg(test)]
 use driver_common::geometry_field;
+use driver_common::wkt_lossless::{format_wkt, parse_wkt_bounded};
+use driver_common::{
+    classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
+    TypeAccumulator, ValidatedArray,
+};
+use driver_common::{colonna_per_nome, ColonnaPerNome};
 use plenora_io_core::descriptor::{
     CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
     WriteMode,
@@ -55,8 +55,8 @@ use plenora_io_model::contract::{
 };
 use plenora_io_model::crs::{CrsResolution, ResolvedCrs};
 use plenora_io_model::geometry::with_geometry_contract_metadata;
-use plenora_io_model::proposte::Proposte;
 use plenora_io_model::limits::WkbLimits;
+use plenora_io_model::proposte::Proposte;
 use plenora_io_model::wkb::{decode_wkb, WkbCoordinate, WkbFlavor, WkbGeometry, WkbValue};
 use plenora_io_model::{
     CancellationToken, ErrorPhase, NumeroStrutturale, PlenoraIoError, PublicMessage, Result,
@@ -1902,26 +1902,23 @@ where
     let geometry_contract = if matches!(geom, XlsxGeomSpec::None) {
         None
     } else {
-        let crs_dichiarato = match crs {
-            Some(crs) => {
-                let kind = plenora_io_model::crs::crs_kind_for(Some(crs), None, "xls")?;
-                // Come il CSV: con le colonne di coordinate la x e' l'est; una
-                // colonna WKT non fissa l'ordine e la richiesta non lo dice
-                // (GEO-002).
-                let crs_dichiarato = ResolvedCrs::new(Some(crs.to_owned()), kind, None);
-                CrsResolution::from(match geom {
-                    XlsxGeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
-                    XlsxGeomSpec::Wkt(_) | XlsxGeomSpec::None => crs_dichiarato,
-                })
-            }
+        let crs_dichiarato = if let Some(crs) = crs {
+            let kind = plenora_io_model::crs::crs_kind_for(Some(crs), None, "xls")?;
+            // Come il CSV: con le colonne di coordinate la x e' l'est; una
+            // colonna WKT non fissa l'ordine e la richiesta non lo dice
+            // (GEO-002).
+            let crs_dichiarato = ResolvedCrs::new(Some(crs.to_owned()), kind, None);
+            CrsResolution::from(match geom {
+                XlsxGeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
+                XlsxGeomSpec::Wkt(_) | XlsxGeomSpec::None => crs_dichiarato,
+            })
+        } else {
             // Geometria senza CRS: il foglio si descrive, non si legge, e il
             // codice dice che cosa manca.
-            None => {
-                let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
-                errore.driver = Some("xls".to_owned());
-                rifiuto = Some(errore);
-                CrsResolution::Missing
-            }
+            let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
+            errore.driver = Some("xls".to_owned());
+            rifiuto = Some(errore);
+            CrsResolution::Missing
         };
         let mut geometry_contract =
             GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs_dichiarato, true);

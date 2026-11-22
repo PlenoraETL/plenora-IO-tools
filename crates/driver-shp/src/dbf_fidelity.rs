@@ -211,7 +211,7 @@ fn codepage_error() -> PlenoraIoError {
 /// Vero se `errore` e' [`codepage_error`]: stessa riga della tabella, tutti
 /// gli assi uguali. E' un confronto con la regola, non con un testo scritto
 /// altrove: la regola e' una sola e vive qui accanto.
-pub(super) fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
+pub fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
     let regola = Situation::DbfEncodingUndecidable.rule();
     errore.code == regola.code
         && errore.category == regola.category
@@ -236,13 +236,12 @@ pub(super) fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
 /// # Errors
 ///
 /// [`codepage_error`] se l'header o i descrittori non si leggono.
-pub(super) fn candidati_codifica(
-    path: &Path,
-    row_limit: Option<u64>,
-) -> Result<Vec<PropostaCodifica>> {
-    let mut file = BufReader::new(File::open(path).map_err(|_| codepage_error())?);
+pub fn candidati_codifica(path: &Path, row_limit: Option<u64>) -> Result<Vec<PropostaCodifica>> {
+    let mut lettore = BufReader::new(File::open(path).map_err(|_| codepage_error())?);
     let mut header = [0_u8; 32];
-    file.read_exact(&mut header).map_err(|_| codepage_error())?;
+    lettore
+        .read_exact(&mut header)
+        .map_err(|_| codepage_error())?;
     let record_count = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     let header_length = usize::from(u16::from_le_bytes([header[8], header[9]]));
     let record_length = usize::from(u16::from_le_bytes([header[10], header[11]]));
@@ -251,21 +250,15 @@ pub(super) fn candidati_codifica(
     let mut descrittori: Vec<(Vec<u8>, u8, usize)> = Vec::new();
     let mut posizione = 32_usize;
     while posizione.saturating_add(32) <= header_length {
-        let mut descrittore = [0_u8; 32];
-        file.read_exact(&mut descrittore)
+        let mut campo = [0_u8; 32];
+        lettore
+            .read_exact(&mut campo)
             .map_err(|_| codepage_error())?;
-        if descrittore[0] == 0x0d {
+        if campo[0] == 0x0d {
             break;
         }
-        let fine = descrittore[..11]
-            .iter()
-            .position(|b| *b == 0)
-            .unwrap_or(11);
-        descrittori.push((
-            descrittore[..fine].to_vec(),
-            descrittore[11],
-            usize::from(descrittore[16]),
-        ));
+        let fine = campo[..11].iter().position(|b| *b == 0).unwrap_or(11);
+        descrittori.push((campo[..fine].to_vec(), campo[11], usize::from(campo[16])));
         posizione += 32;
     }
     let candidate: Vec<TextEncoding> = CODIFICHE_SCELTA
@@ -286,14 +279,10 @@ pub(super) fn candidati_codifica(
     let da_esaminare = u64::from(record_count)
         .min(row_limit.unwrap_or(RECORD_ESAMINATI_PER_LE_CANDIDATE))
         .min(RECORD_ESAMINATI_PER_LE_CANDIDATE);
-    if record_length > 0
-        && file
-            .seek(SeekFrom::Start(header_length as u64))
-            .is_ok()
-    {
+    if record_length > 0 && lettore.seek(SeekFrom::Start(header_length as u64)).is_ok() {
         let mut record = vec![0_u8; record_length];
         for _ in 0..da_esaminare {
-            if vive.iter().all(|vivo| !vivo) || file.read_exact(&mut record).is_err() {
+            if vive.iter().all(|vivo| !vivo) || lettore.read_exact(&mut record).is_err() {
                 // Nessuna candidata, o DBF piu' corto dell'header: le
                 // candidate restano quelle decise sui byte letti finora.
                 break;

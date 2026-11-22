@@ -861,7 +861,7 @@ pub trait OpenDatasetHandle: Send + Sync {
     }
     /// Le righe che il formato dichiara per un layer, prima di leggerle, con
     /// la fonte del numero. `None` per un formato che non le dichiara (CSV,
-    /// GeoJSON) o per un layer rifiutato.
+    /// `GeoJSON`) o per un layer rifiutato.
     fn righe_stimate(&self, _layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
         None
     }

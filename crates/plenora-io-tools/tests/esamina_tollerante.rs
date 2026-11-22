@@ -51,7 +51,7 @@ fn csv_con_coordinate(dir: &Path) -> String {
 /// Lo stesso CSV convertito nel formato chiesto, con il CRS dichiarato.
 fn converti(dir: &Path, sorgente: &str, formato: &str, destinazione: &str) -> String {
     let uscita = dir.join(destinazione).to_str().expect("UTF-8").to_owned();
-    let documento = esegui(&[
+    let mut argomenti = vec![
         "convert",
         sorgente,
         &uscita,
@@ -65,7 +65,11 @@ fn converti(dir: &Path, sorgente: &str, formato: &str, destinazione: &str) -> St
         "x_column=lon",
         "--in-opt",
         "y_column=lat",
-    ]);
+    ];
+    if formato == "shp" {
+        argomenti.extend(["--out-opt", "publish_mode=loose_shapefile_set"]);
+    }
+    let documento = esegui(&argomenti);
     assert!(
         documento.get("result").is_some(),
         "conversione verso {formato}: {documento}"
@@ -170,7 +174,9 @@ fn uno_shapefile_senza_prj_propone_epsg_4326_dal_riquadro_e_dichiara_le_righe() 
         "{layer}"
     );
     assert!(
-        layer["fields"].as_array().is_some_and(|campi| campi.len() == 2),
+        layer["fields"]
+            .as_array()
+            .is_some_and(|campi| campi.len() == 2),
         "{layer}"
     );
 
@@ -189,8 +195,11 @@ fn un_prj_malformato_non_e_un_crs_mancante() {
     let dir = tempfile::tempdir().expect("tempdir");
     let csv = csv_con_coordinate(dir.path());
     let shp = converti(dir.path(), &csv, "shp", "rotto.shp");
-    std::fs::write(Path::new(&shp).with_extension("prj"), "PROJCS[\"senza fine\"")
-        .expect(".prj riscritto");
+    std::fs::write(
+        Path::new(&shp).with_extension("prj"),
+        "PROJCS[\"senza fine\"",
+    )
+    .expect(".prj riscritto");
     let documento = esegui(&["inspect", &shp]);
     assert_eq!(documento["status"], "error", "{documento}");
     assert_eq!(documento["error"]["code"], "CRS_INVALID", "{documento}");
@@ -201,7 +210,7 @@ fn un_prj_malformato_non_e_un_crs_mancante() {
 fn un_xlsx_propone_la_colonna_wkt_e_senza_crs_rifiuta_il_foglio() {
     let dir = tempfile::tempdir().expect("tempdir");
     let csv = csv_con_coordinate(dir.path());
-    let xlsx = converti(dir.path(), &csv, "xlsx", "punti.xlsx");
+    let xlsx = converti(dir.path(), &csv, "xls", "punti.xlsx");
 
     // La conversione scrive la geometria come colonna WKT `geometry`: senza
     // opzioni e' un attributo di testo dal nome convenzionale.

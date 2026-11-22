@@ -896,7 +896,12 @@ fn crs_letto(percorso: &Path, opzioni: &[&str]) -> Result<Crs, String> {
     if !riuscita {
         return Err(format!("{}", busta["error"]["category"]));
     }
-    let geometria = &busta["result"]["layers"][0]["geometry"];
+    let layer = &busta["result"]["layers"][0];
+    // L-IO3: inspect descrive anche i layer che non si possono leggere.
+    if layer["status"]["readable"] == false {
+        return Err(format!("{}", layer["status"]["error"]["error"]["category"]));
+    }
+    let geometria = &layer["geometry"];
     let risoluzione = &geometria["crs_resolution"];
     let testo = |valore: &serde_json::Value| valore.as_str().map(str::to_owned);
     Ok(Crs {

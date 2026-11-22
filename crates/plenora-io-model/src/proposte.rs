@@ -44,7 +44,7 @@ pub struct Proposte {
 
 impl Proposte {
     #[must_use]
-    pub fn vuote(&self) -> bool {
+    pub const fn vuote(&self) -> bool {
         self.crs.is_empty() && self.dbf_encoding.is_empty() && self.geometry.is_empty()
     }
 }
@@ -128,10 +128,10 @@ pub enum FonteRighe {
     /// numero che `io.read` consegna.
     Header,
     /// I metadati del formato (il gruppo di righe di un Parquet, il conteggio
-    /// che `OGR_L_GetFeatureCount` legge dal FileGDB senza scansione).
+    /// che `OGR_L_GetFeatureCount` legge dal `FileGDB` senza scansione).
     Metadata,
     /// Un indice o un conteggio che il formato mantiene e che si legge senza
-    /// percorrere le righe (`SELECT COUNT(*)` su una tabella GeoPackage).
+    /// percorrere le righe (`SELECT COUNT(*)` su una tabella `GeoPackage`).
     Index,
     /// Le righe accettate dopo una scansione completa all'apertura: e' il
     /// numero esatto che `io.read` consegna.
