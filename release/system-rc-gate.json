@@ -51,6 +51,11 @@
     "geoarrow_extension"
   ],
   "required_properties": [
+    "field_alias",
+    "field_domain",
+    "domains",
+    "subtypes",
+    "layer_alias",
     "contract_version",
     "field_id",
     "types_declaration",

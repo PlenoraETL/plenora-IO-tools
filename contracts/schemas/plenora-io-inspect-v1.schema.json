@@ -64,6 +64,13 @@
                 },
                 "geometry": {
                   "type": "boolean"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Metadati Arrow (chiave e valore testuali), compresi alias, riferimenti ai domini, domini e sottotipi nativi."
                 }
               }
             }
@@ -179,6 +186,13 @@
                 }
               }
             ]
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Metadati Arrow (chiave e valore testuali), compresi alias, riferimenti ai domini, domini e sottotipi nativi."
           }
         }
       },

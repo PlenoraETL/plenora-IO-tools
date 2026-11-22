@@ -407,6 +407,9 @@
     ]
   },
   "crates/plenora-io-core/src/driver.rs": {
+    "domini": [
+      "Schema/Validate/Schema/Never"
+    ],
     "leggendo_arrow": [
       "DataMapping/Read/Format/Never"
     ],
@@ -598,6 +601,11 @@
     ],
     "verifica_dimensione_definizione": [
       "ResourceLimit/Validate/LimitExceeded/Never"
+    ]
+  },
+  "crates/plenora-io-model/src/domains.rs": {
+    "invalid": [
+      "Schema/Validate/Schema/Never"
     ]
   },
   "crates/plenora-io-model/src/error_table.rs": {

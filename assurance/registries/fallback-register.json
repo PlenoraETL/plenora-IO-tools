@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "descrizione": "Ogni degradazione a un valore di ripiego, con la sua ragione. Il conteggio e' verificato da scripts/check_assurance_fallbacks.sh, che confronta il codice con questo registro: muovere il numero senza scrivere la ragione e' cio' che il gate esiste per impedire.",
-  "totale": 260,
+  "totale": 261,
   "per_crate": {
     "driver-common": {
       "conteggio": 11,
@@ -16,8 +16,8 @@
       "ragione": "terminazione parser; nome diagnostico; Z=0 soltanto per geometrie XY; assi OCS e scale di default definiti dal modello DXF; accounting spool fail-closed su overflow/null e dimensioni difensive `Unknown`; decisioni coperte dai test geometrici, limite e spill Dal 2026-10-06 cinque in meno (15 -> 10, #32): i tre `unwrap_or` degli assi in `Transform3::ocs`, la normale dell'ellisse in `tessellate_ellipse3` e il peso `unwrap_or(1.0)` di `tessellate_spline3` sostituivano un valore del documento -- una normale nulla diventava l'asse Z, un peso non valido 1.0 -- e ora sono rifiuti espliciti. Le scale INSERT nulle (`if == 0.0 { 1.0 }`, non contate come forma) sono rifiutate nello stesso giro. Restano i ripieghi di `Transform::ocs` e `tessellate_spline` 2D, che il driver non chiama. Dal 24/10 due in meno (10 -> 8): i due `unwrap_or_default` di `crs_kind`, che classificava il genere cercando `PROJCS[` nel testo, sono tolti con la funzione; il genere lo decide `plenora_io_model::crs::crs_kind_for` sulla radice letta. CI-114: Confronto della precisione testuale: se il round-trip numerico non riesce conserva il valore per il confronto; nessun dato scritto viene sostituito."
     },
     "driver-filegdb": {
-      "conteggio": 8,
-      "ragione": "path/stem di staging non semantici; un fallback `custom` è confinato al costruttore dei test; dal 2026-08-24 anche `unwrap_or_else(|errore| panic!(...))` nel lettore della fixture del target `filegdb_reader`, che e' il modo in cui quel modulo di test dice «questa fixture doveva esserci» -- non una degradazione a un default, e la stessa forma gia' registrata per driver-common, driver-shp e plenora-io-tools R4e: conversione saturata del limite righe u64 nel take usize del reader GDAL. CI-114: Conteggio di perdita assente letto come zero nelle sonde del writer; i limiti mantengono la saturazione gia dichiarata."
+      "conteggio": 9,
+      "ragione": "path/stem di staging non semantici; un fallback `custom` è confinato al costruttore dei test; dal 2026-08-24 anche `unwrap_or_else(|errore| panic!(...))` nel lettore della fixture del target `filegdb_reader`, che e' il modo in cui quel modulo di test dice «questa fixture doveva esserci» -- non una degradazione a un default, e la stessa forma gia' registrata per driver-common, driver-shp e plenora-io-tools R4e: conversione saturata del limite righe u64 nel take usize del reader GDAL. CI-114: Conteggio di perdita assente letto come zero nelle sonde del writer; i limiti mantengono la saturazione gia dichiarata. L-IO7: alias di campo `native_aliases.get(nome).unwrap_or_else(|| field.alternative_name())`: se la definizione del layer non porta l'alias, si pubblica il nome alternativo che GDAL espone per il campo, che e' la stessa informazione letta dalla fonte secondaria, non un valore inventato."
     },
     "driver-geojson": {
       "conteggio": 5,

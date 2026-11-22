@@ -8,7 +8,7 @@
   "upstream_revision": "0b06a50a7d19ddd44f77e8c91599fd2d4384b12a",
   "vendor_path": "vendor/gdal",
   "file_count": 67,
-  "tree_sha256": "188b240b7c7251afeb02d53b4608caa0410ad54fcdfaf695d9e78c1066637ac2",
+  "tree_sha256": "74ad555bf44bd227363569e7a6c071c1594cd502f9a1b740924b07468264d64e",
   "functional_delta_files": [
     "build.rs",
     "src/config.rs",
@@ -17,6 +17,7 @@
     "src/spatial_ref/srs.rs",
     "src/temporal.rs",
     "src/temporal/tests.rs",
+    "src/vector/defn.rs",
     "src/vector/feature.rs",
     "src/vector/feature/temporal_tests.rs",
     "src/vector/layer.rs"
