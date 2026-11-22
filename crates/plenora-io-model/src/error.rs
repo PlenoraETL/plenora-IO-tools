@@ -127,6 +127,13 @@ pub enum IoErrorCode {
     Format,
     Crs,
     CrsUnresolved,
+    /// La sorgente non dichiara il CRS della geometria e nessuna opzione lo
+    /// fornisce: lo Shapefile senza `.prj`, il CSV o l'XLSX con colonne
+    /// geometriche senza `--assume-crs`. Non e' un CRS sbagliato (`Crs`) ne'
+    /// uno dichiarato e non risolto (`CrsUnresolved`): e' un'assenza che il
+    /// chiamante puo' colmare, e il codice stabile serve a chi deve chiederlo
+    /// all'utente invece di leggere il messaggio.
+    CrsRequired,
     Wkb,
     LimitExceeded,
     ReaderBusy,
@@ -153,6 +160,7 @@ impl IoErrorCode {
         Self::Format,
         Self::Crs,
         Self::CrsUnresolved,
+        Self::CrsRequired,
         Self::Wkb,
         Self::LimitExceeded,
         Self::ReaderBusy,

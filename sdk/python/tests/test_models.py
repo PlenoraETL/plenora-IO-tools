@@ -644,3 +644,84 @@ class StratiSenzaGeometriaOSenzaCrs(unittest.TestCase):
         sbagliato = {**self.SENZA_CRS, "geometry": {**self.SENZA_CRS["geometry"], "crs": 4326}}
         with self.assertRaises(ProtocolError):
             Inspect.from_json(inspect_sano(layers=[sbagliato]))
+
+
+def busta_errore_sana(codice: str, categoria: str) -> dict:
+    """La busta d'errore che `inspect` mette in `status.error` di un layer rifiutato."""
+    return {
+        "status": "error",
+        "protocol_version": 2,
+        "contract": "plenora-error-v1",
+        "error": {
+            "code": codice,
+            "category": categoria,
+            "phase": "validate",
+            "remote_effect": "none",
+            "retry": {"kind": "never"},
+            "message": "la sorgente non dichiara il CRS della geometria",
+        },
+    }
+
+
+class ProposteERigheStimate(unittest.TestCase):
+    """L-IO3 (10.1.0): `proposals` e `row_estimate` per layer.
+
+    Sono chiavi nuove e opzionali del contratto `plenora-io-inspect-v1`: una
+    busta di una 10.0.x non le porta, e il modello le riempie con il vuoto
+    (`Proposals()`, `None`) senza alzare. Quando ci sono, hanno la forma che lo
+    schema dichiara, e un tipo sbagliato e' `ProtocolError` come per ogni
+    altro campo.
+    """
+
+    RIFIUTATO = {
+        "status": {"readable": False, "error": busta_errore_sana("CRS_REQUIRED", "crs")},
+        "fields": [{"geometry": True, "name": "geometry", "nullable": True, "type": "Binary", "metadata": {}},
+                   {"geometry": False, "name": "nome", "nullable": True, "type": "Utf8", "metadata": {}}],
+        "geometry": {"crs": None, "crs_resolution": {"status": "missing"}, "kind": "Unresolved",
+                     "name": "geometry"},
+        "id": 0, "name": "punti", "metadata": {},
+        "proposals": {"crs": [{"id": "EPSG:4326", "reason": "geographic_extent"}],
+                      "dbf_encoding": [{"encoding": "windows-1252", "reason": "declared"},
+                                       {"encoding": "iso-8859-1", "reason": "exact_decode"}],
+                      "geometry": [{"options": {"x_column": "lon", "y_column": "lat"},
+                                    "reason": "name_and_type"}]},
+        "row_estimate": {"rows": 2, "source": "exact"},
+    }
+
+    def test_le_proposte_e_le_righe_si_leggono(self) -> None:
+        strato = Inspect.from_json(inspect_sano(layers=[self.RIFIUTATO])).layers[0]
+        self.assertFalse(strato.status["readable"])
+        self.assertFalse(strato.proposals.empty)
+        self.assertEqual([(c.id, c.reason) for c in strato.proposals.crs],
+                         [("EPSG:4326", "geographic_extent")])
+        self.assertEqual([c.encoding for c in strato.proposals.dbf_encoding],
+                         ["windows-1252", "iso-8859-1"])
+        self.assertEqual(strato.proposals.dbf_encoding[0].reason, "declared")
+        self.assertEqual(dict(strato.proposals.geometry[0].options),
+                         {"x_column": "lon", "y_column": "lat"})
+        self.assertEqual(strato.proposals.geometry[0].reason, "name_and_type")
+        self.assertEqual((strato.row_estimate.rows, strato.row_estimate.source), (2, "exact"))
+
+    def test_una_busta_senza_le_chiavi_nuove_ha_il_vuoto(self) -> None:
+        vecchio = {chiave: valore for chiave, valore in self.RIFIUTATO.items()
+                   if chiave not in ("proposals", "row_estimate")}
+        strato = Inspect.from_json(inspect_sano(layers=[vecchio])).layers[0]
+        self.assertTrue(strato.proposals.empty)
+        self.assertEqual(list(strato.proposals.crs), [])
+        self.assertIsNone(strato.row_estimate)
+        nullo = {**vecchio, "row_estimate": None, "proposals": {"crs": [], "dbf_encoding": [], "geometry": []}}
+        strato = Inspect.from_json(inspect_sano(layers=[nullo])).layers[0]
+        self.assertIsNone(strato.row_estimate)
+        self.assertTrue(strato.proposals.empty)
+
+    def test_una_forma_sbagliata_e_un_errore_di_protocollo(self) -> None:
+        for guasto in (
+            {"row_estimate": {"rows": "2", "source": "exact"}},
+            {"row_estimate": 2},
+            {"proposals": {"crs": [], "dbf_encoding": []}},
+            {"proposals": {"crs": [{"id": "EPSG:4326"}], "dbf_encoding": [], "geometry": []}},
+            {"proposals": {"crs": [], "dbf_encoding": [],
+                           "geometry": [{"options": {"x_column": 1}, "reason": "name_and_type"}]}},
+        ):
+            with self.assertRaises(ProtocolError, msg=repr(guasto)):
+                Inspect.from_json(inspect_sano(layers=[{**self.RIFIUTATO, **guasto}]))

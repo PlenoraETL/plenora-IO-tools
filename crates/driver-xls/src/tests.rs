@@ -721,7 +721,7 @@ fn n1_il_foglio_senza_celle_e_fermato_dallo_schema_prima_di_infer_layout() {
         &mut cartella,
         &foglio,
         &nomi_colonne,
-        "EPSG:4326",
+        Some("EPSG:4326"),
         opzioni.cancellation(),
         XlsxQuote::from_read_options(&opzioni),
         &NativeStyles::default(),

@@ -23,6 +23,7 @@
       "format",
       "crs",
       "crs_unresolved",
+      "crs_required",
       "wkb",
       "limit_exceeded",
       "reader_busy",

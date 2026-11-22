@@ -193,6 +193,114 @@
               "type": "string"
             },
             "description": "Metadati Arrow (chiave e valore testuali), compresi alias, riferimenti ai domini, domini e sottotipi nativi."
+          },
+          "proposals": {
+            "type": "object",
+            "required": [
+              "crs",
+              "dbf_encoding",
+              "geometry"
+            ],
+            "additionalProperties": false,
+            "$comment": "L-IO3 (10.1.0). Cio' che il driver **propone** e non decide: candidati verificati sui byte della sorgente, da ripassare come opzioni (`--assume-crs`, `--opt encoding=`, `--opt wkt_column=`/`x_column=`/`y_column=`). Ogni proposta porta la ragione come vocabolario chiuso: chi automatizza legge la ragione, chi legge a schermo legge il candidato. Tre elenchi vuoti significano «niente da proporre». Un layer con `status.readable: false` e `error.code` `CRS_REQUIRED` o `DBF_ENCODING_REQUIRED` e' il caso in cui guardare qui.",
+            "properties": {
+              "crs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reason": {
+                      "enum": [
+                        "geographic_extent"
+                      ]
+                    }
+                  }
+                }
+              },
+              "dbf_encoding": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "encoding",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "encoding": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reason": {
+                      "enum": [
+                        "declared",
+                        "exact_decode"
+                      ]
+                    }
+                  }
+                }
+              },
+              "geometry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "options",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "options": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "minProperties": 1
+                    },
+                    "reason": {
+                      "enum": [
+                        "name_and_type"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "row_estimate": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "rows",
+              "source"
+            ],
+            "additionalProperties": false,
+            "$comment": "L-IO3/L-IO9 (10.1.0). Le righe che il formato dichiara prima di leggerle, con la fonte: `header` comprende i record cancellati ed e' un tetto; `exact` e' il conteggio di una scansione completa all'apertura, uguale a cio' che io.read consegna. `null` per un formato che non le dichiara o un layer rifiutato.",
+            "properties": {
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "source": {
+                "enum": [
+                  "header",
+                  "metadata",
+                  "index",
+                  "exact"
+                ]
+              }
+            }
           }
         }
       },

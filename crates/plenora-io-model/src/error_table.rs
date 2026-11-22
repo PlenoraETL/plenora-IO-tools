@@ -54,6 +54,8 @@ rules! {
     (NestedArchive, Unsupported, Read, Unsupported, "UNSUPPORTED", "archivio annidato non supportato"),
     (UnsupportedArchiveFeature, Unsupported, Read, Unsupported, "UNSUPPORTED", "ZIP cifrato o con metodo diverso da stored (0) e deflate (8)"),
     (AmbiguousArchiveNames, DataMapping, Read, Format, "FORMAT_ERROR", "nomi dell'archivio che il filesystem confonde"),
+    (CrsRequired, Crs, Validate, CrsRequired, "CRS_REQUIRED", "la sorgente non dichiara il CRS della geometria: fornire --assume-crs (io.inspect propone i candidati)"),
+    (DbfEncodingUndecidable, DataMapping, Read, Format, "DBF_ENCODING_REQUIRED", "DBF: codepage sconosciuta o testo non decodificabile esattamente; indicare la codifica con l'opzione encoding (io.inspect propone le candidate) o nel .cpg"),
 }
 
 impl Situation {

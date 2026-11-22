@@ -305,6 +305,15 @@ class Client:
         non si risolve, e il driver rifiuta chiuso invece di indovinare. Passarlo
         e' dire «lo so io», e resta distinguibile nella busta -- `crs_resolution`
         porta lo `status` che dice da dove il CRS viene.
+
+        Una sorgente che non basta a leggersi -- uno Shapefile senza `.prj`, un
+        CSV o un XLSX con colonne geometriche e senza `assume_crs`, un DBF che
+        non si decodifica -- si descrive comunque: il layer ha
+        `status["readable"]` falso con il codice stabile (`CRS_REQUIRED`,
+        `DBF_ENCODING_REQUIRED`) e `Layer.proposals` porta i candidati che il
+        driver ha verificato sui byte (CRS, codifiche, colonne geometriche), da
+        ripassare come `assume_crs` o `options`. `Layer.row_estimate` dice le
+        righe che il formato dichiara prima di leggerle, con la fonte.
         """
         return self._esegui(
             self._argomenti("inspect", source, assume_crs, options), Inspect, source)

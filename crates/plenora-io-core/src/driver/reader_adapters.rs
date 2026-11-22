@@ -121,12 +121,17 @@ pub fn with_read_budget(
             }
         }
     }
+    // Un formato che non conserva gli oggetti illeggibili trasforma in errore
+    // d'apertura i rifiuti che **questi controlli comuni** hanno deciso. Un
+    // rifiuto che il driver stesso dichiara (`rifiuto_del_layer`) e' invece
+    // sempre uno stato enumerato: il driver ha gia' scelto di descrivere il
+    // layer e di non leggerlo -- lo Shapefile senza `.prj`, il DBF che non si
+    // decodifica, il CSV con geometria e senza CRS (L-IO3) -- e `io.inspect`
+    // lo pubblica con le proposte. Fino alla 10.0.0 anche quel rifiuto
+    // chiudeva l'apertura, e il driver non aveva modo di dire «c'e', ma».
     if !dataset.preserves_unreadable_objects() {
         for layer in dataset.layers() {
-            if let Some(error) = rifiuti
-                .remove(&layer.id.0)
-                .or_else(|| dataset.rifiuto_del_layer(layer.id))
-            {
+            if let Some(error) = rifiuti.remove(&layer.id.0) {
                 return Err(error);
             }
         }
@@ -174,6 +179,14 @@ impl OpenDatasetHandle for BudgetedDataset {
             .get(&layer.0)
             .cloned()
             .or_else(|| self.dataset.rifiuto_del_layer(layer))
+    }
+
+    fn proposte(&self, layer: LayerId) -> plenora_io_model::proposte::Proposte {
+        self.dataset.proposte(layer)
+    }
+
+    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
+        self.dataset.righe_stimate(layer)
     }
 
     fn open_layer_reader(

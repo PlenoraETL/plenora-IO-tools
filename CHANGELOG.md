@@ -94,6 +94,74 @@ accetta gli stessi tipi di prima.
   `declared_*`); CRC e lunghezza reale si verificano alla lettura.
 - Dati anteposti a uno ZIP senza offset corretti (autoestraenti) sono rifiutati.
 
+### L-IO3: `inspect` tollerante con proposte (2026-11-22)
+
+Minor: nessuna rottura dell'API Rust 10.0.0 (due metodi con default sul trait
+`OpenDatasetHandle`, una variante in piu' in `IoErrorCode`, due chiavi nuove
+nel contratto `plenora-io-inspect-v1`). **Cambia un codice di filo**: gli
+errori `crs` che non sono un CRS assente escono `CRS_INVALID` invece di
+`CRS_REQUIRED` (sotto).
+
+- Uno Shapefile senza `.prj`, un CSV o un XLSX con colonne geometriche e
+  senza `--assume-crs` non fermano piu' `io.inspect`: il layer si descrive con
+  lo schema inferito (nomi, tipi, geometria), il CRS e' `missing`,
+  `status.readable` e' falso e `status.error.error.code` e' `CRS_REQUIRED`,
+  codice stabile `IoErrorCode::CrsRequired` (categoria `crs`, fase `validate`).
+  `io.read` sullo stesso file risponde `CRS_REQUIRED`, non piu'
+  «scegliere --layer»: un oggetto unico si seleziona anche se rifiutato, e il
+  rifiuto e' la risposta. Nell'adapter comune (`with_read_budget`) un
+  rifiuto dichiarato dal driver e' sempre uno stato enumerato; solo i rifiuti
+  dei controlli comuni restano errori d'apertura per i formati che non
+  conservano gli oggetti illeggibili.
+- `proposals` per layer nel contratto di `inspect` (sempre presente, tre
+  elenchi): `crs` (`EPSG:4326` con ragione `geographic_extent` quando il
+  riquadro dell'header dello `.shp` sta in longitudine e latitudine, finito e
+  ordinato; nessuna proposta altrimenti), `dbf_encoding` (le codifiche della
+  tabella `encoding` che decodificano esattamente i nomi dei campi e i valori
+  Character dei primi 10 000 record, o fino a `--limit`; `declared` quella del
+  `.cpg` o dell'LDID se sopravvive, `exact_decode` le altre; solo `ascii` se
+  il testo e' tutto ASCII), `geometry` (opzioni `wkt_column` oppure
+  `x_column`/`y_column` pronte da ripassare, da una tabella unica di nomi
+  convenzionali in `driver-common` **e** dal tipo inferito, ragione
+  `name_and_type`; un nome ripetuto nell'intestazione non si propone). Le
+  proposte non sono mai applicate.
+- `row_estimate` per layer (`null` se il formato non le dichiara): lo
+  Shapefile da' il conteggio esatto della scansione d'apertura (`exact`) o,
+  con `--limit`, il conteggio dell'header DBF (`header`, comprende i record
+  cancellati). Le fonti `metadata` e `index` sono riservate a L-IO9 (GeoPackage,
+  GeoParquet, FileGDB).
+- Opzione di lettura `encoding` dello Shapefile (`utf-8`, `iso-8859-1`,
+  `ascii`, `windows-1250`..`windows-1258`): la scelta di chi legge vince sul
+  `.cpg` e sull'LDID -- a differenza di `--assume-crs`, perche' una codifica
+  sbagliata e' visibile e la scelta nasce dall'averla vista. La decodifica
+  resta esatta: un byte che la codifica scelta non decodifica e' ancora un
+  errore. Un DBF con codepage ignota, `.cpg` non ammesso o testo non
+  decodificabile non ferma `io.inspect`: layer con schema vuoto (i nomi sono
+  cio' che non si decodifica), `status.error.error.code`
+  `DBF_ENCODING_REQUIRED` (riga unica della tabella degli errori, codice
+  `format`, categoria `data_mapping`), e le candidate in `proposals`.
+- Codici di filo: `CRS_REQUIRED` e' ora **solo** il CRS assente che il
+  chiamante puo' fornire. Fino alla 10.0.0 lo portava ogni errore `crs`: un
+  `.prj` malformato, un `--assume-crs` in conflitto con l'autorita'
+  dichiarata, una definizione che GEO-005 rifiuta -- casi in cui fornire un
+  CRS non e' la risposta. Quelli escono `CRS_INVALID`. Chi filtrava su
+  `CRS_REQUIRED` per chiedere il CRS all'utente ora riceve solo i casi in cui
+  la domanda ha senso; chi lo usava come «errore CRS qualunque» deve guardare
+  `category: crs`, che e' invariata.
+- Rust: `plenora_io_model::proposte` (`Proposte`, `PropostaCrs`,
+  `PropostaCodifica`, `PropostaGeometria`, `RigheStimate` e le ragioni come
+  enum chiuse); `OpenDatasetHandle::proposte(layer)` e `righe_stimate(layer)`
+  con default vuoto/`None`, inoltrati dall'adapter del budget;
+  `driver_common::proposte_geometria`, `ClasseColonna`,
+  `geometry_field_opzionale`. SDK Python: `Layer.proposals` (`Proposals`,
+  `CrsProposal`, `DbfEncodingProposal`, `GeometryProposal`) e
+  `Layer.row_estimate` (`RowEstimate`), assenti nelle buste piu' vecchie.
+- Da fare nella passata di qualifica del lotto: registri (quartetto: siti
+  nuovi `CrsRequired` in shp/csv/xls e `DbfEncodingUndecidable`; fallback;
+  manifesto `cli-protocol-v2.json` con le chiavi `proposals` e `row_estimate`;
+  fixture `qualification_i_cases.json` con `CRS_INVALID`), docset (PRODUCT.md,
+  README dell'SDK), impronte, matrice di handoff rigenerata.
+
 ## 10.0.0 - 2026-11-18
 
 ### Cambiamenti incompatibili

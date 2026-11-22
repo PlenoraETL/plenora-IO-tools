@@ -23,10 +23,12 @@ use serde_json::Value as JsonValue;
 
 use driver_common::wkt_lossless::{format_wkt, parse_wkt_bounded};
 use driver_common::{
-    classify_i64, geometry_field, geometry_index, ColType, InferredColumnBuilder,
+    classify_i64, geometry_index, ColType, InferredColumnBuilder,
     ObservedValueClass, TypeAccumulator, ValidatedArray,
 };
 use driver_common::{colonna_per_nome, ColonnaPerNome};
+#[cfg(test)]
+use driver_common::geometry_field;
 use plenora_io_core::descriptor::{
     CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
     WriteMode,
@@ -51,8 +53,9 @@ use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::ResolvedCrs;
+use plenora_io_model::crs::{CrsResolution, ResolvedCrs};
 use plenora_io_model::geometry::with_geometry_contract_metadata;
+use plenora_io_model::proposte::Proposte;
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::wkb::{decode_wkb, WkbCoordinate, WkbFlavor, WkbGeometry, WkbValue};
 use plenora_io_model::{
@@ -369,6 +372,7 @@ impl FormatDriver for XlsDriver {
         let mut layers = Vec::new();
         let mut contents = Vec::new();
         let mut rifiuti = BTreeMap::new();
+        let mut proposte: BTreeMap<u32, Proposte> = BTreeMap::new();
         for (index, sheet) in sheets.iter().enumerate() {
             opts.ensure_active()?;
             let id = LayerId(u32::try_from(index).map_err(|_| {
@@ -381,7 +385,7 @@ impl FormatDriver for XlsDriver {
                         plenora_io_model::CapabilityReason::ObjectChartSheet,
                     ));
                 }
-                let crs = opts.assume_crs.as_deref().unwrap_or("");
+                let crs = opts.assume_crs.as_deref();
                 let styles = NativeStyles::read(&path, &sheet.name, opts.budget())?;
                 infer_layout(
                     &mut wb,
@@ -398,7 +402,17 @@ impl FormatDriver for XlsDriver {
                 )
             })();
             let (mut contract, content) = match result {
-                Ok((layout, contract, spool)) => (contract, Some((layout, spool))),
+                Ok((layout, contract, spool)) => {
+                    // Il foglio si descrive; se la sua geometria e' senza CRS
+                    // non si legge, e il rifiuto porta il codice stabile.
+                    if let Some(rifiuto) = &layout.rifiuto {
+                        rifiuti.insert(id.0, rifiuto.clone());
+                    }
+                    if !layout.proposte.vuote() {
+                        proposte.insert(id.0, layout.proposte.clone());
+                    }
+                    (contract, Some((layout, spool)))
+                }
                 Err(error)
                     if matches!(
                         error.category,
@@ -444,6 +458,7 @@ impl FormatDriver for XlsDriver {
                 layers,
                 contents,
                 rifiuti,
+                proposte,
                 default_layer,
                 reader_gate: SingleReaderGate::new(DESCRIPTOR.id()),
             }),
@@ -810,6 +825,7 @@ struct XlsDataset {
     layers: Vec<LayerContract>,
     contents: Vec<Option<(XlsxLayout, Arc<tempfile::NamedTempFile>)>>,
     rifiuti: BTreeMap<u32, PlenoraIoError>,
+    proposte: BTreeMap<u32, Proposte>,
     default_layer: Option<LayerId>,
     reader_gate: SingleReaderGate,
 }
@@ -835,6 +851,9 @@ impl OpenDatasetHandle for XlsDataset {
     }
     fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
         self.rifiuti.get(&layer.0).cloned()
+    }
+    fn proposte(&self, layer: LayerId) -> Proposte {
+        self.proposte.get(&layer.0).cloned().unwrap_or_default()
     }
     fn layers(&self) -> &[LayerContract] {
         &self.layers
@@ -894,6 +913,11 @@ struct XlsxLayout {
     attrs: Vec<(u32, ColType)>,
     schema: SchemaRef,
     data_rows: usize,
+    /// Geometria dichiarata senza CRS: il foglio si descrive e non si legge.
+    rifiuto: Option<PlenoraIoError>,
+    /// Le colonne che dichiarerebbero una geometria, quando non ne e'
+    /// dichiarata una.
+    proposte: Proposte,
 }
 
 #[derive(Clone, Copy)]
@@ -1674,7 +1698,7 @@ fn infer_layout<RS>(
     workbook: &mut Xlsx<RS>,
     sheet: &str,
     opts: &BTreeMap<String, String>,
-    crs: &str,
+    crs: Option<&str>,
     cancellation: &CancellationToken,
     quote: XlsxQuote,
     styles: &NativeStyles,
@@ -1874,21 +1898,30 @@ where
     // Il genere con la regola comune dei driver: prima un elenco proprio, che
     // distingueva le maiuscole (`epsg:4326` era ignoto) e non conosceva
     // `EPSG:3857`.
+    let mut rifiuto = None;
     let geometry_contract = if matches!(geom, XlsxGeomSpec::None) {
         None
     } else {
-        if crs.is_empty() {
-            return Err(PlenoraIoError::crs_redatto(&PublicMessage::Curated(
-                "XLSX con geometria richiede --assume-crs",
-            )));
-        }
-        let kind = plenora_io_model::crs::crs_kind_for(Some(crs), None, "xls")?;
-        // Come il CSV: con le colonne di coordinate la x e' l'est; una colonna
-        // WKT non fissa l'ordine e la richiesta non lo dice (GEO-002).
-        let crs_dichiarato = ResolvedCrs::new(Some(crs.to_owned()), kind, None);
-        let crs_dichiarato = match geom {
-            XlsxGeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
-            XlsxGeomSpec::Wkt(_) | XlsxGeomSpec::None => crs_dichiarato,
+        let crs_dichiarato = match crs {
+            Some(crs) => {
+                let kind = plenora_io_model::crs::crs_kind_for(Some(crs), None, "xls")?;
+                // Come il CSV: con le colonne di coordinate la x e' l'est; una
+                // colonna WKT non fissa l'ordine e la richiesta non lo dice
+                // (GEO-002).
+                let crs_dichiarato = ResolvedCrs::new(Some(crs.to_owned()), kind, None);
+                CrsResolution::from(match geom {
+                    XlsxGeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
+                    XlsxGeomSpec::Wkt(_) | XlsxGeomSpec::None => crs_dichiarato,
+                })
+            }
+            // Geometria senza CRS: il foglio si descrive, non si legge, e il
+            // codice dice che cosa manca.
+            None => {
+                let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
+                errore.driver = Some("xls".to_owned());
+                rifiuto = Some(errore);
+                CrsResolution::Missing
+            }
         };
         let mut geometry_contract =
             GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs_dichiarato, true);
@@ -1908,7 +1941,7 @@ where
     let mut fields = Vec::new();
     if let Some(geometry) = &geometry_contract {
         fields.push(with_geometry_contract_metadata(
-            &geometry_field(GEOMETRY, crs),
+            &driver_common::geometry_field_opzionale(GEOMETRY, geometry.crs.id()),
             geometry,
         ));
     }
@@ -1953,6 +1986,26 @@ where
         attribute_index += 1;
     }
 
+    // Senza geometria dichiarata, le colonne che potrebbero dichiararla: dal
+    // nome e dal tipo inferito, con la tabella comune di `driver-common`.
+    let proposte = if geometry_contract.is_none() {
+        Proposte {
+            geometry: driver_common::proposte_geometria(
+                &fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name().as_str(),
+                            driver_common::ClasseColonna::di(field.data_type()),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            ..Proposte::default()
+        }
+    } else {
+        Proposte::default()
+    };
     let schema: SchemaRef = Arc::new(Schema::new(fields));
     let contract = if let Some(geometry) = geometry_contract {
         DataContract::new(
@@ -1969,6 +2022,8 @@ where
             attrs,
             schema,
             data_rows: row_count,
+            rifiuto,
+            proposte,
         },
         contract,
         spool,

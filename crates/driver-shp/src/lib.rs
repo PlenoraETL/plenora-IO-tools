@@ -31,8 +31,10 @@ use shapefile::{
     PolygonZ, Polyline, PolylineM, PolylineZ, Shape, ShapeReader, ShapeType, Writer, NO_DATA,
 };
 
+#[cfg(test)]
+use driver_common::geometry_field;
 use driver_common::{
-    classify_i64, geometry_field, geometry_index, ColType, InferredColumnBuilder,
+    classify_i64, geometry_index, ColType, InferredColumnBuilder,
     ObservedValueClass, TypeAccumulator, ValidatedArray,
 };
 use plenora_io_core::descriptor::{
@@ -62,7 +64,8 @@ use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::{CrsDefinitionFormat, RawCrs, ResolvedCrs};
+use plenora_io_model::crs::{CrsDefinitionFormat, CrsResolution, RawCrs, ResolvedCrs};
+use plenora_io_model::proposte::{FonteRighe, PropostaCrs, Proposte, RagioneCrs, RigheStimate};
 use plenora_io_model::geometry::{with_geometry_contract_metadata, GEO_CRS_KEY};
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::wkb::{
@@ -528,6 +531,13 @@ const SCHEMA_OPZIONI: SchemaOpzioniFormato = SchemaOpzioniFormato::nuovo(&[
         descrizione: "forma di pubblicazione; .shp.d si deduce, .shp va accettata",
     },
     OpzioneFormato {
+        chiave: "encoding",
+        fase: FaseOpzione::Lettura,
+        valore: ValoreAmmesso::Enumerato(dbf_fidelity::CODIFICHE_SCELTA),
+        predefinito: None,
+        descrizione: "codifica del testo DBF scelta da chi legge; vince su .cpg e LDID",
+    },
+    OpzioneFormato {
         chiave: "row_diagnostics.examples_limit",
         fase: FaseOpzione::Lettura,
         valore: ValoreAmmesso::Intero {
@@ -649,18 +659,79 @@ impl FormatDriver for ShpDriver {
             source,
             &mut opts,
         )?)?;
-        valida_struttura_shp(&path, physical_prefix(&path, opts.row_limit)?)?;
+        let name = source_name.unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("layer")
+                .to_owned()
+        });
+        let scelta = opts.format_options.get("encoding").map(String::as_str);
         // Pass 1: inferenza schema (nomi + tipi) dai record, a RAM O(ncol).
+        //
+        // Un DBF che non si decodifica non ferma l'apertura: il layer resta
+        // enumerato e non leggibile, e le codifiche candidate, verificate sui
+        // byte, escono come proposte di `io.inspect`. Ogni altro errore resta
+        // un errore.
+        let inferenza = (|| -> Result<ShpInference> {
+            valida_struttura_shp(&path, physical_prefix(&path, opts.row_limit, scelta)?)?;
+            infer_shp_schema(&path, opts.row_limit, scelta)
+        })();
         let ShpInference {
             cols,
             dbf_layout,
             geometry_info,
             active_row_count,
             loss,
-        } = infer_shp_schema(&path, opts.row_limit)?;
+        } = match inferenza {
+            Ok(inferenza) => inferenza,
+            Err(errore) if dbf_fidelity::e_errore_di_codifica(&errore) => {
+                let dbf = plenora_io_core::dataset_files::companion(&path, "dbf")?;
+                let dbf_encoding = dbf_fidelity::candidati_codifica(&dbf, opts.row_limit)?;
+                return plenora_io_core::with_read_budget(
+                    Box::new(ShpDataset::rifiutato(
+                        name,
+                        errore,
+                        Proposte {
+                            dbf_encoding,
+                            ..Proposte::default()
+                        },
+                    )),
+                    &opts,
+                    false,
+                );
+            }
+            Err(errore) => return Err(errore),
+        };
         let row_diagnostics =
             ShpRowDiagnosticsConfig::from_options(&opts.format_options, &cols, &dbf_layout)?;
-        let crs = resolve_crs(&path, &opts)?;
+        let crs = risolvi_crs(&path, &opts)?;
+        // Senza `.prj` e senza opzione la geometria e' senza CRS: il layer si
+        // descrive e non si legge, con il codice stabile che dice che cosa
+        // manca, e il riquadro dell'header dice se `EPSG:4326` e' un candidato.
+        let (rifiuto, proposte) = if matches!(crs, CrsResolution::Missing) {
+            let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
+            errore.driver = Some("shp".to_owned());
+            (
+                Some(errore),
+                Proposte {
+                    crs: proposta_crs_dal_riquadro(&path),
+                    ..Proposte::default()
+                },
+            )
+        } else {
+            (None, Proposte::default())
+        };
+        let righe = Some(if opts.row_limit.is_none() {
+            RigheStimate {
+                rows: active_row_count,
+                source: FonteRighe::Exact,
+            }
+        } else {
+            RigheStimate {
+                rows: u64::from(dbf_layout.record_count),
+                source: FonteRighe::Header,
+            }
+        });
         let mut geometry_contract =
             GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs.clone(), true);
         geometry_contract.dimensions = geometry_info.dimensions;
@@ -678,9 +749,17 @@ impl FormatDriver for ShpDriver {
                 .native_metadata
                 .insert("shp.measure_no_data".to_owned(), NO_DATA.to_string());
         }
-        let crs_id = resolved_crs_id(&crs)?;
-        let geometry_field =
-            with_geometry_contract_metadata(&geometry_field(GEOMETRY, crs_id), &geometry_contract);
+        // Un CRS risolto porta un identificatore, o e' un errore: vietato
+        // inventare un'etichetta Arrow. Un CRS assente non ne porta, e il
+        // campo lo dice non portando la chiave.
+        let crs_id = match &crs {
+            CrsResolution::Resolved(risolto) => Some(resolved_crs_id(risolto)?),
+            CrsResolution::DeclaredButUnresolved(_) | CrsResolution::Missing => None,
+        };
+        let geometry_field = with_geometry_contract_metadata(
+            &driver_common::geometry_field_opzionale(GEOMETRY, crs_id),
+            &geometry_contract,
+        );
         let mut fields = vec![geometry_field];
         for column in &cols {
             fields.push(Field::new(
@@ -694,27 +773,26 @@ impl FormatDriver for ShpDriver {
             plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry_contract),
             Some(geometry_contract.clone()),
         );
-        let name = source_name.unwrap_or_else(|| {
-            path.file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("layer")
-                .to_owned()
-        });
         plenora_io_core::with_read_budget(
             Box::new(ShpDataset {
-                path,
-                cols,
-                dbf_layout,
-                dimensions: geometry_contract.dimensions,
-                shape_type: geometry_info.shape_type,
-                active_row_count,
-                loss,
-                row_diagnostics,
                 layers: vec![LayerContract {
                     id: LayerId(0),
                     name,
                     contract,
                 }],
+                rifiuto,
+                proposte,
+                righe,
+                contenuto: Some(ShpContenuto {
+                    path,
+                    cols,
+                    dbf_layout,
+                    dimensions: geometry_contract.dimensions,
+                    shape_type: geometry_info.shape_type,
+                    active_row_count,
+                    loss,
+                    row_diagnostics,
+                }),
             }),
             &opts,
             false,
@@ -810,7 +888,24 @@ impl FormatDriver for ShpDriver {
 
 // --- lettura streaming -----------------------------------------------------
 
+/// Il dataset aperto: un solo layer, leggibile o rifiutato.
+///
+/// Un layer rifiutato (DBF che non si decodifica, geometria senza CRS) ha
+/// `rifiuto` e non ha `contenuto`, o ha un contenuto che `open_layer_reader`
+/// non raggiunge: `io.inspect` lo descrive con le `proposte`, `io.read` riceve
+/// il rifiuto. Un rifiuto dichiarato dal driver e' uno stato enumerato per
+/// l'adapter comune (`with_read_budget`), e l'apertura riesce con il layer in
+/// quello stato.
 struct ShpDataset {
+    layers: Vec<LayerContract>,
+    rifiuto: Option<PlenoraIoError>,
+    proposte: Proposte,
+    righe: Option<RigheStimate>,
+    contenuto: Option<ShpContenuto>,
+}
+
+/// Cio' che serve a leggere: c'e' solo quando l'inferenza e' riuscita.
+struct ShpContenuto {
     path: PathBuf,
     cols: Vec<ShpColumn>,
     dbf_layout: DbfLayout,
@@ -819,19 +914,96 @@ struct ShpDataset {
     active_row_count: u64,
     loss: LossReport,
     row_diagnostics: ShpRowDiagnosticsConfig,
-    layers: Vec<LayerContract>,
+}
+
+impl ShpDataset {
+    /// Il dataset di un DBF che non si decodifica: schema vuoto, rifiuto e
+    /// proposte. Lo schema e' vuoto perche' i nomi dei campi sono proprio
+    /// cio' che non si e' saputo decodificare.
+    fn rifiutato(name: String, rifiuto: PlenoraIoError, proposte: Proposte) -> Self {
+        Self {
+            layers: vec![LayerContract {
+                id: LayerId(0),
+                name,
+                contract: DataContract::new(Arc::new(Schema::empty()), None),
+            }],
+            rifiuto: Some(rifiuto),
+            proposte,
+            righe: None,
+            contenuto: None,
+        }
+    }
+}
+
+/// `EPSG:4326` come candidato se il riquadro dell'header dello `.shp` sta in
+/// longitudine e latitudine, con coordinate finite. Un header che non si
+/// legge non propone nulla: la proposta e' un di piu', non un errore.
+fn proposta_crs_dal_riquadro(path: &Path) -> Vec<PropostaCrs> {
+    let mut intestazione = [0_u8; SHP_HEADER_SIZE];
+    let letta = File::open(path)
+        .and_then(|mut file| file.read_exact(&mut intestazione))
+        .is_ok();
+    if !letta {
+        return Vec::new();
+    }
+    let coordinata = |inizio: usize| {
+        let mut byte = [0_u8; 8];
+        byte.copy_from_slice(&intestazione[inizio..inizio + 8]);
+        f64::from_le_bytes(byte)
+    };
+    let (xmin, ymin, xmax, ymax) = (
+        coordinata(36),
+        coordinata(44),
+        coordinata(52),
+        coordinata(60),
+    );
+    let geografico = [xmin, xmax].iter().all(|x| x.is_finite() && (-180.0..=180.0).contains(x))
+        && [ymin, ymax].iter().all(|y| y.is_finite() && (-90.0..=90.0).contains(y))
+        && xmin <= xmax
+        && ymin <= ymax;
+    if geografico {
+        vec![PropostaCrs {
+            id: "EPSG:4326".to_owned(),
+            reason: RagioneCrs::GeographicExtent,
+        }]
+    } else {
+        Vec::new()
+    }
 }
 
 impl OpenDatasetHandle for ShpDataset {
     fn layers(&self) -> &[LayerContract] {
         &self.layers
     }
+    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
+        self.layers
+            .iter()
+            .any(|candidato| candidato.id == layer)
+            .then(|| self.rifiuto.clone())
+            .flatten()
+    }
+    fn proposte(&self, layer: LayerId) -> Proposte {
+        if self.layers.iter().any(|candidato| candidato.id == layer) {
+            self.proposte.clone()
+        } else {
+            Proposte::default()
+        }
+    }
+    fn righe_stimate(&self, layer: LayerId) -> Option<RigheStimate> {
+        self.layers
+            .iter()
+            .any(|candidato| candidato.id == layer)
+            .then_some(self.righe)
+            .flatten()
+    }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
+        let vuoto = LossReport::default();
+        let loss = self.contenuto.as_ref().map_or(&vuoto, |contenuto| &contenuto.loss);
         let mut assessment = plenora_io_core::FidelityAssessment::for_format(
             DESCRIPTOR.id(),
             DESCRIPTOR.fidelity_class(),
         )
-        .with_loss_report(&self.loss);
+        .with_loss_report(loss);
         assessment.add_reason(
             plenora_io_core::loss::FidelityReasonCode::FormatConstraint,
             "DBF in fase read: la codepage dichiarata e' applicata; l'appartenenza del companion CPG al dataset non e' attestabile dai byte",
@@ -842,6 +1014,12 @@ impl OpenDatasetHandle for ShpDataset {
         if !self.layers.iter().any(|layer| layer.id == request.layer) {
             return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
         }
+        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
+            return Err(rifiuto);
+        }
+        let Some(contenuto) = self.contenuto.as_ref() else {
+            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
+        };
 
         plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
         let (indices, layer) = plenora_io_core::project_layer_contract(&self.layers[0], request)?;
@@ -851,7 +1029,7 @@ impl OpenDatasetHandle for ShpDataset {
             .filter_map(|&index| {
                 index
                     .checked_sub(1)
-                    .and_then(|column_index| self.cols.get(column_index))
+                    .and_then(|column_index| contenuto.cols.get(column_index))
                     .cloned()
             })
             .collect();
@@ -860,18 +1038,18 @@ impl OpenDatasetHandle for ShpDataset {
             request.batch_target,
         );
         let reader = spawn_parser(ShpParserInput {
-            path: self.path.clone(),
+            path: contenuto.path.clone(),
             schema: layer.contract.schema.clone(),
             cols,
-            dbf_layout: self.dbf_layout.clone(),
-            dimensions: self.dimensions,
-            expected_shape_type: self.shape_type,
-            expected_active_rows: self.active_row_count,
+            dbf_layout: contenuto.dbf_layout.clone(),
+            dimensions: contenuto.dimensions,
+            expected_shape_type: contenuto.shape_type,
+            expected_active_rows: contenuto.active_row_count,
             include_geometry,
             batch_sizer,
             layer,
-            loss: self.loss.clone(),
-            row_diagnostics: self.row_diagnostics.clone(),
+            loss: contenuto.loss.clone(),
+            row_diagnostics: contenuto.row_diagnostics.clone(),
             scope: request.scope,
             cancellation: request.cancellation.clone(),
         })?;
@@ -1644,7 +1822,14 @@ const GRAMMATICHE_DEL_PRJ: &[CrsDefinitionFormat] =
 
 // --- lettura: helpers ------------------------------------------------------
 
-fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
+/// Il CRS dal `.prj`, oppure da `--assume-crs`, oppure **assente**.
+///
+/// Fino alla 10.0.0 lo Shapefile senza `.prj` e senza opzione era un errore
+/// `crs` gia' all'apertura, e `io.inspect` non diceva nulla del file. Ora e'
+/// `CrsResolution::Missing`: il chiamante enumera il layer, lo dichiara non
+/// leggibile con `CrsRequired` e propone i candidati. Un `.prj` che c'e' e non
+/// va bene resta un errore, come prima: non e' un'assenza da colmare.
+fn risolvi_crs(path: &Path, opts: &ReadOptions) -> Result<CrsResolution> {
     let prj = plenora_io_core::dataset_files::companion(path, "prj")?;
     if let Some(wkt) = leggi_prj(&prj)? {
         let assunta = opts.assume_crs.as_deref();
@@ -1659,7 +1844,7 @@ fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
             }) {
                 return Err(contraddice_il_prj());
             }
-            return Ok(ResolvedCrs::wgs84());
+            return Ok(ResolvedCrs::wgs84().into());
         }
         // Ogni altro `.prj` e' una definizione WKT, e l'identificatore lo
         // decide la regola unica del modello, la stessa del DXF: radice letta
@@ -1679,15 +1864,17 @@ fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
         let kind = plenora_io_model::crs::crs_kind_for(Some(&id), Some(&wkt), "shp")?;
         // Lo Shapefile memorizza x poi y, e x e' easting o longitudine:
         // l'ordine viene dal formato, non dal registro (GEO-002).
-        return Ok(ResolvedCrs::new(Some(id), kind, Some(wkt)).stored_east_first());
+        return Ok(ResolvedCrs::new(Some(id), kind, Some(wkt))
+            .stored_east_first()
+            .into());
     }
     let Some(id) = opts.assume_crs.as_deref() else {
-        return Err(PlenoraIoError::crs_redatto(&PublicMessage::Curated(
-            "Shapefile senza .prj: fornire --assume-crs",
-        )));
+        return Ok(CrsResolution::Missing);
     };
     let kind = plenora_io_model::crs::crs_kind_for(Some(id), None, "shp")?;
-    Ok(ResolvedCrs::new(Some(id.to_owned()), kind, None).stored_east_first())
+    Ok(ResolvedCrs::new(Some(id.to_owned()), kind, None)
+        .stored_east_first()
+        .into())
 }
 
 /// Il testo del `.prj`, oppure `None` se il file non c'e'.
@@ -1738,6 +1925,21 @@ fn leggi_prj(prj: &Path) -> Result<Option<String>> {
         return Err(PlenoraIoError::crs_redatto(&PublicMessage::Curated("Shapefile: .prj vuoto; ripristinare il CRS oppure rimuovere il file vuoto e fornire --assume-crs")));
     }
     Ok(Some(testo))
+}
+
+/// La forma stretta di [`risolvi_crs`], per le prove della regola del `.prj`:
+/// un CRS assente e' l'errore che era fino alla 10.0.0, quello che `open` ora
+/// trasforma in un layer rifiutato con `CrsRequired`.
+#[cfg(test)]
+fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
+    match risolvi_crs(path, opts)? {
+        CrsResolution::Resolved(crs) => Ok(crs),
+        CrsResolution::Missing | CrsResolution::DeclaredButUnresolved(_) => Err(
+            PlenoraIoError::crs_redatto(&PublicMessage::Curated(
+                "Shapefile senza .prj: fornire --assume-crs",
+            )),
+        ),
+    }
 }
 
 fn resolved_crs_id(crs: &ResolvedCrs) -> Result<&str> {
@@ -2749,10 +2951,14 @@ fn descrittori_concordi(dichiarati: usize, decodificati: usize) -> Result<()> {
     )))
 }
 
-fn read_dbf_layout(shp_path: &Path, row_limit: Option<u64>) -> Result<DbfLayout> {
+fn read_dbf_layout(
+    shp_path: &Path,
+    row_limit: Option<u64>,
+    scelta: Option<&str>,
+) -> Result<DbfLayout> {
     let path = plenora_io_core::dataset_files::companion(shp_path, "dbf")?;
     valida_intestazione_dbf(&path, row_limit)?;
-    let encoding = dbf_fidelity::TextEncoding::from_path(&path)?;
+    let encoding = dbf_fidelity::TextEncoding::from_path(&path, scelta)?;
     let decoded_names = dbf_fidelity::reader(&path)
         .map_err(|_| err(&PublicMessage::Curated("apertura dello schema DBF fallita")))?
         .fields()
@@ -3403,13 +3609,17 @@ fn infer_geometry_info(
 // verifica di precisione condividono lo stesso scorrimento dei record. Spezzarla
 // significherebbe rileggere il file e perdere la garanzia O(ncol).
 #[allow(clippy::too_many_lines)]
-fn infer_shp_schema(path: &Path, row_limit: Option<u64>) -> Result<ShpInference> {
-    let dbf_layout = read_dbf_layout(path, row_limit)?;
+fn infer_shp_schema(
+    path: &Path,
+    row_limit: Option<u64>,
+    scelta: Option<&str>,
+) -> Result<ShpInference> {
+    let dbf_layout = read_dbf_layout(path, row_limit, scelta)?;
     let mut exact_rows = DbfExactIntegerRows::open(path, &dbf_layout)?;
     let geometry_info = infer_geometry_info(
         path,
         dbf_layout.record_count,
-        physical_prefix(path, row_limit)?,
+        physical_prefix(path, row_limit, scelta)?,
     )?;
     // `read_dbf_layout` ha gia' validato lo stesso file poche righe sopra, e la
     // ripetizione e' voluta: la garanzia deve valere per **questa** apertura,
@@ -3583,6 +3793,9 @@ fn spawn_parser(input: ShpParserInput) -> Result<Box<dyn LayerReader>> {
             ReadScope::Complete => None,
             ReadScope::AcceptedRows(n) => Some(n),
         },
+        // La codifica gia' decisa all'apertura, per nome: la stessa scelta,
+        // non una nuova lettura del `.cpg`.
+        dbf_layout.encoding.nome(),
     )?;
     valida_struttura_shp(&path, physical_limit)?;
     valida_intestazione_dbf(
@@ -4117,11 +4330,11 @@ pub fn __fuzz_leggi_bundle(dati: &[u8], opts: ReadOptions) -> Result<usize> {
 mod tests;
 
 /// Map the active row prefix to physical records, without decoding cell values.
-fn physical_prefix(path: &Path, limit: Option<u64>) -> Result<Option<u64>> {
+fn physical_prefix(path: &Path, limit: Option<u64>, scelta: Option<&str>) -> Result<Option<u64>> {
     let Some(limit) = limit else {
         return Ok(None);
     };
-    let layout = read_dbf_layout(path, Some(limit))?;
+    let layout = read_dbf_layout(path, Some(limit), scelta)?;
     let mut rows = DbfExactIntegerRows::open(path, &layout)?;
     let mut active = 0_u64;
     while active < limit {

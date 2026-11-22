@@ -55,7 +55,8 @@ use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::ResolvedCrs;
+use plenora_io_model::crs::{CrsResolution, ResolvedCrs};
+use plenora_io_model::proposte::Proposte;
 
 fn native_read_loss(
     path: &SourceData,
@@ -445,28 +446,40 @@ impl FormatDriver for CsvDriver {
         let quote = QuoteInferenza::from_read_options(&opts);
         let attrs = infer_types(&path, delim, &headers, &geom_cols, quote)?;
 
+        // Una geometria dichiarata senza CRS non ferma l'apertura: il layer si
+        // descrive con lo schema inferito e non si legge, con il codice stabile
+        // `CrsRequired`. Una sorgente senza geometria dichiarata riceve le
+        // colonne che potrebbero dichiararla, come proposte.
+        let mut rifiuto = None;
+        let mut proposte = Proposte::default();
         let geometry_contract = if let Some(geom) = geom {
-            let crs = opts.assume_crs.clone().ok_or_else(|| {
-                PlenoraIoError::crs_redatto(&PublicMessage::Curated(
-                    "CSV con geometria richiede --assume-crs",
-                ))
-            })?;
             let (dimensions, geometry_types) = match geom {
                 GeomSpec::Wkt(wi) => infer_wkt_geometry(&path, delim, wi, quote)?,
                 GeomSpec::Xy(_, _) => (CoordinateDimensions::Xy, vec![GeometryType::Point]),
             };
-            // Il genere con la regola comune dei driver: prima un elenco proprio, che
-            // distingueva le maiuscole (`epsg:4326` era ignoto) e non conosceva
-            // `EPSG:3857`.
-            let kind = plenora_io_model::crs::crs_kind_for(Some(&crs), None, "csv")?;
-            // L'ordine memorizzato lo dichiara la richiesta (GEO-002): con
-            // `x_column`/`y_column` la x e' l'est, e i valori escono (x, y). Una
-            // colonna WKT non fissa l'ordine e la richiesta non lo dice: il
-            // produttore non lo sa, e dichiara `unknown`.
-            let crs_dichiarato = ResolvedCrs::new(Some(crs), kind, None);
-            let crs_dichiarato = match geom {
-                GeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
-                GeomSpec::Wkt(_) => crs_dichiarato,
+            let crs_dichiarato = match opts.assume_crs.clone() {
+                Some(crs) => {
+                    // Il genere con la regola comune dei driver: prima un elenco
+                    // proprio, che distingueva le maiuscole (`epsg:4326` era
+                    // ignoto) e non conosceva `EPSG:3857`.
+                    let kind = plenora_io_model::crs::crs_kind_for(Some(&crs), None, "csv")?;
+                    // L'ordine memorizzato lo dichiara la richiesta (GEO-002):
+                    // con `x_column`/`y_column` la x e' l'est, e i valori escono
+                    // (x, y). Una colonna WKT non fissa l'ordine e la richiesta
+                    // non lo dice: il produttore non lo sa, e dichiara `unknown`.
+                    let crs_dichiarato = ResolvedCrs::new(Some(crs), kind, None);
+                    CrsResolution::from(match geom {
+                        GeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
+                        GeomSpec::Wkt(_) => crs_dichiarato,
+                    })
+                }
+                None => {
+                    let mut errore =
+                        plenora_io_model::error_table::Situation::CrsRequired.error();
+                    errore.driver = Some("csv".to_owned());
+                    rifiuto = Some(errore);
+                    CrsResolution::Missing
+                }
             };
             let mut geometry_contract =
                 GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs_dichiarato, true);
@@ -482,15 +495,23 @@ impl FormatDriver for CsvDriver {
             );
             Some(geometry_contract)
         } else {
+            proposte.geometry = driver_common::proposte_geometria(
+                &attrs
+                    .iter()
+                    .map(|(ci, ct)| {
+                        (
+                            headers[*ci].as_str(),
+                            driver_common::ClasseColonna::di(&ct.arrow_data_type()),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            );
             None
         };
         let mut fields = Vec::new();
         if let Some(geometry) = &geometry_contract {
             fields.push(with_geometry_contract_metadata(
-                &driver_common::geometry_field(
-                    GEOMETRY,
-                    opts.assume_crs.as_deref().unwrap_or_default(),
-                ),
+                &driver_common::geometry_field_opzionale(GEOMETRY, geometry.crs.id()),
                 geometry,
             ));
         }
@@ -525,6 +546,8 @@ impl FormatDriver for CsvDriver {
                     name,
                     contract,
                 }],
+                rifiuto,
+                proposte,
             }),
             &opts,
             true,
@@ -657,11 +680,28 @@ struct CsvDataset {
     wkb_limits: WkbLimits,
     attrs: Vec<(usize, ColType)>,
     layers: Vec<LayerContract>,
+    /// Il rifiuto dell'unico layer: geometria dichiarata senza CRS.
+    rifiuto: Option<PlenoraIoError>,
+    proposte: Proposte,
 }
 
 impl OpenDatasetHandle for CsvDataset {
     fn layers(&self) -> &[LayerContract] {
         &self.layers
+    }
+    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
+        self.layers
+            .iter()
+            .any(|candidato| candidato.id == layer)
+            .then(|| self.rifiuto.clone())
+            .flatten()
+    }
+    fn proposte(&self, layer: LayerId) -> Proposte {
+        if self.layers.iter().any(|candidato| candidato.id == layer) {
+            self.proposte.clone()
+        } else {
+            Proposte::default()
+        }
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         plenora_io_core::FidelityAssessment::for_format(
@@ -672,6 +712,9 @@ impl OpenDatasetHandle for CsvDataset {
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
         if !self.layers.iter().any(|layer| layer.id == request.layer) {
             return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
+        }
+        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
+            return Err(rifiuto);
         }
 
         plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;

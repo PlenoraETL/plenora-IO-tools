@@ -712,6 +712,122 @@ def _stato_del_layer(documento: dict[str, Any]) -> dict[str, Any]:
 
 
 @dataclass(frozen=True, kw_only=True)
+class CrsProposal:
+    """Un CRS candidato per `assume_crs`, con la ragione (vocabolario chiuso)."""
+
+    id: str
+    reason: str
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    _OBBLIGATORI = ("id", "reason")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "CrsProposal":
+        documento = _pretendi(documento, _schema(cls)._OBBLIGATORI, "layer.proposals.crs[]", cls)
+        return cls(id=documento["id"], reason=documento["reason"], raw=dict(documento))
+
+
+@dataclass(frozen=True, kw_only=True)
+class DbfEncodingProposal:
+    """Una codifica candidata per l'opzione `encoding` dello Shapefile."""
+
+    encoding: str
+    reason: str
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    _OBBLIGATORI = ("encoding", "reason")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "DbfEncodingProposal":
+        documento = _pretendi(
+            documento, _schema(cls)._OBBLIGATORI, "layer.proposals.dbf_encoding[]", cls
+        )
+        return cls(encoding=documento["encoding"], reason=documento["reason"], raw=dict(documento))
+
+
+@dataclass(frozen=True, kw_only=True)
+class GeometryProposal:
+    """Opzioni di formato che dichiarerebbero una geometria, pronte per `options=`."""
+
+    options: dict[str, str]
+    reason: str
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    _OBBLIGATORI = ("options", "reason")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "GeometryProposal":
+        documento = _pretendi(
+            documento, _schema(cls)._OBBLIGATORI, "layer.proposals.geometry[]", cls
+        )
+        opzioni = documento["options"]
+        if any(_tipo(valore) != "string" for valore in opzioni.values()):
+            raise _dallo_sdk(ProtocolError, "layer.stato")
+        return cls(
+            options=FrozenDict(opzioni),
+            reason=documento["reason"],
+            raw=dict(documento),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class Proposals:
+    """Cio' che il driver **propone** per un layer, e che l'SDK non applica mai.
+
+    Un layer con `status["readable"]` falso e codice `CRS_REQUIRED` o
+    `DBF_ENCODING_REQUIRED` e' il caso in cui guardare qui: `crs` sono i
+    candidati per `assume_crs`, `dbf_encoding` per `options={"encoding": ...}`,
+    `geometry` le opzioni che dichiarerebbero una geometria in una sorgente
+    tabellare che non ne dichiara. Tre elenchi vuoti: niente da proporre.
+    """
+
+    crs: list[CrsProposal] = field(default_factory=FrozenList)
+    dbf_encoding: list[DbfEncodingProposal] = field(default_factory=FrozenList)
+    geometry: list[GeometryProposal] = field(default_factory=FrozenList)
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    _OBBLIGATORI = ("crs", "dbf_encoding", "geometry")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "Proposals":
+        documento = _pretendi(documento, _schema(cls)._OBBLIGATORI, "layer.proposals", cls)
+        return cls(
+            crs=FrozenList([CrsProposal.from_json(voce) for voce in documento["crs"]]),
+            dbf_encoding=FrozenList(
+                [DbfEncodingProposal.from_json(voce) for voce in documento["dbf_encoding"]]
+            ),
+            geometry=FrozenList(
+                [GeometryProposal.from_json(voce) for voce in documento["geometry"]]
+            ),
+            raw=dict(documento),
+        )
+
+    @property
+    def empty(self) -> bool:
+        return not (self.crs or self.dbf_encoding or self.geometry)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RowEstimate:
+    """Le righe che il formato dichiara prima di leggerle, con la fonte.
+
+    `source` e' `header` (un tetto: comprende i record cancellati), `metadata`,
+    `index` o `exact` (il conteggio di una scansione completa all'apertura).
+    """
+
+    rows: int
+    source: str
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    _OBBLIGATORI = ("rows", "source")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "RowEstimate":
+        documento = _pretendi(documento, _schema(cls)._OBBLIGATORI, "layer.row_estimate", cls)
+        return cls(rows=documento["rows"], source=documento["source"], raw=dict(documento))
+
+
+@dataclass(frozen=True, kw_only=True)
 class Layer:
     """Un layer con il suo schema, come `inspect` lo descrive."""
 
@@ -722,11 +838,18 @@ class Layer:
     geometry: Geometry | None
     #: Metadati Arrow dello schema: alias del layer, domini e sottotipi nativi.
     metadata: dict[str, str] = field(default_factory=FrozenDict)
+    #: Le proposte del driver (L-IO3, 10.1.0); vuote nelle buste piu' vecchie.
+    proposals: Proposals = field(default_factory=Proposals)
+    #: Le righe dichiarate dal formato; `None` se non le dichiara o la busta e'
+    #: piu' vecchia.
+    row_estimate: RowEstimate | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     status: dict[str, Any]
 
     _OBBLIGATORI = ("id", "name", "fields", "geometry", "status", "metadata")
+    _OPZIONALI = ("proposals", "row_estimate")
+    _ANNULLABILI = ("row_estimate",)
 
     @classmethod
     def from_json(cls, documento: dict[str, Any]) -> "Layer":
@@ -749,6 +872,16 @@ class Layer:
                 else Geometry.from_json(documento["geometry"])
             ),
             metadata=_arrow_metadata(documento),
+            proposals=(
+                Proposals.from_json(documento["proposals"])
+                if "proposals" in documento
+                else Proposals()
+            ),
+            row_estimate=(
+                None
+                if documento.get("row_estimate") is None
+                else RowEstimate.from_json(documento["row_estimate"])
+            ),
             raw=dict(documento),
         )
 

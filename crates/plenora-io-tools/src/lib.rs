@@ -334,7 +334,12 @@ fn map_err(e: plenora_io_model::PlenoraIoError) -> (i32, Value) {
     let code = match e.code {
         IoErrorCode::OutputExists => "OUTPUT_EXISTS",
         IoErrorCode::Unsupported | IoErrorCode::Capability => "UNSUPPORTED",
-        IoErrorCode::Crs => "CRS_REQUIRED",
+        // L-IO3: `CRS_REQUIRED` dice che il CRS **manca** e il chiamante puo'
+        // fornirlo; fino alla 10.0.0 lo diceva per ogni errore `crs`, anche
+        // per un `.prj` malformato o un'autorita' in conflitto, dove fornire
+        // un CRS non e' la risposta. Quelli sono ora `CRS_INVALID`.
+        IoErrorCode::CrsRequired => "CRS_REQUIRED",
+        IoErrorCode::Crs => "CRS_INVALID",
         IoErrorCode::Contract | IoErrorCode::Schema => "CONTRACT",
         IoErrorCode::LimitExceeded => "LIMIT_EXCEEDED",
         IoErrorCode::ReaderBusy => "READER_BUSY",
@@ -652,6 +657,14 @@ fn selected_layer_id(
     if let Some(id) = explicit.or_else(|| dataset.default_layer()) {
         return Ok(id.0);
     }
+    // Un solo oggetto in tutto: e' quello, leggibile o no. Se e' rifiutato,
+    // `open_layer_reader` restituisce il rifiuto -- `CRS_REQUIRED`,
+    // `DBF_ENCODING_REQUIRED` -- che e' la risposta utile. Fino alla 10.0.0 un
+    // oggetto unico rifiutato cadeva in «scegliere --layer», che non c'era da
+    // scegliere e nascondeva la causa.
+    if let [unico] = dataset.layers() {
+        return Ok(unico.id.0);
+    }
     let readable: Vec<_> = dataset
         .layers()
         .iter()
@@ -711,6 +724,13 @@ pub fn cmd_inspect(cli: &Cli) -> CliResult {
         .map(|layer| {
             let mut value = layer_json(layer);
             value["status"] = layer_status(ds.as_ref(), layer.id);
+            // L-IO3: cio' che il driver propone per un layer che non si legge
+            // (CRS candidati, codifiche candidate) o che potrebbe dichiarare
+            // una geometria (colonne candidate), e le righe che il formato
+            // dichiara prima di leggerle. Sempre presenti: tre elenchi vuoti e
+            // `null` dicono «niente da proporre, righe non dichiarate».
+            value["proposals"] = json!(ds.proposte(layer.id));
+            value["row_estimate"] = json!(ds.righe_stimate(layer.id));
             value
         })
         .collect();

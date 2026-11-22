@@ -555,6 +555,24 @@ pub fn geometry_field(name: &str, crs_id: &str) -> Field {
     Field::new(name, DataType::Binary, true).with_metadata(md)
 }
 
+/// Il campo Arrow della geometria, con l'identificatore del CRS quando c'e'.
+///
+/// Senza CRS il campo porta solo l'estensione `GeoArrow`: una chiave `crs`
+/// vuota direbbe un CRS che non esiste, e il contratto della colonna, che
+/// `with_geometry_contract_metadata` scrive dopo, dichiara `missing`.
+#[must_use]
+pub fn geometry_field_opzionale(name: &str, crs_id: Option<&str>) -> Field {
+    crs_id.map_or_else(
+        || {
+            Field::new(name, DataType::Binary, true).with_metadata(HashMap::from([(
+                ARROW_EXTENSION_NAME_KEY.to_owned(),
+                GEOARROW_WKB_EXTENSION.to_owned(),
+            )]))
+        },
+        |id| geometry_field(name, id),
+    )
+}
+
 /// Esito della ricerca di una colonna per nome in un'intestazione.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColonnaPerNome {
@@ -1006,3 +1024,164 @@ pub fn decimal_value_changes(text: &str) -> bool {
 
 #[cfg(test)]
 mod decimal_comparison_tests;
+
+// --- proposte di colonne geometriche (CSV, XLSX) ---------------------------
+
+/// I nomi che per convenzione portano una geometria WKT, confrontati senza
+/// maiuscole. Tabella unica per CSV e XLSX: un nome aggiunto qui vale per
+/// entrambi, e nessuno dei due ne ha un elenco proprio da tenere allineato.
+const NOMI_WKT: &[&str] = &[
+    "wkt",
+    "geom",
+    "geometry",
+    "geometria",
+    "the_geom",
+    "shape",
+    "wkb_geometry",
+    "geom_wkt",
+];
+
+/// Le coppie (ascissa, ordinata) che per convenzione portano un punto.
+const COPPIE_XY: &[(&str, &str)] = &[
+    ("x", "y"),
+    ("lon", "lat"),
+    ("lng", "lat"),
+    ("long", "lat"),
+    ("longitude", "latitude"),
+    ("longitudine", "latitudine"),
+    ("easting", "northing"),
+    ("east", "north"),
+    ("est", "nord"),
+    ("x_coord", "y_coord"),
+    ("coord_x", "coord_y"),
+    ("xcoord", "ycoord"),
+    ("pos_x", "pos_y"),
+];
+
+/// Il tipo inferito di una colonna, quanto basta a una proposta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClasseColonna {
+    Testo,
+    Numero,
+    Altro,
+}
+
+impl ClasseColonna {
+    /// La classe di un tipo Arrow inferito dai driver tabellari.
+    #[must_use]
+    pub const fn di(tipo: &DataType) -> Self {
+        match tipo {
+            DataType::Utf8 | DataType::LargeUtf8 => Self::Testo,
+            DataType::Int8
+            | DataType::Int16
+            | DataType::Int32
+            | DataType::Int64
+            | DataType::UInt8
+            | DataType::UInt16
+            | DataType::UInt32
+            | DataType::UInt64
+            | DataType::Float16
+            | DataType::Float32
+            | DataType::Float64
+            | DataType::Decimal128(_, _)
+            | DataType::Decimal256(_, _) => Self::Numero,
+            _ => Self::Altro,
+        }
+    }
+}
+
+/// Le opzioni di formato che dichiarerebbero una geometria in una sorgente
+/// tabellare che non ne dichiara, dal nome e dal tipo inferito delle colonne.
+///
+/// Regola unica, per enumerazione delle tabelle sopra: una colonna di testo il
+/// cui nome e' in [`NOMI_WKT`] propone `wkt_column`; una coppia di colonne
+/// numeriche i cui nomi sono una riga di [`COPPIE_XY`] propone
+/// `x_column`/`y_column`. Un nome che l'intestazione ripete non si propone:
+/// l'opzione che ne nascerebbe sarebbe rifiutata come ambigua. I valori non
+/// sono interpretati, e la ragione lo dichiara.
+///
+/// `colonne` sono tutte le colonne del layer con il loro tipo inferito, nel
+/// loro ordine; le proposte escono nell'ordine delle tabelle, poi delle
+/// colonne, cosi' due sorgenti uguali danno la stessa lista.
+#[must_use]
+pub fn proposte_geometria(
+    colonne: &[(&str, ClasseColonna)],
+) -> Vec<plenora_io_model::proposte::PropostaGeometria> {
+    use plenora_io_model::proposte::{PropostaGeometria, RagioneGeometria};
+    let nomi: Vec<&str> = colonne.iter().map(|(nome, _)| *nome).collect();
+    // Una colonna per nome minuscolo, solo se unica nell'intestazione per
+    // quel nome esatto: e' la stessa condizione che `colonna_per_nome` impone
+    // all'opzione che ne nascerebbe.
+    let unica = |minuscolo: &str, classe: ClasseColonna| -> Option<&str> {
+        let mut trovate = colonne
+            .iter()
+            .filter(|(nome, _)| nome.to_ascii_lowercase() == minuscolo);
+        let (nome, classe_trovata) = trovate.next()?;
+        if trovate.next().is_some() || *classe_trovata != classe {
+            return None;
+        }
+        matches!(colonna_per_nome(&nomi, nome), ColonnaPerNome::Unica(_)).then_some(*nome)
+    };
+    let mut proposte = Vec::new();
+    for nome in NOMI_WKT {
+        if let Some(colonna) = unica(nome, ClasseColonna::Testo) {
+            proposte.push(PropostaGeometria {
+                options: std::collections::BTreeMap::from([(
+                    "wkt_column".to_owned(),
+                    colonna.to_owned(),
+                )]),
+                reason: RagioneGeometria::NameAndType,
+            });
+        }
+    }
+    for (x, y) in COPPIE_XY {
+        if let (Some(cx), Some(cy)) = (
+            unica(x, ClasseColonna::Numero),
+            unica(y, ClasseColonna::Numero),
+        ) {
+            proposte.push(PropostaGeometria {
+                options: std::collections::BTreeMap::from([
+                    ("x_column".to_owned(), cx.to_owned()),
+                    ("y_column".to_owned(), cy.to_owned()),
+                ]),
+                reason: RagioneGeometria::NameAndType,
+            });
+        }
+    }
+    proposte
+}
+
+#[cfg(test)]
+mod proposte_tests {
+    use super::{proposte_geometria, ClasseColonna};
+
+    #[test]
+    fn nomi_e_tipi_decidono_insieme() {
+        let proposte = proposte_geometria(&[
+            ("id", ClasseColonna::Numero),
+            ("Lon", ClasseColonna::Numero),
+            ("LAT", ClasseColonna::Numero),
+            ("geom", ClasseColonna::Testo),
+            ("x", ClasseColonna::Testo), // testo: non e' una coordinata
+            ("y", ClasseColonna::Numero),
+        ]);
+        assert_eq!(proposte.len(), 2);
+        assert_eq!(proposte[0].options["wkt_column"], "geom");
+        assert_eq!(proposte[1].options["x_column"], "Lon");
+        assert_eq!(proposte[1].options["y_column"], "LAT");
+    }
+
+    #[test]
+    fn un_nome_ripetuto_o_nessun_nome_noto_non_propone_nulla() {
+        assert!(proposte_geometria(&[
+            ("geom", ClasseColonna::Testo),
+            ("GEOM", ClasseColonna::Testo),
+        ])
+        .is_empty());
+        assert!(proposte_geometria(&[
+            ("a", ClasseColonna::Testo),
+            ("b", ClasseColonna::Numero),
+        ])
+        .is_empty());
+    }
+}

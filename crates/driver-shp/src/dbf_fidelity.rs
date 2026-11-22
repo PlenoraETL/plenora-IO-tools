@@ -2,6 +2,8 @@
 //! l'autorita' per nomi, Character o numeri ASCII. Tutti sono verificati e
 //! ricostruiti dai byte, prima dell'inferenza e prima di emettere una riga.
 use super::{err, DbfExactIntegerRows, DbfFieldLayout};
+use plenora_io_model::error_table::Situation;
+use plenora_io_model::proposte::{PropostaCodifica, RagioneCodifica};
 use plenora_io_model::{PlenoraIoError, PublicMessage, Result};
 use shapefile::dbase::{FieldValue, Record};
 use std::borrow::Cow;
@@ -18,8 +20,74 @@ pub enum TextEncoding {
     Encoded(&'static encoding_rs::Encoding),
 }
 
+/// Le codifiche fra cui chi legge puo' scegliere, nei nomi che l'opzione
+/// `encoding` accetta e che le proposte di `io.inspect` usano. Tabella unica:
+/// [`TextEncoding::da_nome`] e [`TextEncoding::nome`] la percorrono entrambi,
+/// e la prova `ogni_nome_ammesso_fa_il_giro` verifica che sia completa.
+pub const CODIFICHE_SCELTA: &[&str] = &[
+    "utf-8",
+    "iso-8859-1",
+    "ascii",
+    "windows-1250",
+    "windows-1251",
+    "windows-1252",
+    "windows-1253",
+    "windows-1254",
+    "windows-1255",
+    "windows-1256",
+    "windows-1257",
+    "windows-1258",
+];
+
+/// Quanti record si esaminano, al massimo, per le candidate: oltre, il
+/// costo cresce e il verdetto non cambia, perche' una codifica che decodifica
+/// diecimila record di testo decodifica quasi certamente anche l'undicimila.
+/// Un `row_limit` piu' basso lo abbassa.
+const RECORD_ESAMINATI_PER_LE_CANDIDATE: u64 = 10_000;
+
 impl TextEncoding {
-    pub(super) fn from_path(path: &Path) -> Result<Self> {
+    /// La codifica dal nome canonico dell'opzione `encoding`, se e' uno dei
+    /// nomi ammessi.
+    pub(super) fn da_nome(nome: &str) -> Option<Self> {
+        Some(match nome {
+            "utf-8" => Self::Encoded(encoding_rs::UTF_8),
+            "iso-8859-1" => Self::Latin1,
+            "ascii" => Self::Ascii,
+            altro => Self::windows(altro.strip_prefix("windows-")?).ok()?,
+        })
+    }
+
+    /// Il nome canonico, quello che [`CODIFICHE_SCELTA`] elenca. `None` per
+    /// l'ANSI ambiguo dell'LDID `0x57`, che non e' una codifica ma due.
+    pub(super) fn nome(self) -> Option<&'static str> {
+        match self {
+            Self::Ascii => Some("ascii"),
+            Self::Latin1 => Some("iso-8859-1"),
+            Self::AmbiguousAnsi => None,
+            Self::Encoded(encoding) if encoding == encoding_rs::UTF_8 => Some("utf-8"),
+            Self::Encoded(_) => CODIFICHE_SCELTA
+                .iter()
+                .copied()
+                .find(|nome| Self::da_nome(nome) == Some(self)),
+        }
+    }
+
+    /// La codifica del DBF: la **scelta** di chi legge se c'e', altrimenti il
+    /// `.cpg`, altrimenti l'LDID dell'header.
+    ///
+    /// La scelta vince sul file. Non e' la regola di `--assume-crs`, che
+    /// contraddetto dal `.prj` e' un errore: un CRS sbagliato produce
+    /// coordinate giuste in un posto sbagliato, in silenzio, mentre una
+    /// codifica sbagliata produce testo visibilmente sbagliato, e la scelta
+    /// nasce proprio dall'aver visto che il `.cpg` o l'LDID lo producono.
+    pub(super) fn from_path(path: &Path, scelta: Option<&str>) -> Result<Self> {
+        if let Some(nome) = scelta {
+            return Self::da_nome(nome).ok_or_else(|| {
+                Situation::InvalidConfiguration.error_with(&PublicMessage::Curated(
+                    "shp: encoding non e' una codifica ammessa",
+                ))
+            });
+        }
         let mut header = [0; 32];
         File::open(path)
             .map_err(|_| codepage_error())?
@@ -129,10 +197,173 @@ impl TextEncoding {
     }
 }
 
+/// L'unico errore di codifica del DBF: codepage che non si decide dal file,
+/// o testo che la codepage decisa non decodifica esattamente. E' una riga
+/// della tabella degli errori, non un messaggio locale, perche' il driver lo
+/// riconosce ([`e_errore_di_codifica`]) e trasforma l'apertura in un layer
+/// rifiutato con le candidate.
 fn codepage_error() -> PlenoraIoError {
-    err(&PublicMessage::Curated(
-        "DBF: codepage sconosciuta o testo non decodificabile esattamente; System non identifica una codifica: indicare nel .cpg la codepage originale supportata, oppure rimuoverlo solo se LDID e' corretto",
-    ))
+    let mut errore = Situation::DbfEncodingUndecidable.error();
+    errore.driver = Some("shp".to_owned());
+    errore
+}
+
+/// Vero se `errore` e' [`codepage_error`]: stessa riga della tabella, tutti
+/// gli assi uguali. E' un confronto con la regola, non con un testo scritto
+/// altrove: la regola e' una sola e vive qui accanto.
+pub(super) fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
+    let regola = Situation::DbfEncodingUndecidable.rule();
+    errore.code == regola.code
+        && errore.category == regola.category
+        && errore.phase == regola.phase
+        && errore.message == regola.message
+}
+
+/// Le codifiche di [`CODIFICHE_SCELTA`] che decodificano **esattamente** i
+/// nomi dei campi e i valori Character dei record esaminati.
+///
+/// Regola unica, per enumerazione della tabella: ogni candidata parte viva e
+/// muore al primo byte che non decodifica. Se `ascii` sopravvive, il testo e'
+/// tutto ASCII e ogni scelta darebbe lo stesso risultato: si propone solo
+/// `ascii`. Altrimenti si propongono le sopravvissute nell'ordine della
+/// tabella, e quella che il file dichiara (`.cpg` o LDID), se sopravvive, lo
+/// dice nella ragione. `iso-8859-1` decodifica ogni byte e sopravvive sempre:
+/// e' una candidata vera, e la lista lo dice.
+///
+/// Il DBF si legge dai byte, senza `dbase`: la crate pretende nomi
+/// decodificabili, che qui sono proprio cio' che non si e' saputo decodificare.
+///
+/// # Errors
+///
+/// [`codepage_error`] se l'header o i descrittori non si leggono.
+pub(super) fn candidati_codifica(
+    path: &Path,
+    row_limit: Option<u64>,
+) -> Result<Vec<PropostaCodifica>> {
+    let mut file = BufReader::new(File::open(path).map_err(|_| codepage_error())?);
+    let mut header = [0_u8; 32];
+    file.read_exact(&mut header).map_err(|_| codepage_error())?;
+    let record_count = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    let header_length = usize::from(u16::from_le_bytes([header[8], header[9]]));
+    let record_length = usize::from(u16::from_le_bytes([header[10], header[11]]));
+    // I descrittori, fino al terminatore `0x0D`; il backlink di Visual FoxPro
+    // viene dopo il terminatore e non si raggiunge.
+    let mut descrittori: Vec<(Vec<u8>, u8, usize)> = Vec::new();
+    let mut posizione = 32_usize;
+    while posizione.saturating_add(32) <= header_length {
+        let mut descrittore = [0_u8; 32];
+        file.read_exact(&mut descrittore)
+            .map_err(|_| codepage_error())?;
+        if descrittore[0] == 0x0d {
+            break;
+        }
+        let fine = descrittore[..11]
+            .iter()
+            .position(|b| *b == 0)
+            .unwrap_or(11);
+        descrittori.push((
+            descrittore[..fine].to_vec(),
+            descrittore[11],
+            usize::from(descrittore[16]),
+        ));
+        posizione += 32;
+    }
+    let candidate: Vec<TextEncoding> = CODIFICHE_SCELTA
+        .iter()
+        .filter_map(|nome| TextEncoding::da_nome(nome))
+        .collect();
+    let mut vive = vec![true; candidate.len()];
+    let esamina = |byte: &[u8], vive: &mut [bool]| {
+        for (indice, codifica) in candidate.iter().enumerate() {
+            if vive[indice] && codifica.decode(byte).is_err() {
+                vive[indice] = false;
+            }
+        }
+    };
+    for (nome, _, _) in &descrittori {
+        esamina(nome, &mut vive);
+    }
+    let da_esaminare = u64::from(record_count)
+        .min(row_limit.unwrap_or(RECORD_ESAMINATI_PER_LE_CANDIDATE))
+        .min(RECORD_ESAMINATI_PER_LE_CANDIDATE);
+    if record_length > 0
+        && file
+            .seek(SeekFrom::Start(header_length as u64))
+            .is_ok()
+    {
+        let mut record = vec![0_u8; record_length];
+        for _ in 0..da_esaminare {
+            if vive.iter().all(|vivo| !vivo) || file.read_exact(&mut record).is_err() {
+                // Nessuna candidata, o DBF piu' corto dell'header: le
+                // candidate restano quelle decise sui byte letti finora.
+                break;
+            }
+            let mut offset = 1_usize;
+            for (_, tipo, larghezza) in &descrittori {
+                let Some(fine) = offset
+                    .checked_add(*larghezza)
+                    .filter(|fine| *fine <= record.len())
+                else {
+                    break;
+                };
+                if *tipo == b'C' {
+                    let raw = &record[offset..fine];
+                    let fine_testo = raw
+                        .iter()
+                        .rposition(|b| *b != 0 && *b != b' ')
+                        .map_or(0, |indice| indice + 1);
+                    esamina(&raw[..fine_testo], &mut vive);
+                }
+                offset = fine;
+            }
+        }
+    }
+    // Quella che il file dichiara, se si decide: `.cpg` o LDID. L'ANSI ambiguo
+    // dell'LDID `0x57` e' Windows per il produttore che lo scrive.
+    let dichiarata = match TextEncoding::from_path(path, None) {
+        Ok(TextEncoding::AmbiguousAnsi) => TextEncoding::da_nome("windows-1252"),
+        Ok(codifica) => Some(codifica),
+        Err(_) => None,
+    };
+    let ragione = |codifica: TextEncoding| {
+        if dichiarata == Some(codifica) {
+            RagioneCodifica::Declared
+        } else {
+            RagioneCodifica::ExactDecode
+        }
+    };
+    let proposta = |codifica: TextEncoding| {
+        codifica.nome().map(|nome| PropostaCodifica {
+            encoding: nome.to_owned(),
+            reason: ragione(codifica),
+        })
+    };
+    if let Some(indice) = candidate.iter().position(|c| *c == TextEncoding::Ascii) {
+        if vive[indice] {
+            return Ok(proposta(TextEncoding::Ascii).into_iter().collect());
+        }
+    }
+    Ok(candidate
+        .iter()
+        .zip(&vive)
+        .filter(|(codifica, vivo)| **vivo && **codifica != TextEncoding::Ascii)
+        .filter_map(|(codifica, _)| proposta(*codifica))
+        .collect())
+}
+
+#[cfg(test)]
+mod prove_delle_codifiche {
+    use super::{TextEncoding, CODIFICHE_SCELTA};
+
+    #[test]
+    fn ogni_nome_ammesso_fa_il_giro() {
+        for nome in CODIFICHE_SCELTA {
+            let codifica = TextEncoding::da_nome(nome).expect("nome ammesso");
+            assert_eq!(codifica.nome(), Some(*nome), "{nome}");
+        }
+        assert_eq!(TextEncoding::da_nome("latin1"), None);
+        assert_eq!(TextEncoding::AmbiguousAnsi.nome(), None);
+    }
 }
 
 pub fn restore_names(

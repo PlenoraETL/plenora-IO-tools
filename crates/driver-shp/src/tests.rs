@@ -4040,7 +4040,7 @@ fn bundle_disallineato(dir: &Path, nome: &str, geometrie: usize, record: usize) 
 fn n1_spawn_parser_si_ferma_quando_le_geometrie_finiscono_prima_dei_record() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = bundle_disallineato(dir.path(), "misto.shp", 1, 3);
-    let layout = read_dbf_layout(&bundle, None).expect("il dbf lungo e' ben formato");
+    let layout = read_dbf_layout(&bundle, None, None).expect("il dbf lungo e' ben formato");
     assert_eq!(layout.record_count, 3, "il dbf porta tre record");
 
     let schema: SchemaRef = Arc::new(Schema::new(vec![geometry_field(GEOMETRY, "EPSG:4326")]));
@@ -4081,7 +4081,7 @@ fn n1_spawn_parser_si_ferma_quando_le_geometrie_finiscono_prima_dei_record() {
 fn cardinalita_cambiata_dopo_inferenza_e_rifiutata_nel_drenaggio() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = bundle_di_righe(dir.path(), "stabile.shp", &["NOME"], 1, |_| {});
-    let layout = read_dbf_layout(&bundle, None).expect("il dbf e' ben formato");
+    let layout = read_dbf_layout(&bundle, None, None).expect("il dbf e' ben formato");
     assert_eq!(layout.record_count, 1);
 
     let schema: SchemaRef = Arc::new(Schema::new(vec![geometry_field(GEOMETRY, "EPSG:4326")]));
@@ -4317,7 +4317,7 @@ fn n1_next_physical_rifiuta_il_campo_che_non_sta_nel_record() {
 
     // La meta' che vale come controllo: il layout che il lettore produce ha
     // ogni campo dentro il record.
-    let letto = read_dbf_layout(&bundle, None).expect("il bundle e' conforme");
+    let letto = read_dbf_layout(&bundle, None, None).expect("il bundle e' conforme");
     for campo in &letto.fields {
         assert!(
             campo.offset + campo.width <= letto.record_length,
@@ -4492,7 +4492,7 @@ fn n1_le_due_letture_del_dbf_non_possono_divergere() {
     // Il controllo positivo: due righe dichiarate, due presenti, schema
     // inferito. Senza, «rifiuta sempre» supererebbe la prova.
     let intatto = bundle_di_righe(dir.path(), "due.shp", &["NOME"], 2, |_| {});
-    let inferenza = infer_shp_schema(&intatto, None).expect("un bundle conforme si legge");
+    let inferenza = infer_shp_schema(&intatto, None, None).expect("un bundle conforme si legge");
     assert_eq!(inferenza.active_row_count, 2, "due righe attive");
     assert_eq!(inferenza.cols.len(), 1, "un campo oltre la geometria");
 
@@ -4502,7 +4502,7 @@ fn n1_le_due_letture_del_dbf_non_possono_divergere() {
         let lunghezza_record = usize::from(u16::from_le_bytes([byte[10], byte[11]]));
         byte.truncate(lunghezza_header + lunghezza_record);
     });
-    let Err(errore) = infer_shp_schema(&troncato, None) else {
+    let Err(errore) = infer_shp_schema(&troncato, None, None) else {
         panic!("un header che promette piu' record di quanti ce ne sono non e' affidabile");
     };
     assert_eq!(
@@ -4518,7 +4518,7 @@ fn n1_le_due_letture_del_dbf_non_possono_divergere() {
         let lunghezza_record = usize::from(u16::from_le_bytes([byte[10], byte[11]]));
         byte[lunghezza_header + 2 * lunghezza_record] = 0x1A;
     });
-    let Err(errore) = infer_shp_schema(&marcato, None) else {
+    let Err(errore) = infer_shp_schema(&marcato, None, None) else {
         panic!("un marcatore di fine file in mezzo ai record non e' un record");
     };
     assert_eq!(
@@ -4598,7 +4598,7 @@ fn n1_infer_geometry_info_rifiuta_i_conteggi_che_non_coincidono() {
             byte[4..8].copy_from_slice(&7_u32.to_le_bytes());
         },
     );
-    let layout = read_dbf_layout(&ritoccato, None).expect("l'header resta leggibile");
+    let layout = read_dbf_layout(&ritoccato, None, None).expect("l'header resta leggibile");
     assert_eq!(layout.record_count, 7, "il ritocco e' arrivato dove doveva");
     let Err(errore) = infer_geometry_info(&ritoccato, layout.record_count, None) else {
         panic!("sette record dichiarati contro una geometria non e' un allineamento");
@@ -4843,7 +4843,7 @@ fn n1_read_dbf_layout_rifiuta_le_incoerenze_fra_header_e_descrittori() {
 
     // Il controllo positivo: il bundle non ritoccato si legge.
     let intatto = bundle_con_dbf_ritoccato(dir.path(), "intatto.shp", &["NOME"], |_| {});
-    let layout = read_dbf_layout(&intatto, None).expect("un bundle conforme ha un layout");
+    let layout = read_dbf_layout(&intatto, None, None).expect("un bundle conforme ha un layout");
     assert_eq!(layout.fields.len(), 1, "un campo dichiarato, uno letto");
     assert_eq!(layout.record_count, 1, "un record scritto, uno dichiarato");
 
@@ -4868,7 +4868,7 @@ fn n1_read_dbf_layout_rifiuta_le_incoerenze_fra_header_e_descrittori() {
     ] {
         let percorso =
             bundle_con_dbf_ritoccato(dir.path(), &format!("{}.shp", caso.len()), campi, ritocco);
-        let Err(errore) = read_dbf_layout(&percorso, None) else {
+        let Err(errore) = read_dbf_layout(&percorso, None, None) else {
             panic!("{caso}: doveva essere rifiutato");
         };
         assert_eq!(errore.message, atteso, "{caso}: messaggio sbagliato");
@@ -4917,7 +4917,7 @@ fn n1_valida_intestazione_dbf_precede_le_guardie_omonime_di_read_dbf_layout() {
             &["NOME"],
             ritocco,
         );
-        let Err(errore) = read_dbf_layout(&percorso, None) else {
+        let Err(errore) = read_dbf_layout(&percorso, None, None) else {
             panic!("{caso}: doveva essere rifiutato");
         };
         assert_eq!(
@@ -6406,4 +6406,138 @@ fn r1_distinct_stems_follow_native_case_rules_without_modifying_old_members() {
     for (path, bytes) in before {
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
+}
+
+
+// --- L-IO3: apertura tollerante con proposte ---------------------------------
+
+/// Due punti geografici scritti dal driver, con il `.prj` poi tolto.
+fn punti_senza_prj(dir: &Path, nome: &str, coordinate: [(f64, f64); 2]) -> PathBuf {
+    use arrow_array::StringArray;
+    use arrow_schema::DataType;
+
+    let out = dir.join(nome);
+    let wkb: Vec<Vec<u8>> = coordinate
+        .iter()
+        .map(|(x, y)| {
+            to_wkb(&geo_types::Geometry::Point(geo_types::Point::new(*x, *y))).unwrap()
+        })
+        .collect();
+    let schema: SchemaRef = Arc::new(Schema::new(vec![
+        geometry_field(GEOMETRY, "EPSG:4326"),
+        Field::new("nome", DataType::Utf8, true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(BinaryArray::from(vec![
+                Some(wkb[0].as_slice()),
+                Some(wkb[1].as_slice()),
+            ])),
+            Arc::new(StringArray::from(vec!["a", "b"])),
+        ],
+    )
+    .unwrap();
+    let plan = WritePlan {
+        layers: vec![WriteLayer {
+            name: "l".to_owned(),
+            contract: DataContract::from_schema(schema).unwrap(),
+        }],
+    };
+    let mut w = ShpDriver
+        .create(Sink::Path(out.clone()), &plan, &opzioni_scrittura_loose())
+        .unwrap();
+    w.write(&batch).unwrap();
+    w.finish().unwrap();
+    std::fs::remove_file(out.with_extension("prj")).unwrap();
+    out
+}
+
+/// Senza `.prj` e senza opzione l'apertura riesce: il layer ha lo schema, il
+/// CRS e' `missing`, il rifiuto porta `CrsRequired`, la proposta e' `EPSG:4326`
+/// perche' il riquadro e' geografico, e le righe sono il conteggio esatto.
+/// La lettura e' rifiutata con lo stesso codice. Con l'opzione tutto si legge
+/// e non c'e' nulla da proporre.
+#[test]
+fn senza_prj_il_layer_si_descrive_non_si_legge_e_propone_epsg_4326() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = punti_senza_prj(dir.path(), "geo.shp", [(12.5, 45.9), (9.19, 45.46)]);
+
+    let ds = ShpDriver
+        .open(Source::Path(out.clone()), opzioni_lettura())
+        .expect("senza .prj l'apertura riesce e descrive il layer");
+    let layer = &ds.layers()[0];
+    assert_eq!(layer.contract.schema.fields().len(), 2, "lo schema c'e' tutto");
+    let geometria = layer.contract.geometry.as_ref().expect("la geometria c'e'");
+    assert!(matches!(geometria.crs, CrsResolution::Missing), "{:?}", geometria.crs);
+    assert!(
+        !layer.contract.schema.field(0).metadata().contains_key(GEO_CRS_KEY),
+        "senza CRS il campo non porta la chiave crs"
+    );
+    let rifiuto = ds.rifiuto_del_layer(LayerId(0)).expect("il layer e' rifiutato");
+    assert_eq!(rifiuto.code, plenora_io_model::IoErrorCode::CrsRequired);
+    assert_eq!(rifiuto.category, plenora_io_model::ErrorCategory::Crs);
+    let proposte = ds.proposte(LayerId(0));
+    assert_eq!(proposte.crs.len(), 1, "{proposte:?}");
+    assert_eq!(proposte.crs[0].id, "EPSG:4326");
+    assert_eq!(proposte.crs[0].reason, RagioneCrs::GeographicExtent);
+    assert!(proposte.dbf_encoding.is_empty() && proposte.geometry.is_empty());
+    assert_eq!(
+        ds.righe_stimate(LayerId(0)),
+        Some(RigheStimate {
+            rows: 2,
+            source: FonteRighe::Exact,
+        })
+    );
+    let errore = ds
+        .open_layer_reader(&req())
+        .err()
+        .expect("la lettura di un layer senza CRS e' rifiutata");
+    assert_eq!(errore.code, plenora_io_model::IoErrorCode::CrsRequired);
+
+    let ds = ShpDriver.open(Source::Path(out), read_opts()).unwrap();
+    assert!(ds.rifiuto_del_layer(LayerId(0)).is_none());
+    assert!(ds.proposte(LayerId(0)).vuote());
+    let righe = ds
+        .open_layer_reader(&req())
+        .unwrap()
+        .next_batch()
+        .unwrap()
+        .unwrap()
+        .num_rows();
+    assert_eq!(righe, 2);
+}
+
+/// Un riquadro fuori da longitudine e latitudine non propone nulla: la
+/// proposta e' una condizione verificata, non un default.
+#[test]
+fn un_riquadro_proiettato_non_propone_un_crs() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = punti_senza_prj(
+        dir.path(),
+        "utm.shp",
+        [(500_000.0, 4_650_000.0), (501_000.0, 4_651_000.0)],
+    );
+    let ds = ShpDriver
+        .open(Source::Path(out), opzioni_lettura())
+        .unwrap();
+    assert_eq!(ds.rifiuto_del_layer(LayerId(0)).unwrap().code, plenora_io_model::IoErrorCode::CrsRequired);
+    assert!(ds.proposte(LayerId(0)).crs.is_empty());
+}
+
+/// Con `--limit` le righe vengono dall'header del DBF, e la fonte lo dice.
+#[test]
+fn con_un_limite_le_righe_stimate_vengono_dall_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = punti_senza_prj(dir.path(), "lim.shp", [(1.0, 2.0), (3.0, 4.0)]);
+    let mut opzioni = read_opts();
+    opzioni.row_limit = Some(1);
+    let ds = ShpDriver.open(Source::Path(out), opzioni).unwrap();
+    assert_eq!(
+        ds.righe_stimate(LayerId(0)),
+        Some(RigheStimate {
+            rows: 2,
+            source: FonteRighe::Header,
+        })
+    );
 }

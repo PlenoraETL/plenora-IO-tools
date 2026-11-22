@@ -849,6 +849,22 @@ pub trait OpenDatasetHandle: Send + Sync {
     fn rifiuto_del_layer(&self, _layer: LayerId) -> Option<PlenoraIoError> {
         None
     }
+    /// Le proposte di `io.inspect` per un layer: CRS candidati per una
+    /// geometria senza CRS, codifiche candidate per un DBF che non si decide,
+    /// colonne che dichiarerebbero una geometria in una sorgente tabellare.
+    ///
+    /// Vuote per default: un driver che non ha nulla da proporre non deve
+    /// dirlo. Un driver che ne ha le calcola all'apertura e le conserva: la
+    /// chiamata non riapre il file.
+    fn proposte(&self, _layer: LayerId) -> plenora_io_model::proposte::Proposte {
+        plenora_io_model::proposte::Proposte::default()
+    }
+    /// Le righe che il formato dichiara per un layer, prima di leggerle, con
+    /// la fonte del numero. `None` per un formato che non le dichiara (CSV,
+    /// GeoJSON) o per un layer rifiutato.
+    fn righe_stimate(&self, _layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
+        None
+    }
 }
 
 pub trait LayerReader {
