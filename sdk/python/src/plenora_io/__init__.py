@@ -161,12 +161,13 @@ def version() -> str:
     return letta
 
 from ._sources import Archivio, Bytes, LimitiArchivio
-from ._models import ElencoArchivio, LimiteArchivio, VoceArchivio
+from ._models import Riconoscimento, ElencoArchivio, LimiteArchivio, VoceArchivio
 
 __all__ = [
     "Archivio",
     "Bytes",
     "ElencoArchivio",
+    "Riconoscimento",
     "LimiteArchivio",
     "LimitiArchivio",
     "VoceArchivio",

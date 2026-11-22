@@ -30,10 +30,7 @@ use geometry::{
 };
 
 use driver_common::{geometry_field, geometry_index, ValidatedArray};
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle, Published, ReadOptions, Sink,
     Source, WriteOptions,
@@ -47,17 +44,14 @@ use plenora_io_core::publish::{create_staged_file, publish_file_atomic_limited};
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
     check_cancelled, check_cancelled_periodically, read_row_error, validate_write,
-    with_write_validation, write_row_rejection, AttributeWriteSupport, CrsDerivation,
-    CrsRepresentationCapabilities, CrsRepresentationState, CrsWriteSupport,
-    FormatWriteCapabilities, SingleReaderGate, SinkPathConstraint, TypeCoercionPolicy, WritePlan,
-    UTF8_FIELD_NAMES, WKB_XY_XYZ_GEOMETRY,
+    with_write_validation, write_row_rejection, SingleReaderGate, WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::{CrsDefinitionFormat, CrsKind, RawCrs, ResolvedCrs};
+use plenora_io_model::crs::{CrsKind, RawCrs, ResolvedCrs};
 use plenora_io_model::geometry::with_geometry_contract_metadata;
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::wkb::{
@@ -73,7 +67,7 @@ const ARC_SEGMENTS: usize = 24;
 const MAX_INSERT_DEPTH: usize = 16;
 /// Tetto complessivo di entità generate (anti-esplosione da array/annidamenti).
 const MAX_ENTITIES: usize = 5_000_000;
-pub const WGS84_ESRI_WKT: &str = "GEOGCS[\"WGS 84\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"Degree\",0.0174532925199433],AUTHORITY[\"EPSG\",\"4326\"]]";
+pub use plenora_io_core::registry::descrittori::dxf::WGS84_ESRI_WKT;
 
 fn err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("dxf", reason)
@@ -384,11 +378,10 @@ fn resolve_dxf_crs_testuale(definition: &str, assunta: Option<&str>) -> Result<R
 ///
 /// Una lista sola, usata da `definition_for_write`, che la scrive nel
 /// `GEODATA`, e dalla capability `crs_id`, che la dichiara.
-pub const CRS_CON_DEFINIZIONE_SINTETIZZATA: &[&str] = &["EPSG:4326", "OGC:CRS84"];
+pub use plenora_io_core::registry::descrittori::dxf::CRS_CON_DEFINIZIONE_SINTETIZZATA;
 
 /// Le grammatiche che il `GEODATA` porta tali e quali.
-const GRAMMATICHE_DEL_GEODATA: &[CrsDefinitionFormat] =
-    &[CrsDefinitionFormat::Wkt, CrsDefinitionFormat::Wkt2];
+use plenora_io_core::registry::descrittori::dxf::GRAMMATICHE_DEL_GEODATA;
 
 fn definition_for_write(geometry: &GeometryColumnContract) -> Result<String> {
     let resolved = geometry.resolved_crs().ok_or_else(|| {
@@ -452,78 +445,7 @@ fn embed_dxf_crs(drawing: &mut Drawing, geometry: &GeometryColumnContract) -> Re
     Ok(())
 }
 
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "dxf",
-    &plenora_io_core::dataset_files::FILE_SETS[6],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential,
-    // INV-7: il parser riversa l'intera sorgente in uno spool all'apertura.
-    plenora_io_core::NativeReadMode::Materialized,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Buffered),
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    false,
-    false,
-    ReaderConcurrency::SingleActiveReader,
-    plenora_io_core::ProjectionSupport::None,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::None,
-    CrsHandling::Embedded,
-    Fidelity::Approximating,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: non dichiarato: il parser DXF non e' passato da S12. Ha le sue difese
-    // -- barriera anti-panic e tetti a valle -- e questa capability non le
-    // riassume.
-    false,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: UTF8_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::DXF.allowed_types,
-        type_coercion: TypeCoercionPolicy::LossReported,
-        attributes: AttributeWriteSupport::LossReported,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::DXF.dimensions,
-            ..WKB_XY_XYZ_GEOMETRY
-        },
-        crs: CrsWriteSupport::Embedded,
-        crs_representations: CrsRepresentationCapabilities::new(
-            // L'identificatore si rilegge dal GEODATA incorporato. A
-            // differenza dello Shapefile, un piano che non porta ne' WKT ne'
-            // un identificatore sintetizzabile viene **rifiutato** invece che
-            // scritto senza: quando la scrittura avviene, la definizione c'e'.
-            CrsRepresentationState::Derived(CrsDerivation::FromDefinition {
-                synthesized_for: CRS_CON_DEFINIZIONE_SINTETIZZATA,
-                synthesized_wkt: WGS84_ESRI_WKT,
-            }),
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Preserved,
-        )
-        // Il `GEODATA` conserva il WKT; un PROJJSON e' sostituito dal WKT che
-        // il writer sintetizza per l'identificatore, o la scrittura si rifiuta.
-        .verbatim_solo(
-            GRAMMATICHE_DEL_GEODATA,
-            CrsRepresentationState::Derived(CrsDerivation::FromIdentifier),
-        ),
-        nullability: plenora_io_core::loss_table::native_nullability(
-            plenora_io_core::loss_table::NativeDriver::Dxf,
-        ),
-        multi_layer: false,
-        sink_path: SinkPathConstraint::Free,
-    }),
-    // Il driver non interpreta alcuna format_option (L0.7): l'elenco vuoto
-    // e' l'affermazione che qualunque chiave e' sconosciuta, non un'omissione.
-    plenora_io_model::format_options::SchemaOpzioniFormato::VUOTO,
-    &["dxf"],
-    1,
-    5,
-    10,
-);
+use plenora_io_core::registry::descrittori::dxf::DESCRIPTOR;
 
 pub struct DxfDriver;
 

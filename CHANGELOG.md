@@ -190,6 +190,34 @@ errori `crs` che non sono un CRS assente escono `CRS_INVALID` invece di
 - IPC resta senza stima: il footer dichiara i blocchi, non il totale delle
   righe; lo stream non ha footer. Non si leggono i batch per contarle.
 
+### L-IO2: riconoscimento dal contenuto e registro pubblico
+
+- `plenora_io_core::registry::riconosci` rende un descrittore statico dai
+  primi byte: SQLite, PAR1, ARROW1, Shapefile, KML, GeoJSON, DXF e ZIP.
+  Una tabella dichiarativa raccoglie firme, alternative ZIP e formati solo
+  dal nome. XLSX si distingue dal primo nome nel local header; altrimenti
+  il nome disambigua KMZ, XLSX e archivio Shapefile. CSV e' il solo ripiego.
+- Scelta architetturale: registro concreto esportato dalla libreria
+  `plenora-io-tools`, senza crate nuovo ne' dipendenze cicliche:
+  `DriverRegistry::predefinito` e `DriverRegistry::driver_for_path`.
+  Catalogo e CLI usano gli stessi costruttori e suffissi dei consumatori
+  Rust. Selezione per estensione invariata, incluso il rifiuto BIFF `.xls`.
+  I descrittori e le loro costanti passano al core, riusati dai driver.
+- Comando locale `recognize <percorso>`: busta `plenora-io-recognize-v1`,
+  descrittori `content` e `name` (null se sconosciuti). SDK Python:
+  `Client.riconosci`, anche awaitable, e modello `Riconoscimento`.
+  Nessuna operazione aggiunta al catalogo comune e nessuna modifica ai
+  contratti esterni di plenora-contracts.
+- Limiti: sonda dei primi 128 KiB nella CLI, non validazione del dataset;
+  SQLite e PAR1 identificano il contenitore, non certificano GeoPackage o
+  GeoParquet. ZIP senza nome discriminante o primo nome XLSX resta ignoto;
+  FileGDB e' solo dal nome, IPC stream non ha una firma riconosciuta.
+  CLI e metodo Python accettano un percorso di file locale.
+- Prove: enumerazione delle firme, copertura di ogni driver del catalogo,
+  suffissi pubblici, file convertiti da CSV e rinominati, errori locali e SDK.
+  Completati tre match dei test di conformita' per `RealePositivo`, gia'
+  presente nel modello, necessari al controllo clippy con tutti i target.
+
 ## 10.0.0 - 2026-11-18
 
 ### Cambiamenti incompatibili

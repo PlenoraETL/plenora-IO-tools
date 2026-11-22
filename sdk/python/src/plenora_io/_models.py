@@ -1800,3 +1800,24 @@ class Capabilities:
             if operazione.id == identificatore:
                 return operazione
         raise _dallo_sdk(ResultLookupError, "ricerca.operazione")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Riconoscimento:
+    """Descrittori riconosciuti dai byte e dal nome; None se sconosciuti."""
+
+    content: FormatDescriptor | None
+    name: FormatDescriptor | None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+    _OBBLIGATORI = ("content", "name")
+
+    @classmethod
+    def from_json(cls, documento: dict[str, Any]) -> "Riconoscimento":
+        documento = _pretendi(documento, _schema(cls)._OBBLIGATORI, "recognize", cls)
+        return cls(
+            content=(FormatDescriptor.from_json(documento["content"])
+                     if documento["content"] is not None else None),
+            name=(FormatDescriptor.from_json(documento["name"])
+                  if documento["name"] is not None else None),
+            raw=dict(documento),
+        )

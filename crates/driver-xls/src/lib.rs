@@ -4,6 +4,7 @@
 //! `format_options["sheet"]` o il primo worksheet visibile; tutti i fogli sono enumerati.
 #![forbid(unsafe_code)]
 use plenora_io_core::SourceData;
+use serde_json::Value as JsonValue;
 
 mod empty_strings;
 
@@ -19,7 +20,6 @@ use calamine::{open_workbook_from_rs, Data, Reader, Xlsx, XlsxCellReader};
 use rust_xlsxwriter::Workbook;
 mod date_native;
 use date_native::{NativeKind, NativeStyles};
-use serde_json::Value as JsonValue;
 
 #[cfg(test)]
 use driver_common::geometry_field;
@@ -29,10 +29,7 @@ use driver_common::{
     TypeAccumulator, ValidatedArray,
 };
 use driver_common::{colonna_per_nome, ColonnaPerNome};
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     spawn_batch_reader, BatchEmitter, FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle,
     Published, ReadOptions, Sink, Source, WriteOptions,
@@ -44,9 +41,7 @@ use plenora_io_core::publish::publish_file_atomic_limited;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
     check_cancelled, check_cancelled_periodically, validate_write, with_write_validation,
-    AttributeWriteSupport, CrsRepresentationCapabilities, CrsRepresentationState, CrsWriteSupport,
-    FormatWriteCapabilities, NullabilitySupport, SingleReaderGate, SinkPathConstraint,
-    TypeCoercionPolicy, WritePlan, UTF8_FIELD_NAMES, WKB_PASSTHROUGH_GEOMETRY,
+    SingleReaderGate, WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 use plenora_io_model::contract::{
@@ -212,103 +207,7 @@ impl<'a, RS: Read + Seek> LettoreCelleSorvegliato<'a, RS> {
     }
 }
 
-use plenora_io_model::format_options::{
-    FaseOpzione, OpzioneFormato, SchemaOpzioniFormato, ValoreAmmesso,
-};
-
-/// Le `format_options` interpretate dal driver XLSX (L0.7, S6).
-const SCHEMA_OPZIONI: SchemaOpzioniFormato = SchemaOpzioniFormato::nuovo(&[
-    OpzioneFormato {
-        chiave: "geometry_encoding",
-        fase: FaseOpzione::Scrittura,
-        valore: ValoreAmmesso::Enumerato(&["wkt", "xy"]),
-        predefinito: Some("wkt"),
-        descrizione: "come scrivere la geometria: colonna WKT o colonne x/y",
-    },
-    OpzioneFormato {
-        chiave: "sheet",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione:
-            "nome esatto del foglio da leggere; in assenza valgono le regole comuni di selezione",
-    },
-    OpzioneFormato {
-        chiave: "wkt_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna che contiene la geometria in WKT",
-    },
-    OpzioneFormato {
-        chiave: "x_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna dell'ascissa, da usare insieme a y_column",
-    },
-    OpzioneFormato {
-        chiave: "y_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna dell'ordinata, da usare insieme a x_column",
-    },
-]);
-
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "xls",
-    &plenora_io_core::dataset_files::FILE_SETS[7],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential,
-    // INV-7: `infer_layout` restituisce lo spool completo prima che `open` costruisca il dataset.
-    plenora_io_core::NativeReadMode::Materialized,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Buffered),
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    false, // Il writer produce un solo foglio; il reader enumera l'intero workbook.
-    false,
-    ReaderConcurrency::SingleActiveReader,
-    plenora_io_core::ProjectionSupport::None,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::None,
-    CrsHandling::None,
-    Fidelity::Conditional,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: come CSV: le celle WKT passano dall'analisi progressiva (S12).
-    true,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: UTF8_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::XLS.allowed_types,
-        type_coercion: TypeCoercionPolicy::Reject,
-        attributes: AttributeWriteSupport::All,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::XLS.dimensions,
-            ..WKB_PASSTHROUGH_GEOMETRY
-        },
-        crs: CrsWriteSupport::None,
-        crs_representations: CrsRepresentationCapabilities::new(
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Absent,
-        ),
-        nullability: NullabilitySupport::FormatDefined,
-        multi_layer: false,
-        sink_path: SinkPathConstraint::Free,
-    }),
-    SCHEMA_OPZIONI,
-    &["xlsx"],
-    1,
-    5,
-    10,
-);
+use plenora_io_core::registry::descrittori::xls::DESCRIPTOR;
 
 pub struct XlsDriver;
 

@@ -24,20 +24,7 @@ pub enum TextEncoding {
 /// `encoding` accetta e che le proposte di `io.inspect` usano. Tabella unica:
 /// [`TextEncoding::da_nome`] e [`TextEncoding::nome`] la percorrono entrambi,
 /// e la prova `ogni_nome_ammesso_fa_il_giro` verifica che sia completa.
-pub const CODIFICHE_SCELTA: &[&str] = &[
-    "utf-8",
-    "iso-8859-1",
-    "ascii",
-    "windows-1250",
-    "windows-1251",
-    "windows-1252",
-    "windows-1253",
-    "windows-1254",
-    "windows-1255",
-    "windows-1256",
-    "windows-1257",
-    "windows-1258",
-];
+pub use plenora_io_core::registry::descrittori::shp::CODIFICHE_SCELTA;
 
 /// Quanti record si esaminano, al massimo, per le candidate: oltre, il
 /// costo cresce e il verdetto non cambia, perche' una codifica che decodifica

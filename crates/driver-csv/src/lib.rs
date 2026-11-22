@@ -11,10 +11,12 @@
 //! builder tipizzati (niente intermedio `serde_json::Value`). Scrittura streaming
 //! per righe (niente buffering dei batch).
 #![forbid(unsafe_code)]
+use driver_common::csv_wire as wire;
 use plenora_io_core::{SourceData, SourceReader};
+use serde_json::Value as JsonValue;
+use std::fmt::Write as _;
 
 use std::collections::{BTreeSet, HashSet};
-use std::fmt::Write as _;
 use std::fs::File;
 
 use std::sync::Arc;
@@ -25,7 +27,6 @@ use arrow_array::{
     RecordBatchOptions, StringArray,
 };
 use arrow_schema::{Field, Schema, SchemaRef};
-use serde_json::Value as JsonValue;
 
 use driver_common::wkt_lossless::{format_wkt_into, parse_wkt_bounded};
 use driver_common::{
@@ -33,10 +34,7 @@ use driver_common::{
     TypeAccumulator, ValidatedArray,
 };
 use driver_common::{colonna_per_nome, ColonnaPerNome};
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     spawn_batch_reader, BatchEmitter, FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle,
     Published, ReadOptions, Sink, Source, WriteOptions,
@@ -46,11 +44,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
-use plenora_io_core::{
-    validate_write, with_write_validation, AttributeWriteSupport, CrsRepresentationCapabilities,
-    CrsRepresentationState, CrsWriteSupport, FormatWriteCapabilities, NullabilitySupport,
-    SinkPathConstraint, TypeCoercionPolicy, WritePlan, UTF8_FIELD_NAMES, WKB_PASSTHROUGH_GEOMETRY,
-};
+use plenora_io_core::{validate_write, with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -116,116 +110,13 @@ use plenora_io_model::wkb::{
 };
 use plenora_io_model::{NumeroStrutturale, PlenoraIoError, PublicMessage, Result};
 
-use driver_common::csv_wire as wire;
-
 const GEOMETRY: &str = "geometry";
 
 fn err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("csv", reason)
 }
 
-use plenora_io_model::format_options::{
-    FaseOpzione, OpzioneFormato, SchemaOpzioniFormato, ValoreAmmesso,
-};
-
-/// Le `format_options` interpretate dal driver CSV (L0.7, S6).
-///
-/// La geometria in lettura si dichiara con `wkt_column`, oppure con la coppia
-/// `x_column`/`y_column`: lo schema elenca le chiavi, il vincolo che siano
-/// mutuamente esclusive resta nel driver perche' e' una relazione fra chiavi,
-/// non una proprieta' di un valore.
-const SCHEMA_OPZIONI: SchemaOpzioniFormato = SchemaOpzioniFormato::nuovo(&[
-    OpzioneFormato {
-        chiave: "delimiter",
-        fase: FaseOpzione::Entrambe,
-        valore: ValoreAmmesso::Carattere,
-        predefinito: Some(","),
-        descrizione: "separatore di campo ASCII, esclusi virgolette, CR e LF",
-    },
-    OpzioneFormato {
-        chiave: "geometry_encoding",
-        fase: FaseOpzione::Scrittura,
-        valore: ValoreAmmesso::Enumerato(&["wkt", "xy"]),
-        predefinito: Some("wkt"),
-        descrizione: "come scrivere la geometria: colonna WKT o colonne x/y",
-    },
-    OpzioneFormato {
-        chiave: "wkt_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna che contiene la geometria in WKT",
-    },
-    OpzioneFormato {
-        chiave: "x_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna dell'ascissa, da usare insieme a y_column",
-    },
-    OpzioneFormato {
-        chiave: "y_column",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "colonna dell'ordinata, da usare insieme a x_column",
-    },
-]);
-
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "csv",
-    &plenora_io_core::dataset_files::FILE_SETS[0],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential,
-    // INV-7: `read_record` riga per riga, canale a profondita' 2.
-    plenora_io_core::NativeReadMode::StreamingSequential,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Streaming),
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    false,
-    false,
-    ReaderConcurrency::MultipleIndependentReaders,
-    plenora_io_core::ProjectionSupport::Exact,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::None,
-    CrsHandling::None,
-    Fidelity::Conditional,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: le celle WKT passano da `parse_wkt_bounded`, che applica byte,
-    // componenti e profondita' mentre consuma il testo (S12).
-    true,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: UTF8_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::CSV.allowed_types,
-        type_coercion: TypeCoercionPolicy::Reject,
-        attributes: AttributeWriteSupport::All,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::CSV.dimensions,
-            ..WKB_PASSTHROUGH_GEOMETRY
-        },
-        crs: CrsWriteSupport::None,
-        crs_representations: CrsRepresentationCapabilities::new(
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Absent,
-        ),
-        nullability: NullabilitySupport::FormatDefined,
-        multi_layer: false,
-        sink_path: SinkPathConstraint::Free,
-    }),
-    SCHEMA_OPZIONI,
-    &["csv"],
-    1,
-    6,
-    10,
-);
+use plenora_io_core::registry::descrittori::csv::DESCRIPTOR;
 
 pub struct CsvDriver;
 

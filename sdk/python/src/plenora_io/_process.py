@@ -1071,6 +1071,7 @@ class Runner:
         contratti = {
             "--version": "plenora-io-version-v2", "-V": "plenora-io-version-v2",
             "catalog": "plenora-io-catalog-v2",
+            "recognize": "plenora-io-recognize-v1",
             "archive-list": "plenora-io-archive-list-v1",
             "capabilities": "plenora-capabilities-v2",
             "inspect": "plenora-io-inspect-v1", "layers": "plenora-io-layers-v1",

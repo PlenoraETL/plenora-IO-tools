@@ -56,3 +56,9 @@ impl DriverRegistry {
             .map(std::convert::AsRef::as_ref)
     }
 }
+
+#[path = "registry/descrittori.rs"]
+pub mod descrittori;
+
+mod riconoscimento;
+pub use riconoscimento::{riconosci, FirmeFormato, FIRME};

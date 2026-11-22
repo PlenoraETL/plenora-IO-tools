@@ -44,6 +44,7 @@ from ._models import (
     Catalog,
     ConvertResult,
     ElencoArchivio,
+    Riconoscimento,
     Inspect,
     Layers,
     Validation,
@@ -83,6 +84,7 @@ OPERAZIONI: dict[str, str] = {
 #: (`plenora-io-archive-list-v1`), uguale in Rust, CLI e SDK.
 SUPERFICI_LOCALI: dict[str, str] = {
     "elenca_archivio": "archive-list",
+    "riconosci": "recognize",
 }
 
 
@@ -270,6 +272,13 @@ class Client:
         argv = ["capabilities"]
         self._decodifica(documento, Capabilities, argv)
         return self._decodifica(con_superficie_python(documento), Capabilities, argv)
+
+    def riconosci(self, source: str | os.PathLike[str]) -> Riconoscimento:
+        """Riconosce un file locale dai primi 128 KiB e, separatamente, dal nome.
+
+        Non valida il dataset; un formato sconosciuto e' rappresentato da None.
+        """
+        return self._chiama(["recognize", arg.percorso(source, "source")], Riconoscimento)
 
     def elenca_archivio(
         self,

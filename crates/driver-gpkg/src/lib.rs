@@ -29,10 +29,7 @@ use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement};
 
 use driver_common::{geometry_field, geometry_index};
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle, Published, ReadOptions, Sink,
     Source, WriteOptions,
@@ -42,12 +39,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::{Bbox, ReadRequest};
-use plenora_io_core::{
-    validate_write, with_write_validation, AttributeWriteSupport, CrsDerivation,
-    CrsRepresentationCapabilities, CrsRepresentationState, CrsWriteSupport,
-    FormatWriteCapabilities, NullabilitySupport, SinkPathConstraint, SinkPathReason,
-    TypeCoercionPolicy, WritePlan, UTF8_FIELD_NAMES, WKB_PASSTHROUGH_GEOMETRY,
-};
+use plenora_io_core::{validate_write, with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -321,82 +313,7 @@ impl Coercion {
     }
 }
 
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "gpkg",
-    &plenora_io_core::dataset_files::FILE_SETS[2],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential, // pagine keyset, O(batch)
-    // INV-7: cursore keyset su rowid.
-    plenora_io_core::NativeReadMode::StreamingRandom,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Streaming), // per batch, in transazione
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    true,
-    false,
-    ReaderConcurrency::MultipleIndependentReaders,
-    plenora_io_core::ProjectionSupport::Exact,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::OptionalRtreeIndex,
-    CrsHandling::Embedded,
-    Fidelity::Conditional,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: non dichiarato: l'input e' binario. La classificazione WKB e' bounded
-    // (S11), ma questa capability parla del parsing degli input di testo.
-    false,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: UTF8_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::GPKG.allowed_types,
-        type_coercion: TypeCoercionPolicy::Reject,
-        attributes: AttributeWriteSupport::All,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::GPKG.dimensions,
-            ..WKB_PASSTHROUGH_GEOMETRY
-        },
-        crs: CrsWriteSupport::Embedded,
-        crs_representations: CrsRepresentationCapabilities::new(
-            CrsRepresentationState::Preserved,
-            // Il verso opposto agli altri: qui e' l'identificatore a essere
-            // conservato, e sono le altre due a ricavarsi da lui attraverso
-            // `gpkg_spatial_ref_sys`.
-            CrsRepresentationState::Derived(CrsDerivation::FromIdentifier),
-            CrsRepresentationState::Derived(CrsDerivation::FromIdentifier),
-        )
-        // La colonna `definition` porta un WKT 1 (GPKG 1.3, tabella 21: OGC
-        // 01-009), e il writer ci scrive solo quello. Una definizione in
-        // un'altra grammatica non si scrive: la riga di `EPSG:4326`, che
-        // `init_gpkg` registra sempre, ha il WKT canonico, ogni altra riga vale
-        // `undefined` e la definizione non si rilegge. Fino alla rilettura 11
-        // un PROJJSON finiva nella colonna, e la perdita si dichiarava derivata.
-        .verbatim_solo(
-            &[CrsDefinitionFormat::Wkt],
-            CrsRepresentationState::Derived(CrsDerivation::SynthesizedFor {
-                ids: SRS_CON_DEFINIZIONE_CANONICA,
-            }),
-        )
-        // `organization` si scrive in maiuscolo (`register_srs`).
-        .autorita_in_maiuscolo(),
-        nullability: NullabilitySupport::FormatDefined,
-        multi_layer: true,
-        sink_path: SinkPathConstraint::Required {
-            suffixes: &["gpkg"],
-            reason: SinkPathReason::FormatSpecification,
-        },
-    }),
-    // Il driver non interpreta alcuna format_option (L0.7): l'elenco vuoto
-    // e' l'affermazione che qualunque chiave e' sconosciuta, non un'omissione.
-    plenora_io_model::format_options::SchemaOpzioniFormato::VUOTO,
-    &["gpkg"],
-    1,
-    6,
-    10,
-);
+use plenora_io_core::registry::descrittori::gpkg::DESCRIPTOR;
 
 pub struct GpkgDriver;
 
@@ -2546,7 +2463,7 @@ fn wkb_shape(payload: &[u8], limiti: &WkbLimits) -> Result<WkbShape> {
 
 /// Gli identificatori la cui riga di `gpkg_spatial_ref_sys` il writer
 /// registra sempre, con una definizione canonica.
-pub const SRS_CON_DEFINIZIONE_CANONICA: &[&str] = &["EPSG:4326"];
+pub use plenora_io_core::registry::descrittori::gpkg::SRS_CON_DEFINIZIONE_CANONICA;
 
 /// La riga `EPSG:4326` che ogni `GeoPackage` deve avere (GPKG 1.3, requisito 11).
 ///

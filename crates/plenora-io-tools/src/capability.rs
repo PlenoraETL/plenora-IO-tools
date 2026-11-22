@@ -269,18 +269,7 @@ pub fn parse_capabilities(argomenti: &[String]) -> Result<(), (i32, Value)> {
 }
 
 pub fn driver_registry() -> DriverRegistry {
-    let mut registry = DriverRegistry::new();
-    registry.register(Box::new(driver_geoparquet::GeoParquetDriver));
-    registry.register(Box::new(driver_geojson::GeoJsonDriver));
-    registry.register(Box::new(driver_csv::CsvDriver));
-    registry.register(Box::new(driver_gpkg::GpkgDriver));
-    registry.register(Box::new(driver_shp::ShpDriver));
-    registry.register(Box::new(driver_kml::KmlDriver));
-    registry.register(Box::new(driver_xls::XlsDriver));
-    registry.register(Box::new(driver_dxf::DxfDriver));
-    registry.register(Box::new(driver_filegdb::FileGdbDriver));
-    registry.register(Box::new(driver_ipc::IpcDriver));
-    registry
+    crate::DriverRegistry::predefinito().into_inner()
 }
 
 pub fn catalog_document_con(filegdb_available: bool) -> Value {

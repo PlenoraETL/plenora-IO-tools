@@ -3,6 +3,7 @@
 //! `name`/`description` come proprietà. KMZ resta un incremento successivo.
 #![forbid(unsafe_code)]
 use plenora_io_core::{SourceData, SourceReader};
+use quick_xml::Reader as XmlReader;
 
 use plenora_io_model::diagnostics::DiagnosticCause;
 use std::collections::{BTreeSet, HashMap};
@@ -21,10 +22,7 @@ use kml::types::{
 use kml::{Kml, KmlWriter};
 
 use driver_common::{geometry_field, geometry_index, ValidatedArray, OGC_CRS84};
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle, Published, ReadOptions, Sink,
     Source, WriteOptions,
@@ -37,10 +35,7 @@ use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
     check_cancelled, check_cancelled_periodically, read_row_error, validate_write,
-    with_write_validation, write_row_rejection, AttributeWriteSupport, CrsDerivation,
-    CrsRepresentationCapabilities, CrsRepresentationState, CrsWriteSupport,
-    FormatWriteCapabilities, SingleReaderGate, SinkPathConstraint, TypeCoercionPolicy, WritePlan,
-    UTF8_FIELD_NAMES, WKB_XY_XYZ_GEOMETRY,
+    with_write_validation, write_row_rejection, SingleReaderGate, WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 
@@ -58,7 +53,6 @@ use plenora_io_model::{
 };
 use quick_xml::encoding::DecodingReader;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader as XmlReader;
 
 const NATIVE_READ: (NativeDriver, TransportDirection) =
     (NativeDriver::Kml, TransportDirection::Read);
@@ -289,64 +283,7 @@ fn validate_kml_xml<R: BufRead>(input: R, input_bytes: usize) -> Result<()> {
     }
 }
 
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "kml",
-    &plenora_io_core::dataset_files::FILE_SETS[5],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential,
-    // INV-7: il parser riversa l'intera sorgente in uno spool all'apertura.
-    plenora_io_core::NativeReadMode::Materialized,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Streaming),
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    false,
-    false,
-    ReaderConcurrency::SingleActiveReader,
-    plenora_io_core::ProjectionSupport::None,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::None,
-    CrsHandling::FixedWgs84,
-    Fidelity::Conditional,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: non dichiarato: il parsing XML non e' passato da S12.
-    false,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: UTF8_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::KML.allowed_types,
-        type_coercion: TypeCoercionPolicy::Reject,
-        attributes: AttributeWriteSupport::All,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::KML.dimensions,
-            ..WKB_XY_XYZ_GEOMETRY
-        },
-        crs: CrsWriteSupport::Fixed("OGC:CRS84"),
-        crs_representations: CrsRepresentationCapabilities::new(
-            // Nessuna rappresentazione conservata, e l'identificatore e'
-            // ricavabile lo stesso: il formato fissa il proprio CRS, quindi
-            // chi rilegge il file sa qual e' senza che noi lo scriviamo.
-            CrsRepresentationState::Derived(CrsDerivation::FixedByFormat),
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Absent,
-        ),
-        nullability: plenora_io_core::loss_table::native_nullability(NativeDriver::Kml),
-        multi_layer: false,
-        sink_path: SinkPathConstraint::Free,
-    }),
-    // Il driver non interpreta alcuna format_option (L0.7): l'elenco vuoto
-    // e' l'affermazione che qualunque chiave e' sconosciuta, non un'omissione.
-    plenora_io_model::format_options::SchemaOpzioniFormato::VUOTO,
-    &["kml", "kmz"],
-    1,
-    5,
-    10,
-);
+use plenora_io_core::registry::descrittori::kml::DESCRIPTOR;
 
 pub struct KmlDriver;
 

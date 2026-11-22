@@ -1,0 +1,21 @@
+//! Descrittori canonici; non dipendono dalle implementazioni dei driver.
+#[path = "csv.rs"]
+pub mod csv;
+#[path = "dxf.rs"]
+pub mod dxf;
+#[path = "filegdb.rs"]
+pub mod filegdb;
+#[path = "geojson.rs"]
+pub mod geojson;
+#[path = "geoparquet.rs"]
+pub mod geoparquet;
+#[path = "gpkg.rs"]
+pub mod gpkg;
+#[path = "ipc.rs"]
+pub mod ipc;
+#[path = "kml.rs"]
+pub mod kml;
+#[path = "shp.rs"]
+pub mod shp;
+#[path = "xls.rs"]
+pub mod xls;

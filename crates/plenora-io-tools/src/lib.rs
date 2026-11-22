@@ -416,29 +416,19 @@ fn budget_err() -> (i32, Value) {
 
 // --- selezione driver per estensione --------------------------------------
 
+/// Registro concreto condiviso dalla CLI e dai consumatori Rust.
+pub mod registry;
+pub use registry::DriverRegistry;
+
 fn driver_for_path(path: &Path) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
-    if path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".shp.d"))
-    {
-        return Ok(Box::new(driver_shp::ShpDriver));
+    if let Some(driver) = DriverRegistry::driver_for_path(path) {
+        return Ok(driver);
     }
-    let ext = path
+    if path
         .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let d: Box<dyn FormatDriver> = match ext.as_str() {
-        "parquet" => Box::new(driver_geoparquet::GeoParquetDriver),
-        "geojson" | "json" => Box::new(driver_geojson::GeoJsonDriver),
-        "csv" => Box::new(driver_csv::CsvDriver),
-        "gpkg" => Box::new(driver_gpkg::GpkgDriver),
-        "shp" => Box::new(driver_shp::ShpDriver),
-        "kml" | "kmz" => Box::new(driver_kml::KmlDriver),
-        "xlsx" => Box::new(driver_xls::XlsDriver),
-        "xls" => {
-            return Err(local_err_doc(
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
+    {
+        return Err(local_err_doc(
                     "XLS_BINARY_UNSUPPORTED",
                     ErrorCategory::Unsupported,
                     ErrorPhase::Validate,
@@ -446,35 +436,21 @@ fn driver_for_path(path: &Path) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
                         "capability drop esplicita: il contenitore binario BIFF .xls non e' supportato; usare .xlsx",
                     ),
                 ),
-            )
-        }
-        "dxf" => Box::new(driver_dxf::DxfDriver),
-        "gdb" => Box::new(driver_filegdb::FileGdbDriver),
-        // Due suffissi, un driver. `.arrows` e' il nome convenzionale della
-        // serializzazione a flusso, e serve a scegliere il **driver** quando il
-        // formato non e' dichiarato. Quale delle due serializzazioni un file
-        // porti lo decidono i suoi byte, non il suo nome: un `.arrow` che
-        // contiene un flusso si legge lo stesso, e un `.arrows` che contiene un
-        // contenitore pure.
-        "arrow" | "arrows" => Box::new(driver_ipc::IpcDriver),
-        // Legato a `_`: l'estensione non serve piu' a nessuno qui, ed e' la
-        // prova — in forma di binding — che non entra nel messaggio.
-        _ => {
-            return Err(local_err_doc(
-                    "CLI_USAGE",
-                    ErrorCategory::InvalidConfiguration,
-                    ErrorPhase::Validate,
-                    &PublicMessage::CuratedList(
-                        "estensione non riconosciuta; ammesse:",
-                        capability::driver_registry().descriptors().iter()
-                            .flat_map(|descriptor| descriptor.recognised_suffixes().iter().copied())
-                            .collect(),
-                    ),
-                ),
-            )
-        }
-    };
-    Ok(d)
+            );
+    }
+    Err(local_err_doc(
+        "CLI_USAGE",
+        ErrorCategory::InvalidConfiguration,
+        ErrorPhase::Validate,
+        &PublicMessage::CuratedList(
+            "estensione non riconosciuta; ammesse:",
+            capability::driver_registry()
+                .descriptors()
+                .iter()
+                .flat_map(|descriptor| descriptor.recognised_suffixes().iter().copied())
+                .collect(),
+        ),
+    ))
 }
 
 pub(crate) mod cli;
@@ -1683,6 +1659,7 @@ COMANDI
 
 SCOPERTA
     --help, -h         questo testo; anche <comando> --help
+    recognize <percorso>  formato dai primi byte e dal nome
     --version, -V      la versione del componente, nella busta comune
 
 Ogni comando emette un documento JSON su stdout e niente su stderr. Il codice
@@ -1736,6 +1713,7 @@ pub fn esegui_con_ingresso(
                 | "inspect"
                 | "layers"
                 | "archive-list"
+                | "recognize"
         )
         && args[1..]
             .iter()
@@ -1743,8 +1721,9 @@ pub fn esegui_con_ingresso(
     {
         return ("help", Ok(Value::Null));
     }
-    if let Some(nome @ ("inspect" | "layers" | "read" | "write" | "convert" | "archive-list")) =
-        args.first().map(String::as_str)
+    if let Some(
+        nome @ ("inspect" | "layers" | "read" | "write" | "convert" | "archive-list" | "recognize"),
+    ) = args.first().map(String::as_str)
     {
         let mut cli = match parse_legato(&args[1..], cancellazione) {
             Ok(cli) => cli,
@@ -1757,6 +1736,7 @@ pub fn esegui_con_ingresso(
         }
         let esito = match nome {
             "archive-list" => cmd_archive_list(&cli),
+            "recognize" => cmd_recognize(&cli),
             "inspect" => cmd_inspect(&cli),
             "layers" => cmd_layers(&cli),
             "read" => cmd_read(&cli),
@@ -1862,6 +1842,7 @@ pub fn uscita_del_panico(payload: &(dyn std::any::Any + Send)) -> (i32, String) 
 const fn nome_canonico(invocato: &str) -> &'static str {
     match invocato.as_bytes() {
         b"archive-list" => "archive-list",
+        b"recognize" => "recognize",
         b"inspect" => "inspect",
         b"layers" => "layers",
         b"read" => "read",
@@ -2080,4 +2061,23 @@ fn carica_ingresso(cli: &mut Cli, ingresso: Ingresso) -> Result<(), (i32, Value)
     }
     cli.source_bytes = Some(dati);
     Ok(())
+}
+
+/// Sonda locale limitata a 128 KiB, senza aprire un driver.
+fn cmd_recognize(cli: &Cli) -> CliResult {
+    let path = cli
+        .positionals
+        .first()
+        .ok_or_else(|| usage_err(&PublicMessage::Curated("manca il percorso da riconoscere")))?;
+    let inizio = plenora_io_core::archivio::prefisso(
+        &plenora_io_core::Sorgente::Percorso(path.into()),
+        &cli.archive_limits,
+        128 * 1024,
+    )
+    .map_err(map_err)?;
+    let dal_nome = DriverRegistry::driver_for_path(Path::new(path));
+    Ok(json!({
+        "content": plenora_io_core::registry::riconosci(&inizio, Some(path)),
+        "name": dal_nome.as_ref().map(|driver| driver.descriptor()),
+    }))
 }

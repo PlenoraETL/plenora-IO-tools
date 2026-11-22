@@ -5,6 +5,7 @@
 //! una riga la superficie pubblica del crate.
 
 use super::*;
+use plenora_io_core::Fidelity;
 use plenora_io_model::crs::CrsKind;
 
 mod dbf_lettura;

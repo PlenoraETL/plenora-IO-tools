@@ -345,36 +345,42 @@ pub fn validate_command(command: &str, cli: &Cli) -> Result<(), (i32, Value)> {
         )));
     }
     for flag in &cli.flags {
-        let allowed = match flag.as_str() {
-            // La voce e' di una lettura (elencarne una vorrebbe dire aprire un
-            // archivio annidato), e CRS e opzioni sono dei driver.
-            "--archive-entry" | "--opt" | "--in-opt" | "--assume-crs" => command != "archive-list",
-            "--source-stdin"
-            | "--archive-max-entries"
-            | "--archive-max-bytes"
-            | "--archive-max-ratio"
-            | "--format"
-            | "--deadline-ms"
-            | "--max-input-bytes"
-            | "--max-input-entries"
-            | "--max-output-bytes"
-            | "--max-rows"
-            | "--max-columns"
-            | "--max-vertices"
-            | "--max-geometry-components"
-            | "--max-wkb-cell-bytes"
-            | "--max-wkb-components"
-            | "--max-wkb-depth"
-            | "--memory-bytes"
-            | "--spill-bytes"
-            | "--output-expansion-ratio"
-            | "--decompression-ratio" => true,
-            "--from" => command == "convert",
-            "--to" => matches!(command, "convert" | "write"),
-            "--layer" => matches!(command, "read" | "convert" | "write"),
-            "--limit" | "--output" => command == "read",
-            "--durable" | "--out-opt" => matches!(command, "read" | "convert" | "write"),
-            _ => false,
+        let allowed = if command == "recognize" {
+            flag == "--format"
+        } else {
+            match flag.as_str() {
+                // La voce e' di una lettura (elencarne una vorrebbe dire aprire un
+                // archivio annidato), e CRS e opzioni sono dei driver.
+                "--archive-entry" | "--opt" | "--in-opt" | "--assume-crs" => {
+                    command != "archive-list"
+                }
+                "--source-stdin"
+                | "--archive-max-entries"
+                | "--archive-max-bytes"
+                | "--archive-max-ratio"
+                | "--format"
+                | "--deadline-ms"
+                | "--max-input-bytes"
+                | "--max-input-entries"
+                | "--max-output-bytes"
+                | "--max-rows"
+                | "--max-columns"
+                | "--max-vertices"
+                | "--max-geometry-components"
+                | "--max-wkb-cell-bytes"
+                | "--max-wkb-components"
+                | "--max-wkb-depth"
+                | "--memory-bytes"
+                | "--spill-bytes"
+                | "--output-expansion-ratio"
+                | "--decompression-ratio" => true,
+                "--from" => command == "convert",
+                "--to" => matches!(command, "convert" | "write"),
+                "--layer" => matches!(command, "read" | "convert" | "write"),
+                "--limit" | "--output" => command == "read",
+                "--durable" | "--out-opt" => matches!(command, "read" | "convert" | "write"),
+                _ => false,
+            }
         };
         if !allowed {
             return Err(usage_err(&PublicMessage::Curated(

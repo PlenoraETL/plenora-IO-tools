@@ -1645,6 +1645,7 @@ fn una_chiave_di_scrittura_passata_in_lettura_e_rifiutata() {
                 ValoreAmmesso::Enumerato(ammessi) => {
                     (*ammessi.first().expect("enumerazione senza valori")).to_owned()
                 }
+                ValoreAmmesso::RealePositivo => "1.0".to_owned(),
                 ValoreAmmesso::Booleano => "true".to_owned(),
                 ValoreAmmesso::Carattere => ";".to_owned(),
                 ValoreAmmesso::Intero { minimo, .. } => minimo.to_string(),
@@ -1955,6 +1956,7 @@ fn catalog_options_reject_invalid_configuration_in_every_direction() {
                         ValoreAmmesso::Testo
                         | ValoreAmmesso::Enumerato(_)
                         | ValoreAmmesso::Carattere
+                        | ValoreAmmesso::RealePositivo
                         | ValoreAmmesso::Booleano => {
                             check(option.chiave, "SECRET_MISSING_OBJECT");
                         }
@@ -1964,6 +1966,7 @@ fn catalog_options_reject_invalid_configuration_in_every_direction() {
                         ValoreAmmesso::Enumerato(values) => values[0].to_owned(),
                         ValoreAmmesso::Intero { minimo, .. } => minimo.to_string(),
                         ValoreAmmesso::Carattere => ",".to_owned(),
+                        ValoreAmmesso::RealePositivo => "1.0".to_owned(),
                         ValoreAmmesso::Booleano => "true".to_owned(),
                         ValoreAmmesso::Testo => "SECRET_MISSING_OBJECT".to_owned(),
                     };

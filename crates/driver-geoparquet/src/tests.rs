@@ -5,6 +5,7 @@
 //! una riga la superficie pubblica del crate.
 
 use super::*;
+use plenora_io_model::crs::CrsDefinitionFormat;
 use plenora_io_model::crs::CrsKind;
 use std::path::PathBuf;
 

@@ -10,6 +10,7 @@
 //! ordinati e `.shp` per ultimo. `.prj` è scritto se c'è una definizione WKT o
 //! per WGS84; nessuna riproiezione (`PRODUCT.md § CRS`).
 #![forbid(unsafe_code)]
+use serde_json::Value as JsonValue;
 
 use plenora_io_model::diagnostics::DiagnosticCause;
 use std::borrow::Cow;
@@ -24,7 +25,6 @@ use arrow_array::{Array, ArrayRef, BinaryArray, RecordBatch, RecordBatchOptions}
 #[cfg(test)]
 use arrow_schema::DataType;
 use arrow_schema::{Field, Schema, SchemaRef};
-use serde_json::Value as JsonValue;
 use shapefile::dbase::{FieldValue, Record, TableWriterBuilder};
 use shapefile::{
     Multipoint, MultipointM, MultipointZ, Point, PointM, PointZ, Polygon, PolygonM, PolygonRing,
@@ -37,10 +37,7 @@ use driver_common::{
     classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
     TypeAccumulator, ValidatedArray,
 };
-use plenora_io_core::descriptor::{
-    CrsHandling, Direction, Fidelity, FormatDescriptor, ReadMode, ReaderConcurrency, Runtime,
-    WriteMode,
-};
+use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     spawn_batch_reader, BatchEmitter, FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle,
     Published, ReadOptions, Sink, Source, WriteOptions,
@@ -54,17 +51,12 @@ use plenora_io_core::publish::{
     create_staged_dir, publish_dir_atomic, publish_files_ordered_limited,
 };
 use plenora_io_core::request::{BatchTarget, ProjectionMode, ReadRequest, ReadScope};
-use plenora_io_core::{
-    validate_write, with_write_validation, write_row_rejection, AttributeWriteSupport,
-    CrsDerivation, CrsRepresentationCapabilities, CrsRepresentationState, CrsWriteSupport,
-    FormatWriteCapabilities, SinkPathConstraint, SinkPathReason, TypeCoercionPolicy, WritePlan,
-    DBF_FIELD_NAMES, WKB_SINGLE_TYPE_ALL_DIMENSIONS_GEOMETRY,
-};
+use plenora_io_core::{validate_write, with_write_validation, write_row_rejection, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::{CrsDefinitionFormat, CrsResolution, RawCrs, ResolvedCrs};
+use plenora_io_model::crs::{CrsResolution, RawCrs, ResolvedCrs};
 use plenora_io_model::geometry::{with_geometry_contract_metadata, GEO_CRS_KEY};
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::proposte::{FonteRighe, PropostaCrs, Proposte, RagioneCrs, RigheStimate};
@@ -81,8 +73,8 @@ mod dbf_fidelity;
 
 const GEOMETRY: &str = "geometry";
 const DIRECTORY_DATASET_SUFFIX: &str = ".shp.d";
-const DIRECTORY_DATASET_MODE: &str = "shapefile_directory_dataset";
-const LOOSE_SET_MODE: &str = "loose_shapefile_set";
+use plenora_io_core::registry::descrittori::shp::DIRECTORY_DATASET_MODE;
+use plenora_io_core::registry::descrittori::shp::LOOSE_SET_MODE;
 const DBF_HEADER_SIZE: usize = 32;
 const DBF_FIELD_DESCRIPTOR_SIZE: usize = 32;
 const DBF_HEADER_TERMINATOR_SIZE: usize = 1;
@@ -127,7 +119,7 @@ const SHP_BYTE_PER_PARTE: i64 = 4;
 const SHP_BYTE_PER_PUNTO: i64 = 16;
 const DBF_VISUAL_FOXPRO_BACKLINK_SIZE: usize = 263;
 const DEFAULT_ROW_DIAGNOSTICS_EXAMPLES_LIMIT: u64 = 64;
-const MAX_ROW_DIAGNOSTICS_EXAMPLES_LIMIT: u64 = 64;
+use plenora_io_core::registry::descrittori::shp::MAX_ROW_DIAGNOSTICS_EXAMPLES_LIMIT;
 const INNER_RING_WITHOUT_OUTER_CAUSE: DiagnosticCause =
     DiagnosticCause::ShapefileInnerRingWithoutOuter;
 const POLYGON_WITHOUT_OUTER_CAUSE: DiagnosticCause = DiagnosticCause::ShapefilePolygonWithoutOuter;
@@ -143,11 +135,11 @@ const ATTRIBUTE_NUMERIC_INVALID_CAUSE: DiagnosticCause =
 /// capability `crs_id`, che dichiara. Tenerne due copie vorrebbe dire che il
 /// giorno in cui una cresce l'altra mente, e mentirebbe proprio sulla domanda
 /// «l'identificatore e' ricavabile dal file?».
-pub const CRS_CON_DEFINIZIONE_SINTETIZZATA: &[&str] = &["EPSG:4326", "OGC:CRS84"];
+pub use plenora_io_core::registry::descrittori::shp::CRS_CON_DEFINIZIONE_SINTETIZZATA;
 
 /// WKT standard per WGS84 (accettato da GDAL), usato per il `.prj` quando la
 /// sorgente dà solo il codice autorità e non una definizione WKT.
-pub const WGS84_WKT: &str = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]";
+pub use plenora_io_core::registry::descrittori::shp::WGS84_WKT;
 
 fn err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("shp", reason)
@@ -513,129 +505,7 @@ fn shapefile_source_path(path: PathBuf) -> Result<PathBuf> {
     Ok(source)
 }
 
-use plenora_io_model::format_options::{
-    FaseOpzione, OpzioneFormato, SchemaOpzioniFormato, ValoreAmmesso,
-};
-
-/// Le `format_options` interpretate dal driver Shapefile (L0.7, S6).
-///
-/// Gli estremi di `row_diagnostics.examples_limit` sono gli stessi che il
-/// driver applica: dichiararli qui non sposta il controllo, lo rende leggibile
-/// prima di aprire il file.
-const SCHEMA_OPZIONI: SchemaOpzioniFormato = SchemaOpzioniFormato::nuovo(&[
-    OpzioneFormato {
-        chiave: "publish_mode",
-        fase: FaseOpzione::Scrittura,
-        valore: ValoreAmmesso::Enumerato(&[DIRECTORY_DATASET_MODE, LOOSE_SET_MODE]),
-        predefinito: None,
-        descrizione: "forma di pubblicazione; .shp.d si deduce, .shp va accettata",
-    },
-    OpzioneFormato {
-        chiave: "encoding",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Enumerato(dbf_fidelity::CODIFICHE_SCELTA),
-        predefinito: None,
-        descrizione: "codifica del testo DBF scelta da chi legge; vince su .cpg e LDID",
-    },
-    OpzioneFormato {
-        chiave: "row_diagnostics.examples_limit",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Intero {
-            minimo: 1,
-            massimo: MAX_ROW_DIAGNOSTICS_EXAMPLES_LIMIT,
-        },
-        predefinito: Some("64"),
-        descrizione: "numero massimo di righe di esempio per diagnostica",
-    },
-    OpzioneFormato {
-        chiave: "row_diagnostics.key_field",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Testo,
-        predefinito: None,
-        descrizione: "campo DBF usato come chiave nelle diagnostiche di riga",
-    },
-    OpzioneFormato {
-        chiave: "row_diagnostics.key_policy",
-        fase: FaseOpzione::Lettura,
-        valore: ValoreAmmesso::Enumerato(&["emit", "redact"]),
-        predefinito: None,
-        descrizione:
-            "chiave sempre redatta; emit alias di redact; richiede row_diagnostics.key_field",
-    },
-]);
-
-static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
-    "shp",
-    &plenora_io_core::dataset_files::FILE_SETS[1],
-    Direction::Bidirectional,
-    ReadMode::StreamingSequential,
-    // INV-7: una sola `seek` per saltare l'header, poi sequenziale.
-    plenora_io_core::NativeReadMode::StreamingSequential,
-    // Il drenaggio e lo spool sono dell'adapter comune, non di
-    // questo driver: `BudgetedReader` li impone a tutti.
-    plenora_io_core::DeliverySemantics::OperationAtomic,
-    plenora_io_core::BufferingStrategy::AdaptiveMemoryThenDisk,
-    plenora_io_core::DeterminismLevel::Semantic,
-    Some(WriteMode::Streaming),
-    Some(plenora_io_core::DeterminismLevel::Semantic),
-    false,
-    true, // .shp/.shx/.dbf/.prj
-    ReaderConcurrency::MultipleIndependentReaders,
-    plenora_io_core::ProjectionSupport::Exact,
-    plenora_io_core::PredicatePruningSupport::None,
-    plenora_io_core::SpatialPruningSupport::None,
-    CrsHandling::Embedded,
-    Fidelity::Conditional,
-    Runtime::PureRust,
-    // `hostile_input_hardened`: non dichiarato: l'input e' binario e ha la sua prevalidazione
-    // strutturale, che e' un'altra garanzia e non questa.
-    false,
-    // `spec_version_supported`: il formato non si versiona in un modo che
-    // il driver possa dichiarare per intero.
-    None,
-    Some(FormatWriteCapabilities {
-        field_names: DBF_FIELD_NAMES,
-        allowed_types: plenora_io_core::loss_table::SHP.allowed_types,
-        type_coercion: TypeCoercionPolicy::Reject,
-        attributes: AttributeWriteSupport::All,
-        geometry: plenora_io_core::GeometryWriteSupport {
-            dimensions: plenora_io_core::loss_table::SHP.dimensions,
-            ..WKB_SINGLE_TYPE_ALL_DIMENSIONS_GEOMETRY
-        },
-        crs: CrsWriteSupport::Embedded,
-        crs_representations: CrsRepresentationCapabilities::new(
-            // L'identificatore si rilegge dal `.prj`, e il `.prj` c'e' se la
-            // sorgente porta un WKT oppure se l'identificatore e' uno di
-            // quelli che il writer sa sintetizzare. Fuori da questi due casi
-            // non viene scritto niente da cui ricavarlo.
-            CrsRepresentationState::Derived(CrsDerivation::FromDefinition {
-                synthesized_for: CRS_CON_DEFINIZIONE_SINTETIZZATA,
-                synthesized_wkt: WGS84_WKT,
-            }),
-            CrsRepresentationState::Absent,
-            CrsRepresentationState::Preserved,
-        )
-        // Il `.prj` conserva il WKT; un PROJJSON e' sostituito dal WKT che il
-        // writer sintetizza per l'identificatore, o la scrittura si rifiuta.
-        .verbatim_solo(
-            GRAMMATICHE_DEL_PRJ,
-            CrsRepresentationState::Derived(CrsDerivation::FromIdentifier),
-        ),
-        nullability: plenora_io_core::loss_table::native_nullability(
-            plenora_io_core::loss_table::NativeDriver::Shp,
-        ),
-        multi_layer: false,
-        sink_path: SinkPathConstraint::Required {
-            suffixes: &["shp", "shp.d"],
-            reason: SinkPathReason::CompanionFiles,
-        },
-    }),
-    SCHEMA_OPZIONI,
-    &["shp", "shp.d"],
-    1,
-    9,
-    10,
-);
+use plenora_io_core::registry::descrittori::shp::DESCRIPTOR;
 
 pub struct ShpDriver;
 
@@ -1828,8 +1698,7 @@ fn resolve_prj(
 
 /// Le grammatiche che il `.prj` porta tali e quali: il WKT, in una delle due
 /// versioni che il lettore legge.
-const GRAMMATICHE_DEL_PRJ: &[CrsDefinitionFormat] =
-    &[CrsDefinitionFormat::Wkt, CrsDefinitionFormat::Wkt2];
+use plenora_io_core::registry::descrittori::shp::GRAMMATICHE_DEL_PRJ;
 
 // --- lettura: helpers ------------------------------------------------------
 
