@@ -106,9 +106,17 @@
         "test_convert.LaScritturaDiWriteNativa.test_l_esito_di_pubblicazione_e_uno_dei_due_dichiarati",
         "test_convert.LaScritturaDiWriteNativa.test_la_catena_read_write_si_chiude",
         "test_convert.LaScritturaDiWriteNativa.test_le_tre_fedelta_arrivano_distinte",
-        "test_convert.LaScritturaDiWriteNativa.test_un_sink_che_non_regge_i_dati_non_lascia_una_destinazione"
+        "test_convert.LaScritturaDiWriteNativa.test_un_sink_che_non_regge_i_dati_non_lascia_una_destinazione",
+        "test_sorgenti.ConIlModuloNativo.test_byte_e_voci_si_leggono_come_il_file",
+        "test_sorgenti.ConIlModuloNativo.test_elenca_archivio_rende_il_modello",
+        "test_sorgenti.ConIlModuloNativo.test_gli_errori_hanno_i_codici_della_cli",
+        "test_sorgenti.ConIlModuloNativo.test_il_client_async_usa_la_stessa_via",
+        "test_sorgenti.ContrIlBinarioVero.test_byte_e_voci_si_leggono_come_il_file",
+        "test_sorgenti.ContrIlBinarioVero.test_elenca_archivio_rende_il_modello",
+        "test_sorgenti.ContrIlBinarioVero.test_gli_errori_hanno_i_codici_della_cli",
+        "test_sorgenti.ContrIlBinarioVero.test_il_client_async_usa_la_stessa_via"
       ],
-      "quante": 77
+      "quante": 85
     },
     {
       "id": "contratto-del-protocollo",
@@ -240,8 +248,8 @@
   ],
   "generato_da": "scripts/check_sonde_saltate.py --misurato <elenca-sonde-saltate.json> --write",
   "conteggi": "Aspettative della discovery, non attestazioni di esecuzione: totale ed eseguite_nella_sdist escludono i salti specifici di piattaforma. Il gate applica anche le condizioni della piattaforma osservata. I nomi eseguiti sono confrontati, non solo il numero.",
-  "totale": 134,
-  "eseguite_nella_sdist": 334,
+  "totale": 142,
+  "eseguite_nella_sdist": 339,
   "sonde_eseguite": [
     "test_async_client.AsyncClientTests.test_cancellation_waits_for_worker",
     "test_async_client.AsyncClientTests.test_construction_and_execution_are_off_loop",
@@ -550,6 +558,11 @@
     "test_process.LaGerarchiaDegliErrori.test_una_categoria_sconosciuta_non_e_un_guasto",
     "test_repository.RepositoryFixtureDiscovery.test_exported_source_checkout_keeps_its_fixture_root",
     "test_repository.RepositoryFixtureDiscovery.test_extracted_sdist_does_not_inherit_an_outer_checkout",
+    "test_sorgenti.GliArgomenti.test_elenca_archivio_e_un_comando_locale",
+    "test_sorgenti.GliArgomenti.test_i_byte_non_entrano_negli_argomenti",
+    "test_sorgenti.GliArgomenti.test_i_campi_dei_limiti_sono_la_tabella_del_core",
+    "test_sorgenti.GliArgomenti.test_i_limiti_compaiono_una_volta",
+    "test_sorgenti.GliArgomenti.test_i_tipi_sbagliati_sono_errori_dell_sdk",
     "test_tipi_esatti_e_copie.IModelliNonCondividonoNiente.test_cambiare_il_documento_dopo_non_cambia_il_modello",
     "test_tipi_esatti_e_copie.IlJsonDelFilo.test_chiavi_ripetute_e_costanti_non_json_sono_rifiutate",
     "test_tipi_esatti_e_copie.IlManifesto.test_i_campi_testuali_sono_stringhe_esatte",

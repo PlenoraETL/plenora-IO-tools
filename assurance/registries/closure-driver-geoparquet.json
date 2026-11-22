@@ -553,13 +553,13 @@
     },
     {
       "crate": "driver-common",
-      "versione": "10.0.0",
+      "versione": "10.1.0",
       "licenza": "interna-al-workspace",
       "origine": "prodotto"
     },
     {
       "crate": "driver-geoparquet",
-      "versione": "10.0.0",
+      "versione": "10.1.0",
       "licenza": "interna-al-workspace",
       "origine": "prodotto"
     },
@@ -883,13 +883,13 @@
     },
     {
       "crate": "plenora-io-core",
-      "versione": "10.0.0",
+      "versione": "10.1.0",
       "licenza": "interna-al-workspace",
       "origine": "prodotto"
     },
     {
       "crate": "plenora-io-model",
-      "versione": "10.0.0",
+      "versione": "10.1.0",
       "licenza": "interna-al-workspace",
       "origine": "prodotto"
     },

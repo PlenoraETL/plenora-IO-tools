@@ -569,6 +569,58 @@
     "plenora_io.version": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
+    },
+    "plenora_io._client.Client.elenca_archivio": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Operazione locale `elenca_archivio`: sorgente e limiti diventano argv del binario o del binding, la risposta e' la busta JSON ElencoArchivio; nessun buffer Arrow."
+    },
+    "plenora_io._models.ElencoArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
+    },
+    "plenora_io._models.LimiteArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
+    },
+    "plenora_io._models.VoceArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
+    },
+    "plenora_io._sources.Archivio.archivio": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.Archivio.limiti": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.Archivio.voce": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.Bytes.dati": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.Bytes.nome": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.LimitiArchivio.argv": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.ingresso": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.sorgente_non_percorso": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io._sources.source_args": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
     }
   },
   "auxiliary": {

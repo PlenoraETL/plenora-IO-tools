@@ -2120,10 +2120,6 @@
       "classificazione": "non riceve dati esterni",
       "motivazione": "Espansione riesaminata: native_elements! genera NativeElement, NATIVE_ELEMENTS e rules(self)->[NativeRule;20]; rules! genera Situation, ERROR_RULES e rule(self)->ErrorRule. I token delle invocazioni sono soltanto regole costanti; nessun parametro Arrow, alias o ingresso dati esterni. Rivista il 21/11/2026 (L-IO7): righe Domains, Aliases e Subtypes con le perdite native enumerate; nessun dato Arrow esterno."
     },
-    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::348e229050e8a81f3c7ef7c9267355474c3adc7fbc253a72a36d613154debd28": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Espansione riesaminata: native_elements! genera NativeElement, NATIVE_ELEMENTS e rules(self)->[NativeRule;20]; rules! genera Situation, ERROR_RULES e rule(self)->ErrorRule. I token delle invocazioni sono soltanto regole costanti; nessun parametro Arrow, alias o ingresso dati esterni."
-    },
     "plenora-io-core/src/publish.rs::plenora_io_core::publish::4abe8418f8e77b62b7490dea64a96047cfaaecbcfba2aab065c50a061fcde239": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "compile_error! rifiuta in compilazione le piattaforme diverse da Linux e Windows. Non genera API, tipi o ingressi Arrow; nessun dato runtime."
@@ -2131,6 +2127,18 @@
     "driver-filegdb/src/lib.rs::driver_filegdb::backend::d5cbf14516e14201ae4b97e3c46ec61595a86afebdbc6c6a3cfafb950b92c9b2": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Storage thread-local privato del contatore di warning GDAL; nessun testo nativo e nessun dato Arrow."
+    },
+    "plenora-io-core/src/sorgente.rs::plenora_io_core::sorgente::4de10342ec1230a09aaf61fac62e537a012ddb9d595faa4449ba8978b39950b3": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Definizione/invocazione riesaminata: `da_percorso!` genera soltanto `impl From<percorso> for Sorgente` (PathBuf, Path, String, str, OsString, OsStr -> Sorgente::Percorso); nessun parametro Arrow, alias o ingresso dati. Hash dei token vincolato."
+    },
+    "plenora-io-core/src/sorgente.rs::plenora_io_core::sorgente::7245d8a06de2354ff38a5eef6e2c2321a544e56812a29fb5cedfcd3dd3845e88": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Definizione/invocazione riesaminata: `da_percorso!` genera soltanto `impl From<percorso> for Sorgente` (PathBuf, Path, String, str, OsString, OsStr -> Sorgente::Percorso); nessun parametro Arrow, alias o ingresso dati. Hash dei token vincolato."
+    },
+    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::9ca0672bb9fb58b512a7003b17bba53162dcc2e9d87942350fd73b37dc06512a": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Espansione riesaminata: enum e tabelle costanti di regole/quote (aggiornata con le situazioni delle sorgenti e degli archivi di L-IO1); nessun parametro Arrow, alias o ingresso dati. Le funzioni rule/rules restituiscono soltanto costanti."
     }
   },
   "reexports": {
@@ -2211,6 +2219,21 @@
     },
     "plenora-io-tools/src/runtime.rs::plenora_io_tools::runtime::# [doc = \" Il canale di cancellazione che l'applicazione passa a [`BindingRuntime::invoca`].\"] # [doc = \"\"] # [doc = \" Riesportato qui perche' un'applicazione che ospita il binding non debba\"] # [doc = \" dipendere da `plenora-io-model`, che e' un crate interno e instabile.\"] pub use plenora_io_model :: CancellationToken ;": {
       "motivazione": "Riesporta API definite nei sorgenti del workspace: inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
+    },
+    "driver-common/src/filegdb_names.rs::driver_common::filegdb_names::pub use plenora_io_core :: filegdb_names :: * ;": {
+      "motivazione": "Riesporta API definite nei sorgenti del workspace (sorgenti, archivi e nomi FileGDB di L-IO1): inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
+    },
+    "plenora-io-core/src/lib.rs::plenora_io_core::pub use archivio :: { elenca_archivio , LimitiArchivio , QuotaArchivio , VoceArchivio } ;": {
+      "motivazione": "Riesporta API definite nei sorgenti del workspace (sorgenti, archivi e nomi FileGDB di L-IO1): inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
+    },
+    "plenora-io-core/src/lib.rs::plenora_io_core::pub use sorgente :: Sorgente ;": {
+      "motivazione": "Riesporta API definite nei sorgenti del workspace (sorgenti, archivi e nomi FileGDB di L-IO1): inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
+    },
+    "plenora-io-core/src/lib.rs::plenora_io_core::pub use source_data :: { SourceData , SourceReader } ;": {
+      "motivazione": "Riesporta API definite nei sorgenti del workspace (sorgenti, archivi e nomi FileGDB di L-IO1): inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
+    },
+    "plenora-io-tools/src/operazioni.rs::plenora_io_tools::operazioni::# [doc = \" I limiti degli archivi ZIP, riesportati perche' il consumatore non dipenda\"] # [doc = \" da `plenora-io-core`: si costruiscono validati (`nuovi`, `con`).\"] pub use plenora_io_core :: { LimitiArchivio , QuotaArchivio } ;": {
+      "motivazione": "Riesporta API definite nei sorgenti del workspace (sorgenti, archivi e nomi FileGDB di L-IO1): inventario conservativo anche nei moduli privati; nessuna nuova implementazione. Riesaminare ogni modifica del re-export."
     }
   },
   "correzione_2": {
