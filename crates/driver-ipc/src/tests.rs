@@ -1486,3 +1486,36 @@ fn una_definizione_oltre_il_tetto_e_un_limite_non_un_crs_malformato() {
 }
 
 mod tempo_remoto;
+
+#[test]
+fn ipc_non_dichiara_il_totale_delle_righe() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(arrow_array::Int64Array::from(vec![1, 2]))],
+    )
+    .unwrap();
+    for stream in [false, true] {
+        let path = dir.path().join(if stream {
+            "stream.arrows"
+        } else {
+            "file.arrow"
+        });
+        let file = File::create(&path).unwrap();
+        if stream {
+            let mut writer = StreamWriter::try_new(file, &schema).unwrap();
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+        } else {
+            let mut writer = FileWriter::try_new(file, &schema).unwrap();
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+        }
+        let dataset = IpcDriver
+            .open(Source::Path(path), opzioni_lettura())
+            .unwrap();
+        assert_eq!(dataset.righe_stimate(LayerId(0)), None);
+        assert_eq!(dataset.righe_stimate(LayerId(99)), None);
+    }
+}

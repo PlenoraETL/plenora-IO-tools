@@ -1110,6 +1110,7 @@ fn validate_primary_before_retag(schema: &Schema) -> Result<()> {
 }
 
 fn open_arrow_parquet(
+    righe: Option<u64>,
     path: SourceData,
     schema: &SchemaRef,
     opts: &ReadOptions,
@@ -1144,6 +1145,7 @@ fn open_arrow_parquet(
         .to_owned();
     plenora_io_core::with_read_budget(
         Box::new(GeoParquetDataset {
+            righe,
             loss: LossReport::default(),
             path,
             visible_to_physical: (0..out_schema.fields().len()).collect(),
@@ -1196,6 +1198,7 @@ impl FormatDriver for GeoParquetDriver {
             )
             .map_err(|_| fmt_err(&PublicMessage::Curated("Parquet non valido")))
         })?;
+        let righe = u64::try_from(builder.metadata().file_metadata().num_rows()).ok();
         let parquet_schema = builder.schema().clone();
         validate_primary_before_retag(&parquet_schema)?;
         let geo = read_geo_meta(&builder)?;
@@ -1207,7 +1210,7 @@ impl FormatDriver for GeoParquetDriver {
                     == Some(GEOARROW_WKB_EXTENSION)
             })
         {
-            return open_arrow_parquet(path, &parquet_schema, &opts);
+            return open_arrow_parquet(righe, path, &parquet_schema, &opts);
         }
         let (geom_name, crs) =
             resolve_geometry_and_crs(&parquet_schema, geo.as_ref(), opts.assume_crs.as_deref())?;
@@ -1264,6 +1267,7 @@ impl FormatDriver for GeoParquetDriver {
         };
         plenora_io_core::with_read_budget(
             Box::new(GeoParquetDataset {
+                righe,
                 loss,
                 path,
                 out_schema: out_schema.clone(),
@@ -1877,6 +1881,7 @@ fn identificatore_del_documento(documento: &serde_json::Value) -> Option<String>
 }
 
 struct GeoParquetDataset {
+    righe: Option<u64>,
     loss: LossReport,
     path: SourceData,
     out_schema: SchemaRef,
@@ -1983,6 +1988,15 @@ impl GeoParquetDataset {
 }
 
 impl OpenDatasetHandle for GeoParquetDataset {
+    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
+        self.layers.iter().find(|l| l.id == layer)?;
+        self.righe
+            .map(|rows| plenora_io_model::proposte::RigheStimate {
+                rows,
+                source: plenora_io_model::proposte::FonteRighe::Metadata,
+            })
+    }
+
     fn layers(&self) -> &[LayerContract] {
         &self.layers
     }

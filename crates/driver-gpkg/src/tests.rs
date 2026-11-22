@@ -2191,6 +2191,7 @@ fn un_layer_dal_crs_rifiutato_non_chiude_gli_altri() {
         let strade = id_del_layer(dataset.as_ref(), "strade");
         assert!(dataset.rifiuto_del_layer(strade).is_none(), "{riga:?}");
         let rifiuto = dataset.rifiuto_del_layer(vani).expect("vani e' rifiutato");
+        assert_eq!(dataset.righe_stimate(vani), None);
         assert_eq!(
             rifiuto.category,
             plenora_io_model::ErrorCategory::Crs,
@@ -2680,6 +2681,7 @@ fn r2_oggetti_non_leggibili_conservano_indici_e_motivi() {
             assert_eq!(&layer.name, name);
             assert_eq!(layer.id.0 as usize, index);
             let listed = ds.rifiuto_del_layer(layer.id).unwrap();
+            assert_eq!(ds.righe_stimate(layer.id), None);
             assert_eq!(listed.capability_reason, Some(*reason));
             let error = ds.open_layer_reader(&richiesta(layer.id)).err().unwrap();
             assert_eq!(error.capability_reason, listed.capability_reason);
@@ -2917,4 +2919,49 @@ fn column_permutation_is_reported_at_write_not_on_reopen() {
             .value(0),
         17
     );
+}
+
+#[test]
+fn righe_stimate_dall_indice_conservate_all_apertura() {
+    use plenora_io_model::proposte::{FonteRighe, RigheStimate};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stima.gpkg");
+    let schema = Arc::new(Schema::new(vec![geometry_field("geom", "EPSG:4326")]));
+    let plan = WritePlan {
+        layers: vec![WriteLayer {
+            name: "punti\"citati".to_owned(),
+            contract: DataContract::from_schema(schema).unwrap(),
+        }],
+    };
+    GpkgDriver
+        .create(Sink::Path(path.clone()), &plan, &opzioni_scrittura())
+        .unwrap()
+        .finish()
+        .unwrap();
+    let dataset = GpkgDriver
+        .open(Source::Path(path.clone()), opzioni_lettura())
+        .unwrap();
+    assert_eq!(
+        dataset.righe_stimate(LayerId(0)),
+        Some(RigheStimate {
+            rows: 0,
+            source: FonteRighe::Index
+        })
+    );
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("INSERT INTO \"punti\"\"citati\" (geom) VALUES (NULL), (NULL)")
+        .unwrap();
+    drop(conn);
+    assert_eq!(dataset.righe_stimate(LayerId(0)).unwrap().rows, 0);
+    let dataset = GpkgDriver
+        .open(Source::Path(path), opzioni_lettura())
+        .unwrap();
+    assert_eq!(
+        dataset.righe_stimate(LayerId(0)),
+        Some(RigheStimate {
+            rows: 2,
+            source: FonteRighe::Index
+        })
+    );
+    assert_eq!(dataset.righe_stimate(LayerId(99)), None);
 }

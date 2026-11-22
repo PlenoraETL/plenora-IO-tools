@@ -2148,6 +2148,7 @@ mod backend {
                     Some(0),
                 );
                 let meta = LayerMeta {
+                    righe: layer.try_feature_count(),
                     view: Some(view),
                     loss,
                     gdal_idx,
@@ -2172,6 +2173,7 @@ mod backend {
                             contract: DataContract::new(Arc::new(Schema::empty()), None),
                         },
                         LayerMeta {
+                            righe: None,
                             view: None,
                             loss: LossReport::default(),
                             gdal_idx: i,
@@ -2544,6 +2546,7 @@ mod backend {
     }
 
     struct LayerMeta {
+        righe: Option<u64>,
         view: Option<std::sync::Arc<tempfile::TempDir>>,
         loss: LossReport,
         gdal_idx: usize,
@@ -2572,6 +2575,19 @@ mod backend {
     }
 
     impl OpenDatasetHandle for GdbDataset {
+        fn righe_stimate(
+            &self,
+            layer: LayerId,
+        ) -> Option<plenora_io_model::proposte::RigheStimate> {
+            let index = self.layers.iter().position(|l| l.id == layer)?;
+            self.metas[index]
+                .righe
+                .map(|rows| plenora_io_model::proposte::RigheStimate {
+                    rows,
+                    source: plenora_io_model::proposte::FonteRighe::Metadata,
+                })
+        }
+
         fn preserves_unreadable_objects(&self) -> bool {
             true
         }
@@ -3759,6 +3775,13 @@ mod backend {
             );
 
             let dataset = driver.open(Source::Path(path), opzioni_lettura()).unwrap();
+            assert_eq!(
+                dataset.righe_stimate(LayerId(0)),
+                Some(plenora_io_model::proposte::RigheStimate {
+                    rows: 2,
+                    source: plenora_io_model::proposte::FonteRighe::Metadata,
+                })
+            );
             let output_geometry = dataset.layers()[0].contract.geometry.as_ref().unwrap();
             assert_eq!(output_geometry.dimensions, CoordinateDimensions::Xy);
             assert_eq!(output_geometry.geometry_types, vec![GeometryType::Point]);
@@ -4229,6 +4252,14 @@ mod backend {
 
             let dataset = driver.open(Source::Path(path), opzioni_lettura()).unwrap();
             assert_eq!(dataset.layers().len(), 1);
+            assert_eq!(
+                dataset.righe_stimate(LayerId(0)),
+                Some(plenora_io_model::proposte::RigheStimate {
+                    rows: 0,
+                    source: plenora_io_model::proposte::FonteRighe::Metadata,
+                })
+            );
+            assert_eq!(dataset.righe_stimate(LayerId(99)), None);
             let geometry = dataset.layers()[0].contract.geometry.as_ref().unwrap();
             assert_eq!(geometry.dimensions, CoordinateDimensions::Xy);
             assert_eq!(geometry.geometry_types, vec![GeometryType::Point]);

@@ -4624,3 +4624,56 @@ fn covering_loss_is_exactly_the_observed_difference() {
             .contains_key("arrow_metadata_not_preserved"));
     }
 }
+
+#[test]
+fn righe_stimate_dal_footer_senza_riaprire_il_file() {
+    use plenora_io_model::proposte::{FonteRighe, RigheStimate};
+    let dir = tempfile::tempdir().unwrap();
+    let (_, path) = geo_di_un_file_scritto(&dir);
+    let dataset = GeoParquetDriver
+        .open(Source::Path(path.clone()), opzioni_lettura())
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        dataset.righe_stimate(LayerId(0)),
+        Some(RigheStimate {
+            rows: 1,
+            source: FonteRighe::Metadata
+        })
+    );
+    assert_eq!(dataset.righe_stimate(LayerId(99)), None);
+}
+
+#[test]
+fn righe_del_footer_anche_senza_geo_con_schema_arrow_geometrico() {
+    use plenora_io_model::proposte::{FonteRighe, RigheStimate};
+    let dir = tempfile::tempdir().unwrap();
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "geometry",
+        DataType::Binary,
+        true,
+    )
+    .with_metadata(geometry_field_meta("EPSG:4326"))]));
+    for rows in [0, 3] {
+        let path = dir.path().join(format!("arrow-{rows}.parquet"));
+        let mut writer =
+            ArrowWriter::try_new(File::create(&path).unwrap(), schema.clone(), None).unwrap();
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(BinaryArray::from(vec![None::<&[u8]>; rows]))],
+        )
+        .unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let dataset = GeoParquetDriver
+            .open(Source::Path(path), opzioni_lettura())
+            .unwrap();
+        assert_eq!(
+            dataset.righe_stimate(LayerId(0)),
+            Some(RigheStimate {
+                rows: rows as u64,
+                source: FonteRighe::Metadata
+            })
+        );
+    }
+}

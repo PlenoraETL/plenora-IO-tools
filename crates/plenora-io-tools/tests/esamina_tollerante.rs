@@ -232,3 +232,22 @@ fn un_xlsx_propone_la_colonna_wkt_e_senza_crs_rifiuta_il_foglio() {
     let lettura = esegui(&["read", &xlsx, "--opt", "wkt_column=geometry"]);
     assert_eq!(lettura["error"]["code"], "CRS_REQUIRED", "{lettura}");
 }
+
+#[test]
+fn gpkg_e_geoparquet_dichiarano_righe_e_fonte_del_formato() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let csv = csv_con_coordinate(dir.path());
+    for (formato, nome, fonte) in [
+        ("gpkg", "punti.gpkg", "index"),
+        ("geoparquet", "punti.parquet", "metadata"),
+    ] {
+        let path = converti(dir.path(), &csv, formato, nome);
+        let documento = esegui(&["inspect", &path]);
+        let layer = layer_unico(&documento);
+        assert_eq!(
+            layer["row_estimate"],
+            serde_json::json!({"rows": 1, "source": fonte}),
+            "{documento}"
+        );
+    }
+}

@@ -178,6 +178,18 @@ errori `crs` che non sono un CRS assente escono `CRS_INVALID` invece di
   lette (non alle colonne escluse dalla proiezione); `Conserva` non estende
   i tipi WKB supportati dai consumatori. Senza GDAL resta lo stub tipizzato.
 
+### L-IO9: righe stimate dal formato
+
+- `row_estimate` di `inspect`: GeoPackage conserva all'apertura il `COUNT(*)`
+  della tabella del layer (`index`); i layer rifiutati non hanno stima.
+  GeoParquet usa `num_rows` del footer gia' letto (`metadata`), FileGDB via
+  GDAL usa `OGR_L_GetFeatureCount` con `bForce=0` (`metadata`), senza forzare
+  scansioni: se il conteggio non e' disponibile, la stima resta assente.
+- Le stime sono dell'intero layer, non del sottoinsieme richiesto; nessuna
+  nuova scansione delle feature e nessuna lettura nel metodo `righe_stimate`.
+- IPC resta senza stima: il footer dichiara i blocchi, non il totale delle
+  righe; lo stream non ha footer. Non si leggono i batch per contarle.
+
 ## 10.0.0 - 2026-11-18
 
 ### Cambiamenti incompatibili

@@ -432,6 +432,7 @@ impl FormatDriver for GpkgDriver {
         let mut layers = Vec::new();
         let mut metas = Vec::new();
         let mut rifiuti = BTreeMap::new();
+        let mut righe = BTreeMap::new();
         for (i, table_meta) in tables.into_iter().enumerate() {
             let layer_id = LayerId(u32::try_from(i).map_err(|_| {
                 plenora_io_model::quota::Quota::InputEntries
@@ -543,7 +544,29 @@ impl FormatDriver for GpkgDriver {
                 Ok((layer, meta))
             })();
             let (layer, meta) = match result {
-                Ok(value) => value,
+                Ok(value) => {
+                    // I rifiuti CRS comuni conservano lo schema, ma non una stima.
+                    if value.0.contract.geometries()?.iter().all(|g| {
+                        plenora_io_model::crs::verifica_crs_assunto(
+                            opts.assume_crs.as_deref(),
+                            &g.crs,
+                        )
+                        .and_then(|()| plenora_io_model::crs::verifica_crs_emesso(&g.crs))
+                        .is_ok()
+                    }) {
+                        // COUNT(*) usa il conteggio SQLite del B-tree, senza leggere le feature.
+                        let table = table_meta.table.replace('"', "\"\"");
+                        let rows: i64 = conn
+                            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+                                row.get(0)
+                            })
+                            .map_err(sql_err)?;
+                        if let Ok(rows) = u64::try_from(rows) {
+                            righe.insert(layer_id.0, rows);
+                        }
+                    }
+                    value
+                }
                 Err(error)
                     if matches!(
                         error.category,
@@ -574,6 +597,7 @@ impl FormatDriver for GpkgDriver {
         provenance.validate_property_budget()?;
         plenora_io_core::with_read_budget(
             Box::new(GpkgDataset {
+                righe,
                 path,
                 layers,
                 metas,
@@ -716,6 +740,7 @@ struct LayerRead {
 }
 
 struct GpkgDataset {
+    righe: BTreeMap<u32, u64>,
     path: PathBuf,
     layers: Vec<LayerContract>,
     metas: Vec<LayerRead>,
@@ -724,6 +749,15 @@ struct GpkgDataset {
 }
 
 impl OpenDatasetHandle for GpkgDataset {
+    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
+        self.righe
+            .get(&layer.0)
+            .map(|&rows| plenora_io_model::proposte::RigheStimate {
+                rows,
+                source: plenora_io_model::proposte::FonteRighe::Index,
+            })
+    }
+
     fn preserves_unreadable_objects(&self) -> bool {
         true
     }
