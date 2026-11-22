@@ -1749,9 +1749,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | csv | NullGeometry | Preserved | Preserved |
 | csv | EmptyPoint | Rejected | Rejected |
 | csv | SignedZero | Preserved | Preserved |
-| csv | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
-| csv | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
-| csv | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
+| csv | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(SubtypeNotTransported) |
+| csv | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(AliasNotTransported) |
+| csv | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(DomainNotTransported) |
 | csv | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
 | csv | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
 | csv | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 4180 section 2 (records and text fields; no schema metadata)) | Transformed(ArrowMetadata) |
@@ -1829,9 +1829,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | shp | NullGeometry | Preserved | Preserved |
 | shp | EmptyPoint | Preserved | Preserved |
 | shp | SignedZero | Preserved | Preserved |
-| shp | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
-| shp | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
-| shp | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
+| shp | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(SubtypeNotTransported) |
+| shp | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(AliasNotTransported) |
+| shp | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(DomainNotTransported) |
 | shp | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
 | shp | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
 | shp | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI Shapefile Technical Description, July 1998 (SHP/SHX/DBF)) | Transformed(ArrowMetadata) |
@@ -1909,9 +1909,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | gpkg | NullGeometry | Preserved | Preserved |
 | gpkg | EmptyPoint | Preserved | Preserved |
 | gpkg | SignedZero | Preserved | Preserved |
-| gpkg | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
-| gpkg | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
-| gpkg | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
+| gpkg | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(SubtypeNotTransported) |
+| gpkg | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(AliasNotTransported) |
+| gpkg | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(DomainNotTransported) |
 | gpkg | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
 | gpkg | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
 | gpkg | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC GeoPackage 1.3.1, core tables and registered extensions) | Transformed(GpkgMetadata) |
@@ -1989,9 +1989,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | filegdb | NullGeometry | Preserved | Preserved |
 | filegdb | EmptyPoint | NotApplicable: Empty shapes use the native null-shape representation; no distinct typed EMPTY value survives native storage (NullGeometry is exercised) (ESRI File Geodatabase API, geodatabase schema XML) | Transformed(MissingValue) |
 | filegdb | SignedZero | NotApplicable: Coordinates are stored on an integer precision grid, which has no negative-zero encoding (ESRI File Geodatabase API, geodatabase schema XML) | Transformed(CoordinatePrecision) |
-| filegdb | Subtypes | Transformed(LayerMetadata) | Transformed(ArrowMetadata) |
-| filegdb | Aliases | Transformed(LayerMetadata) | Transformed(ArrowMetadata) |
-| filegdb | Domains | Transformed(LayerMetadata) | Transformed(ArrowMetadata) |
+| filegdb | Subtypes | Preserved | Transformed(SubtypeNotTransported) |
+| filegdb | Aliases | Preserved | Transformed(AliasNotTransported) |
+| filegdb | Domains | Preserved | Transformed(DomainNotTransported) |
 | filegdb | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI File Geodatabase API, geodatabase schema XML) | Transformed(ArrowMetadata) |
 | filegdb | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI File Geodatabase API, geodatabase schema XML) | Transformed(ArrowMetadata) |
 | filegdb | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ESRI File Geodatabase API, geodatabase schema XML) | Transformed(ArrowMetadata) |
@@ -2069,9 +2069,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | geojson | NullGeometry | Preserved | Preserved |
 | geojson | EmptyPoint | Rejected | Rejected |
 | geojson | SignedZero | Preserved | Preserved |
-| geojson | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
-| geojson | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
-| geojson | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
+| geojson | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(SubtypeNotTransported) |
+| geojson | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(AliasNotTransported) |
+| geojson | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(DomainNotTransported) |
 | geojson | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
 | geojson | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
 | geojson | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (RFC 7946 sections 3, 6 (GeoJSON objects and foreign members)) | Transformed(ArrowMetadata) |
@@ -2149,9 +2149,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | kml | NullGeometry | Preserved | Preserved |
 | kml | EmptyPoint | Rejected | Rejected |
 | kml | SignedZero | Preserved | Preserved |
-| kml | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
-| kml | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
-| kml | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
+| kml | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(SubtypeNotTransported) |
+| kml | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(AliasNotTransported) |
+| kml | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(DomainNotTransported) |
 | kml | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
 | kml | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
 | kml | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (OGC 07-147r2 (KML 2.2), Feature, Geometry and ExtendedData) | Transformed(ArrowMetadata) |
@@ -2229,9 +2229,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | dxf | NullGeometry | NotApplicable: DXF has no NULL or EMPTY geometry value; omitted entities and malformed coordinates are not empty geometries (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Rejected |
 | dxf | EmptyPoint | NotApplicable: DXF has no NULL or EMPTY geometry value; omitted entities and malformed coordinates are not empty geometries (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Rejected |
 | dxf | SignedZero | Preserved | Transformed(CoordinatePrecision) |
-| dxf | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(ArrowMetadata) |
-| dxf | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(ArrowMetadata) |
-| dxf | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(ArrowMetadata) |
+| dxf | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(SubtypeNotTransported) |
+| dxf | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(AliasNotTransported) |
+| dxf | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (Autodesk DXF Reference (HEADER, TABLES, BLOCKS, ENTITIES, OBJECTS)) | Transformed(DomainNotTransported) |
 | dxf | TextStyle | Transformed(NativeStyles) | Transformed(ArrowMetadata) |
 | dxf | PaperSpace | Transformed(NativeHierarchy) | Transformed(ArrowMetadata) |
 | dxf | Xdata | Transformed(LayerMetadata) | Transformed(ArrowMetadata) |
@@ -2309,9 +2309,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | xls | NullGeometry | Preserved | Preserved |
 | xls | EmptyPoint | Rejected | Rejected |
 | xls | SignedZero | Preserved | Preserved |
-| xls | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
-| xls | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
-| xls | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
+| xls | Subtypes | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(SubtypeNotTransported) |
+| xls | Aliases | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(AliasNotTransported) |
+| xls | Domains | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(DomainNotTransported) |
 | xls | TextStyle | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
 | xls | PaperSpace | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
 | xls | Xdata | NotApplicable: No native grammar construct for this element; foreign Arrow transport is a Write case (ECMA-376 Part 1, 18 SpreadsheetML (cells, formulas and styles)) | Transformed(ArrowMetadata) |
@@ -2389,9 +2389,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | geoparquet | NullGeometry | Preserved | Preserved |
 | geoparquet | EmptyPoint | Preserved | Preserved |
 | geoparquet | SignedZero | Preserved | Preserved |
-| geoparquet | Subtypes | Rejected | Transformed(ArrowMetadata) |
-| geoparquet | Aliases | Rejected | Transformed(ArrowMetadata) |
-| geoparquet | Domains | Rejected | Transformed(ArrowMetadata) |
+| geoparquet | Subtypes | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
+| geoparquet | Aliases | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
+| geoparquet | Domains | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
 | geoparquet | TextStyle | Rejected | Transformed(ArrowMetadata) |
 | geoparquet | PaperSpace | Rejected | Transformed(ArrowMetadata) |
 | geoparquet | Xdata | Rejected | Transformed(ArrowMetadata) |
@@ -2469,9 +2469,9 @@ Regole per elemento: Preserved conserva, Rejected rifiuta, Transformed dichiara 
 | ipc | NullGeometry | Preserved | Preserved |
 | ipc | EmptyPoint | Preserved | Preserved |
 | ipc | SignedZero | Preserved | Preserved |
-| ipc | Subtypes | Rejected | Transformed(ArrowMetadata) |
-| ipc | Aliases | Rejected | Transformed(ArrowMetadata) |
-| ipc | Domains | Rejected | Transformed(ArrowMetadata) |
+| ipc | Subtypes | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
+| ipc | Aliases | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
+| ipc | Domains | Transformed(ArrowMetadata) | Transformed(ArrowMetadata) |
 | ipc | TextStyle | Rejected | Transformed(ArrowMetadata) |
 | ipc | PaperSpace | Rejected | Transformed(ArrowMetadata) |
 | ipc | Xdata | Rejected | Transformed(ArrowMetadata) |

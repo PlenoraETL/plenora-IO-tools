@@ -126,7 +126,21 @@ def _tipo(valore: Any) -> str:
 #: `.error.details.row_diagnostics.counts` e non `.error.row_diagnostics.counts`:
 #: la diagnostica di riga sta sotto `details`, che e' dove
 #: ROW-DIAGNOSTICS-1.0 la mette quando la busta usa `error-v1.schema.json`.
-MAPPE: frozenset[str] = frozenset({".error.details.row_diagnostics.counts"})
+#:
+#: I `metadata` Arrow di layer e di campo (L-IO7) sono mappe per la stessa
+#: ragione: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`,
+#: `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri
+#: degli ingressi Arrow e dagli schemi, non dal wire. Dichiararle una per una
+#: qui farebbe rosso il gate a ogni chiave nuova di un driver.
+MAPPE: frozenset[str] = frozenset(
+    {
+        ".error.details.row_diagnostics.counts",
+        ".result.layer.metadata",
+        ".result.layer.fields[].metadata",
+        ".result.layers[].metadata",
+        ".result.layers[].fields[].metadata",
+    }
+)
 
 
 def forma(valore: Any, prefisso: str = "", out: dict[str, set[str]] | None = None):

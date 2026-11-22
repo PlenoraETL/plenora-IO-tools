@@ -2051,6 +2051,20 @@
         "arrow_array::RecordBatch",
         "plenora_io_core::property_plan::NativeMetadataCheck"
       ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::domini": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Legge soltanto i metadati dello schema Arrow (domini, sottotipi, alias come JSON validato), senza buffer di celle ne' valori di array (L-IO7).",
+      "tipi": [
+        "plenora_io_core::driver::OpenDatasetHandle"
+      ]
+    },
+    "plenora-io-model/src/domains.rs::plenora_io_model::domains::validate_schema": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Legge soltanto i metadati dello schema Arrow (domini, sottotipi, alias come JSON validato), senza buffer di celle ne' valori di array (L-IO7).",
+      "tipi": [
+        "arrow_schema::Schema"
+      ]
     }
   },
   "macro_items": {
@@ -2102,9 +2116,9 @@
       "classificazione": "non riceve dati esterni",
       "motivazione": "Espansione riesaminata: enum e tabelle costanti di regole/quote; nessun parametro Arrow, alias o ingresso dati. Le funzioni rule/rules restituiscono soltanto costanti."
     },
-    "plenora-io-core/src/loss_table.rs::plenora_io_core::loss_table::9354374855832fceec78a2000fcd2158693caab99043918893a5b8274d7dc816": {
+    "plenora-io-core/src/loss_table.rs::plenora_io_core::loss_table::14edd432cb1304c714d69515e2e7249d44cddf1e997e8fe853c5d56e6a103260": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Espansione riesaminata: native_elements! genera NativeElement, NATIVE_ELEMENTS e rules(self)->[NativeRule;20]; rules! genera Situation, ERROR_RULES e rule(self)->ErrorRule. I token delle invocazioni sono soltanto regole costanti; nessun parametro Arrow, alias o ingresso dati esterni."
+      "motivazione": "Espansione riesaminata: native_elements! genera NativeElement, NATIVE_ELEMENTS e rules(self)->[NativeRule;20]; rules! genera Situation, ERROR_RULES e rule(self)->ErrorRule. I token delle invocazioni sono soltanto regole costanti; nessun parametro Arrow, alias o ingresso dati esterni. Rivista il 21/11/2026 (L-IO7): righe Domains, Aliases e Subtypes con le perdite native enumerate; nessun dato Arrow esterno."
     },
     "plenora-io-core/src/publish.rs::plenora_io_core::publish::4abe8418f8e77b62b7490dea64a96047cfaaecbcfba2aab065c50a061fcde239": {
       "classificazione": "non riceve dati esterni",

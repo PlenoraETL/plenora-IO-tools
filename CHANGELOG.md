@@ -1,6 +1,17 @@
 # Changelog
 
-## 10.1.0 - in sviluppo (L-IO1, 2026-11-21)
+## 10.1.0 - non rilasciata
+
+### L-IO7: alias, domini e sottotipi FileGDB
+
+- L-IO7: FileGDB consegna alias e riferimenti ai domini nei campi Arrow, domini codificati e a intervallo tipizzati nel dataset, sottotipi e domini per sottotipo dalla definizione GDAL. SDK Python e inspect espongono gli stessi metadati. Ogni dominio porta anche descrizione, sottotipo del campo e politiche di divisione e unione; un dominio nativo che non si rappresenta per intero non viene trasportato ed e una perdita `native_domain_not_transported`, anche se nessun campo lo usa.
+- Codec validati e chiavi qualificate nella tabella delle proprieta. Le perdite residue usano i codici enumerati `native_domain_not_transported`, `native_subtype_not_transported` e `native_alias_not_transported`; i metadati consegnati non sono perdite.
+- Scrittura FileGDB dei domini e degli alias tramite GDAL; sottotipi non scrivibili tramite API GDAL e metadati non supportati dal writer GeoPackage dichiarati con i nuovi codici.
+- Fixture GDAL indipendente con nomi non ASCII e prove Rust/SDK. Le misure fuzz FileGDB devono essere rifatte al congelamento della 10.1.0.
+- Lettura dei domini su GDAL 3.4 (minimo del fork): i nomi vengono dalle definizioni dei campi dei layer, perche' l'enumerazione nativa dei domini esiste solo da GDAL 3.5. Limite dichiarato: su GDAL 3.4 un dominio che nessun campo usa non viene elencato ne' contato in `native_domain_not_transported`; da GDAL 3.5 il conteggio e' completo. La scrittura controlla l'esistenza di un dominio per nome su ogni versione.
+- Registri allineati a L-IO7: snapshot del quartetto con due siti di costruzione nuovi (`driver.rs::domini`, `domains.rs::invalid`, entrambi `Schema/Validate/Schema/Never`: un dominio dichiarato ma non valido e' un errore di schema in validazione, nessun codice nuovo); manifesto della qualifica di sistema con le cinque proprieta' nuove (`field_alias`, `field_domain`, `domains`, `subtypes`, `layer_alias`) e blocco di RELEASE.md rigenerato; registro dei fallback +1 (alias dal nome alternativo GDAL quando la definizione del layer non lo porta); tabella delle perdite di PRODUCT.md rigenerata dal codice.
+
+### L-IO1: sorgenti senza percorso e archivi (2026-11-21)
 
 Minor: nessuna rottura dell'API Rust 10.0.0. `Source` resta l'enum con la sola
 variante `Path`; `Richiesta.source` resta `Option<PathBuf>` e `sulla_sorgente`

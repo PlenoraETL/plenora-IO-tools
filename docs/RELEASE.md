@@ -86,14 +86,14 @@ Stato: `not_satisfied`; evidenza: `not_run`. Owner: `plenora-contracts/conforman
 
 ICD adottato: `38d68b402389855edbcecb7ce57c31e91282cb4e`, da `contracts/adoption-source.json`.
 
-Matrice: 112 combinazioni di base, 560 celle con 5 superfici; 15 proprieta per hop.
+Matrice: 112 combinazioni di base, 560 celle con 5 superfici; 20 proprieta per hop.
 
 - `required_directions`: `io_to_data_to_database`, `database_to_data_to_io`
 - `required_platforms`: `linux-native`, `windows-native`
 - `required_surfaces`: `rust`, `cli`, `python-sync`, `python-async`, `runtime`
 - `fixture_variants`: `canonical_only`, `geoarrow_extension`
 - `required_fixtures`: `axis_lat_lon`, `conflicting_crs`, `crs_missing`, `crs_unresolved`, `dimensions_unknown`, `geography_semantics`, `int64_beyond_2_53`, `multipolygon_xyzm_srid`, `point_z`, `point_zm`, `polygon_xy_projected`, `types_mixed`, `uint64_ordering`, `unknown_key`
-- `required_properties`: `contract_version`, `field_id`, `types_declaration`, `geometry_types`, `dimensions`, `encoding`, `geometry_or_geography`, `precision`, `srid`, `crs_id`, `crs_resolution`, `crs_definition`, `crs_definition_format`, `axis_order`, `native_metadata`
+- `required_properties`: `field_alias`, `field_domain`, `domains`, `subtypes`, `layer_alias`, `contract_version`, `field_id`, `types_declaration`, `geometry_types`, `dimensions`, `encoding`, `geometry_or_geography`, `precision`, `srid`, `crs_id`, `crs_resolution`, `crs_definition`, `crs_definition_format`, `axis_order`, `native_metadata`
 - `required_operations`: `identity`, `derived`, `explicit_plan`
 
 Le classi di ingresso restano distinte:
