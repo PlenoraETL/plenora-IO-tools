@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 pub struct SourceData {
     nome: PathBuf,
     dati: Option<Arc<[u8]>>,
+    aperto: Option<Arc<Mutex<std::fs::File>>>,
     _lease: Option<Arc<Mutex<InternalMemoryLease>>>,
 }
 impl std::ops::Deref for SourceData {
@@ -23,6 +24,7 @@ impl From<PathBuf> for SourceData {
         Self {
             nome,
             dati: None,
+            aperto: None,
             _lease: None,
         }
     }
@@ -46,14 +48,45 @@ impl SourceData {
     /// # Errors
     /// Errore I/O sul file fisico.
     pub fn open(&self) -> std::io::Result<SourceReader> {
+        if let Some(file) = &self.aperto {
+            return Ok(SourceReader::Shared(FileCursor {
+                file: file.clone(),
+                position: 0,
+            }));
+        }
         Ok(match &self.dati {
             Some(dati) => SourceReader::Memory(std::io::Cursor::new(Arc::clone(dati))),
             None => SourceReader::File(std::fs::File::open(&self.nome)?),
         })
     }
+    /// Conserva un handle fisico; ogni `open` restituisce un cursore indipendente.
+    /// # Errors
+    /// Errore I/O all'apertura del file.
+    pub fn pin(self) -> std::io::Result<Self> {
+        self.pin_with(|path| std::fs::File::open(path))
+    }
+    /// Conserva il file fornito dal punto di apertura del driver.
+    /// # Errors
+    /// Errore I/O restituito dall'apertura.
+    pub fn pin_with(
+        mut self,
+        open: impl FnOnce(&Path) -> std::io::Result<std::fs::File>,
+    ) -> std::io::Result<Self> {
+        if self.dati.is_none() && self.aperto.is_none() {
+            self.aperto = Some(Arc::new(Mutex::new(open(&self.nome)?)));
+        }
+        Ok(self)
+    }
     /// # Errors
     /// Errore I/O sui metadati fisici.
     pub fn length(&self) -> std::io::Result<u64> {
+        if let Some(file) = &self.aperto {
+            return file
+                .lock()
+                .map_err(|_| std::io::ErrorKind::Other)?
+                .metadata()
+                .map(|m| m.len());
+        }
         self.dati.as_ref().map_or_else(
             || std::fs::metadata(&self.nome).map(|m| m.len()),
             |d| Ok(d.len() as u64),
@@ -64,13 +97,47 @@ impl SourceData {
         self.dati.is_some()
     }
 }
+/// Cursore indipendente sul file posseduto dalla sorgente.
+pub struct FileCursor {
+    file: Arc<Mutex<std::fs::File>>,
+    position: u64,
+}
+impl Read for FileCursor {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let mut file = self.file.lock().map_err(|_| std::io::ErrorKind::Other)?;
+        file.seek(SeekFrom::Start(self.position))?;
+        let n = file.read(bytes)?;
+        drop(file);
+        self.position += n as u64;
+        Ok(n)
+    }
+}
+impl Seek for FileCursor {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.position = match position {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(n) => self.position.checked_add_signed(n),
+            SeekFrom::End(n) => self
+                .file
+                .lock()
+                .map_err(|_| std::io::ErrorKind::Other)?
+                .metadata()?
+                .len()
+                .checked_add_signed(n),
+        }
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(self.position)
+    }
+}
 pub enum SourceReader {
+    Shared(FileCursor),
     File(std::fs::File),
     Memory(std::io::Cursor<Arc<[u8]>>),
 }
 impl Read for SourceReader {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         match self {
+            Self::Shared(file) => file.read(bytes),
             Self::File(file) => file.read(bytes),
             Self::Memory(data) => data.read(bytes),
         }
@@ -79,6 +146,7 @@ impl Read for SourceReader {
 impl Seek for SourceReader {
     fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
         match self {
+            Self::Shared(file) => file.seek(position),
             Self::File(file) => file.seek(position),
             Self::Memory(data) => data.seek(position),
         }
@@ -142,6 +210,7 @@ impl Source {
         let prepared = SourceData {
             nome: nome.into(),
             dati: Some(dati),
+            aperto: None,
             _lease: Some(Arc::new(Mutex::new(lease))),
         };
         validate(&prepared, opts)?;
@@ -154,3 +223,6 @@ impl Source {
         Ok(prepared)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2965,3 +2965,43 @@ fn righe_stimate_dall_indice_conservate_all_apertura() {
     );
     assert_eq!(dataset.righe_stimate(LayerId(99)), None);
 }
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aperto.gpkg");
+    let conn = Connection::open(&path).unwrap();
+    init_gpkg(&conn).unwrap();
+    conn.execute_batch("CREATE TABLE prova (fid INTEGER PRIMARY KEY, geom BLOB); INSERT INTO gpkg_contents (table_name,data_type,identifier,srs_id) VALUES ('prova','features','prova',4326); INSERT INTO gpkg_geometry_columns VALUES ('prova','geom','POINT',4326,0,0);").unwrap();
+    drop(conn);
+    let dataset = GpkgDriver
+        .open(Source::Path(path), opzioni_lettura())
+        .unwrap();
+    let count = || {
+        APERTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| {
+                p.file_name().is_some_and(|n| dir.path().join(n).exists())
+                    && p.parent().and_then(|p| p.canonicalize().ok())
+                        == dir.path().canonicalize().ok()
+            })
+            .count()
+    };
+    assert_eq!(count(), 1);
+    let mut reader = dataset
+        .open_layer_reader(&plenora_io_core::ReadRequest {
+            layer: dataset.layers()[0].id,
+            projected_fields: None,
+            projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+            pruning_predicate: None,
+            spatial_pruning_hint: None,
+            scope: plenora_io_core::ReadScope::Complete,
+            batch_target: plenora_io_core::BatchTarget::default(),
+            cancellation: plenora_io_model::CancellationToken::default(),
+        })
+        .unwrap();
+    while reader.next_batch().unwrap().is_some() {}
+    assert_eq!(count(), 2);
+}

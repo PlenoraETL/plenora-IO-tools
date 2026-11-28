@@ -4144,3 +4144,40 @@ fn mixed_native_scalars_declare_only_observed_string_coercions() {
         assert_eq!(reader.loss_report().counts, expected);
     }
 }
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aperto.xlsx");
+    scrivi_xlsx(&path, 3, 2);
+    let dataset = XlsDriver
+        .open(Source::Path(path), opzioni_lettura())
+        .unwrap();
+    let count = || {
+        APERTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| {
+                p.file_name().is_some_and(|n| dir.path().join(n).exists())
+                    && p.parent().and_then(|p| p.canonicalize().ok())
+                        == dir.path().canonicalize().ok()
+            })
+            .count()
+    };
+    assert_eq!(count(), 1);
+    let mut reader = dataset
+        .open_layer_reader(&plenora_io_core::ReadRequest {
+            layer: dataset.layers()[0].id,
+            projected_fields: None,
+            projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+            pruning_predicate: None,
+            spatial_pruning_hint: None,
+            scope: plenora_io_core::ReadScope::Complete,
+            batch_target: plenora_io_core::BatchTarget::default(),
+            cancellation: plenora_io_model::CancellationToken::default(),
+        })
+        .unwrap();
+    while reader.next_batch().unwrap().is_some() {}
+    assert_eq!(count(), 1);
+}

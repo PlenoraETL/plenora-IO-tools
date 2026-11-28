@@ -1,14 +1,5 @@
-//! driver-gpkg — `GeoPackage` ⇄ `RecordBatch` (Fase 1 + ottimizzazione mirata).
-//! Geometria WKB nativa: blob `GeoPackageBinaryHeader` + payload WKB, passato
-//! senza decodifica (V4). Multi-layer.
-//!
-//! Prestazioni (misurate contro la baseline): la scrittura usa una singola
-//! transazione + `synchronous=OFF`/`journal_mode=MEMORY` (sicuro perché il
-//! tempfile è pubblicato atomicamente solo a `finish`) + statement preparato +
-//! streaming per batch. La lettura è a pagine (keyset su `rowid`) con builder
-//! Arrow tipizzati: memoria O(batch), non O(tabella). Uno
-//! `spatial_pruning_hint` usa l'estensione `gpkg_rtree_index` quando registrata
-//! e conforme, senza trasformarsi in filtering geometrico esatto.
+//! `GeoPackage` e `RecordBatch` multilayer, con geometria WKB nativa.
+//! Lettura a pagine su rowid; scrittura transazionale su file di staging.
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
@@ -65,19 +56,8 @@ fn sql_err(e: rusqlite::Error) -> PlenoraIoError {
     ))
 }
 
-/// Apre in lettura un `GeoPackage` ricevuto, cioe' un file non fidato.
-///
-/// Un `GeoPackage` e' un database `SQLite` costruito da altri: aprirlo in
-/// lettura-scrittura senza difese lo trattava come fidato, e un journal caldo
-/// accanto al file veniva riapplicato modificando l'ingresso dell'utente
-/// durante una lettura. Qui valgono le misure che `SQLite` raccomanda per i
-/// database ostili: sola lettura, configurazione difensiva, schema non fidato
-/// (le viste e i trigger del file non chiamano funzioni non innocue), verifica
-/// della dimensione delle celle alle pagine lette e mmap spento. Sono
-/// mitigazioni, non una prova di sicurezza della memoria del motore: il C di
-/// `SQLite` non e' strumentato dal fuzzing. Un file che non si apre con queste
-/// difese e' un errore esplicito all'apertura; un errore emerso durante la
-/// lettura interrompe il layer dopo i batch gia' consegnati.
+/// Apre SQLite in sola lettura, senza companion e con schema non fidato.
+#[cfg(test)]
 fn apri_in_lettura(path: &std::path::Path) -> Result<Connection> {
     let path = percorso_sqlite(path)?;
     controlla_companion(&path)?;
@@ -193,6 +173,8 @@ fn apri_percorso_sqlite(path: &std::path::Path) -> Result<Connection> {
         }
     }
     uri.push_str("?immutable=1");
+    #[cfg(test)]
+    APERTURE.lock().unwrap().push(path.to_owned());
     let conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -209,16 +191,7 @@ fn apri_percorso_sqlite(path: &std::path::Path) -> Result<Connection> {
     Ok(conn)
 }
 
-/// Classe statica di un errore `rusqlite`, per i messaggi pubblici.
-///
-/// Ventisette percorsi passavano da `sql_err`, e tutti riportavano il `Display`
-/// di `rusqlite::Error` — testo di una dipendenza, che per `SqliteFailure`
-/// contiene il messaggio di `SQLite` e puo' portare frammenti di query e nomi di
-/// tabella letti dal file.
-///
-/// Sostituirlo con un messaggio unico avrebbe appiattito ventisette cause in
-/// una. La classe le tiene distinte senza far uscire nulla: e' un vocabolario
-/// nostro, chiuso, e non cambia se la dipendenza riscrive i propri testi.
+/// Classe statica redatta di un errore SQLite.
 const fn classe_sqlite(errore: &rusqlite::Error) -> &'static str {
     use rusqlite::Error as E;
     match errore {
@@ -325,12 +298,13 @@ impl FormatDriver for GpkgDriver {
     // Apertura per layer: conserva il rifiuto locale anche della riconciliazione.
     #[allow(clippy::too_many_lines)]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
+        let aperto = std::cell::RefCell::new(None);
         let path = driver_common::structure::preflight_with(
             self.descriptor(),
             source,
             &mut opts,
             |path, _| {
-                let conn = apri_in_lettura(path)?;
+                let conn = apri_percorso_sqlite(&percorso_sqlite(path)?)?;
                 for query in [
                     "SELECT table_name,data_type,srs_id FROM gpkg_contents LIMIT 0",
                     "SELECT srs_id,definition FROM gpkg_spatial_ref_sys LIMIT 0",
@@ -341,10 +315,13 @@ impl FormatDriver for GpkgDriver {
                         )
                     })?;
                 }
+                *aperto.borrow_mut() = Some(conn);
                 Ok(())
             },
         )?;
-        let conn = apri_in_lettura(&path)?;
+        let conn = aperto
+            .into_inner()
+            .ok_or_else(|| plenora_io_model::error_table::Situation::InvalidContent.error())?;
         let tables = feature_tables(&conn)?;
         let mut layers = Vec::new();
         let mut metas = Vec::new();
@@ -2777,3 +2754,6 @@ pub fn __fuzz_gpkg_geometry(bytes: &[u8]) -> Result<usize> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());

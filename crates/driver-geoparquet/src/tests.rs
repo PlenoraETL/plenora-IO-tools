@@ -4678,3 +4678,39 @@ fn righe_del_footer_anche_senza_geo_con_schema_arrow_geometrico() {
         );
     }
 }
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, path) = geo_di_un_file_scritto(&dir);
+    let dataset = GeoParquetDriver
+        .open(Source::Path(path), opzioni_lettura())
+        .unwrap();
+    let count = || {
+        APERTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| {
+                p.file_name().is_some_and(|n| dir.path().join(n).exists())
+                    && p.parent().and_then(|p| p.canonicalize().ok())
+                        == dir.path().canonicalize().ok()
+            })
+            .count()
+    };
+    assert_eq!(count(), 1);
+    let mut reader = dataset
+        .open_layer_reader(&plenora_io_core::ReadRequest {
+            layer: dataset.layers()[0].id,
+            projected_fields: None,
+            projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+            pruning_predicate: None,
+            spatial_pruning_hint: None,
+            scope: plenora_io_core::ReadScope::Complete,
+            batch_target: plenora_io_core::BatchTarget::default(),
+            cancellation: plenora_io_model::CancellationToken::default(),
+        })
+        .unwrap();
+    while reader.next_batch().unwrap().is_some() {}
+    assert_eq!(count(), 1);
+}

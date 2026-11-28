@@ -568,3 +568,24 @@ pub fn preflight_data(
         })
         .map_err(|error| con_formato_atteso(descriptor.id(), error))
 }
+
+/// Valida una sorgente mantenendo aperto il file per le scansioni successive.
+/// # Errors
+/// Struttura, archivio, quota, cancellazione o configurazione non valida.
+pub fn preflight_aperto(
+    descriptor: &FormatDescriptor,
+    source: Source,
+    opts: &mut ReadOptions,
+    open: impl Fn(&Path) -> std::io::Result<File>,
+) -> Result<SourceData> {
+    let aperto = std::cell::RefCell::new(None);
+    source
+        .into_data_observed(descriptor, opts, |data, opts| {
+            let data = un_file(data, descriptor.id())?.pin_with(&open)?;
+            validate(descriptor.id(), &data, opts)?;
+            *aperto.borrow_mut() = Some(data);
+            Ok(())
+        })
+        .map_err(|error| con_formato_atteso(descriptor.id(), error))?;
+    aperto.into_inner().ok_or_else(|| invalid(descriptor.id()))
+}

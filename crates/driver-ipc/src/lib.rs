@@ -361,7 +361,7 @@ impl OpenDatasetHandle for IpcDataset {
             match serializzazione {
                 Serializzazione::File => FileReader::try_new(path.open()?, None)
                     .map(|lettore| LettoreIpc::File {
-                        lettore,
+                        lettore: Box::new(lettore),
                         proiezione: projection,
                     })
                     .map_err(|_| err(&PublicMessage::Curated("Arrow IPC non valido"))),
@@ -456,7 +456,7 @@ fn read_metadata_changes(
 /// dimensione della piu' grande.
 enum LettoreIpc {
     File {
-        lettore: FileReader<SourceReader>,
+        lettore: Box<FileReader<SourceReader>>,
         proiezione: Option<Vec<usize>>,
     },
     Flusso {

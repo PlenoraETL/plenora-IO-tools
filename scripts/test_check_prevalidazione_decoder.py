@@ -51,18 +51,7 @@ mod tests {
 }
 """
 
-PARQUET_CONFORME = """use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-
-impl FormatDriver for GeoParquetDriver {
-    fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn Handle>> {
-        let path = percorso_verificato(source, &mut opts)?;
-        valida_schema_arrow_incorporato(&path)?;
-        let builder = leggendo_arrow("parquet", || {
-            ParquetRecordBatchReaderBuilder::try_new(File::open(&path)?)
-        })?;
-        Ok(builder)
-    }
-}
+PARQUET_CONFORME = """mod aperto;
 
 fn valida_bit_width_dizionario(sorgente: &Arc<File>, chunk: &ColumnChunkMetaData) -> Result<()> {
     pagine::valida_chunk(sorgente, inizio, lunghezza, non_compressi)?;
@@ -71,6 +60,20 @@ fn valida_bit_width_dizionario(sorgente: &Arc<File>, chunk: &ColumnChunkMetaData
         valida_pagina_a_dizionario(&pagina)?;
     }
     Ok(())
+}
+"""
+
+PARQUET_APERTO = """
+struct ParquetAperto { sorgente: Input, metadata: ArrowReaderMetadata }
+impl ParquetAperto {
+    fn new(sorgente: Input) -> Result<Self> {
+        let metadati = valida_schema_arrow_incorporato(sorgente)?;
+        let metadata = ArrowReaderMetadata::try_new(metadati, options)?;
+        Ok(Self { sorgente, metadata })
+    }
+    fn builder(&self) -> Builder {
+        ParquetRecordBatchReaderBuilder::new_with_metadata(self.sorgente.clone(), self.metadata.clone())
+    }
 }
 """
 
@@ -98,6 +101,7 @@ ALBERO = {
     "crates/driver-geoparquet/src/lib.rs": PARQUET_CONFORME,
     "crates/driver-shp/src/lib.rs": "mod aperto;\n",
     "crates/driver-shp/src/aperto.rs": SHP_CONFORME,
+    "crates/driver-geoparquet/src/aperto.rs": PARQUET_APERTO,
 }
 
 
@@ -127,6 +131,22 @@ class SondeChiamataNuda(unittest.TestCase):
         return [voce for voce in esito if not voce.startswith("__esclusi__")]
 
     # --- l'albero conforme passa ----------------------------------------
+
+    def test_parquet_rifiuta_stato_fabbricato(self):
+        mutato = PARQUET_APERTO + "\nfn nudo() { ParquetAperto { sorgente, metadata } }"
+        self.assertTrue(self.violazioni(verifica(self.albero({"crates/driver-geoparquet/src/aperto.rs": mutato}))))
+
+    def test_parquet_rifiuta_campi_pubblici(self):
+        mutato = PARQUET_APERTO.replace("metadata: ArrowReaderMetadata", "pub metadata: ArrowReaderMetadata")
+        self.assertTrue(self.violazioni(verifica(self.albero({"crates/driver-geoparquet/src/aperto.rs": mutato}))))
+
+    def test_parquet_rifiuta_decoder_esterno(self):
+        mutato = PARQUET_CONFORME + "\nfn nudo() { ParquetRecordBatchReaderBuilder::try_new(file); }"
+        self.assertTrue(self.violazioni(verifica(self.albero({"crates/driver-geoparquet/src/lib.rs": mutato}))))
+
+    def test_parquet_rifiuta_footer_non_validato(self):
+        mutato = PARQUET_APERTO.replace("valida_schema_arrow_incorporato(sorgente)?", "footer(sorgente)?")
+        self.assertTrue(self.violazioni(verifica(self.albero({"crates/driver-geoparquet/src/aperto.rs": mutato}))))
 
     def test_albero_conforme_non_produce_violazioni(self) -> None:
         self.assertEqual(self.violazioni(verifica(self.albero())), [])

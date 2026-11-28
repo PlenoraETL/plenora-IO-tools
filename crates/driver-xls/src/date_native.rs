@@ -201,16 +201,24 @@ impl NativeStyles {
             _ => None,
         }
     }
-    #[allow(clippy::too_many_lines)] // Relazioni, stili e celle appartengono alla stessa apertura ZIP.
+    #[cfg(test)]
     pub fn read(
         path: &plenora_io_core::SourceData,
         sheet: &str,
         budget: &OperationBudget,
     ) -> Result<Self> {
         let mut zip = zip::ZipArchive::new(path.open()?).map_err(|_| xml_error())?;
+        Self::read_archive(&mut zip, sheet, budget)
+    }
+    #[allow(clippy::too_many_lines)] // Relazioni, stili e celle condividono il contenitore aperto.
+    pub fn read_archive(
+        zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+        sheet: &str,
+        budget: &OperationBudget,
+    ) -> Result<Self> {
         let mut result = Self::default();
         let mut relation = String::new();
-        scan(&mut zip, "xl/workbook.xml", budget, |tag, attrs| {
+        scan(zip, "xl/workbook.xml", budget, |tag, attrs| {
             if tag == "workbook/sheets/sheet" && attrs.get("name").is_some_and(|v| v == sheet) {
                 relation = attrs.get("r:id").cloned().unwrap_or_default();
             }
@@ -224,17 +232,12 @@ impl NativeStyles {
             Ok(())
         })?;
         let mut target = String::new();
-        scan(
-            &mut zip,
-            "xl/_rels/workbook.xml.rels",
-            budget,
-            |tag, attrs| {
-                if tag == "Relationships/Relationship" && attrs.get("Id") == Some(&relation) {
-                    target = attrs.get("Target").cloned().unwrap_or_default();
-                }
-                Ok(())
-            },
-        )?;
+        scan(zip, "xl/_rels/workbook.xml.rels", budget, |tag, attrs| {
+            if tag == "Relationships/Relationship" && attrs.get("Id") == Some(&relation) {
+                target = attrs.get("Target").cloned().unwrap_or_default();
+            }
+            Ok(())
+        })?;
         let part = if target.starts_with('/') {
             target.trim_start_matches('/').to_owned()
         } else {
@@ -249,9 +252,9 @@ impl NativeStyles {
             ));
         }
         drop(member);
-        super::valida_riferimenti_selezionati(path, budget, Some(&part))?;
+        super::valida_riferimenti_selezionati(zip, budget, Some(&part))?;
         let mut numeric_cell = false;
-        scan(&mut zip, &part, budget, |tag, attrs| {
+        scan(zip, &part, budget, |tag, attrs| {
             if tag == "worksheet/sheetData/row/c" {
                 numeric_cell = attrs.get("t").is_none_or(|t| t == "n");
             }
@@ -274,7 +277,7 @@ impl NativeStyles {
         if zip.index_for_name("xl/styles.xml").is_none() {
             return Ok(result);
         }
-        scan(&mut zip, "xl/styles.xml", budget, |tag, attrs| {
+        scan(zip, "xl/styles.xml", budget, |tag, attrs| {
             match tag {
                 "styleSheet/numFmts/numFmt" => {
                     formats.insert(
@@ -294,7 +297,7 @@ impl NativeStyles {
             }
             Ok(())
         })?;
-        scan(&mut zip, &part, budget, |tag, attrs| {
+        scan(zip, &part, budget, |tag, attrs| {
             if tag == "worksheet/sheetData/row/c" {
                 let style = attrs
                     .get("s")

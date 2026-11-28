@@ -1,38 +1,23 @@
 use parquet::file::reader::{ChunkReader, Length};
 use plenora_io_core::{SourceData, SourceReader};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct ParquetInput {
     source: SourceData,
-    file: Option<Arc<std::fs::File>>,
     length: u64,
 }
 impl ParquetInput {
     pub fn open(source: &SourceData) -> std::io::Result<Self> {
-        let reader = source.open()?;
-        let file = match reader {
-            SourceReader::File(f) => Some(Arc::new(f)),
-            SourceReader::Memory(_) => None,
-        };
-        let length = file
-            .as_ref()
-            .map_or_else(|| source.length(), |f| f.metadata().map(|m| m.len()))?;
-        Ok(Self {
-            source: source.clone(),
-            file,
-            length,
-        })
+        let source = source.clone().pin()?;
+        let length = source.length()?;
+        Ok(Self { source, length })
     }
     pub const fn length(&self) -> u64 {
         self.length
     }
     pub fn reader(&self) -> std::io::Result<SourceReader> {
-        self.file.as_ref().map_or_else(
-            || self.source.open(),
-            |f| f.try_clone().map(SourceReader::File),
-        )
+        self.source.open()
     }
 }
 impl Length for ParquetInput {

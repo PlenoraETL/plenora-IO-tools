@@ -800,7 +800,11 @@ fn valida_lunghezza_del_footer(file: &ParquetInput, dimensione: u64, tetto: u64)
 pub const MSG_FOOTER_OLTRE_IL_TETTO: &str =
     plenora_io_model::quota::Quota::MemoryBytes.rule().message;
 
-fn valida_schema_arrow_incorporato(file: ParquetInput, dimensione: u64, tetto: u64) -> Result<()> {
+fn valida_schema_arrow_incorporato(
+    file: ParquetInput,
+    dimensione: u64,
+    tetto: u64,
+) -> Result<Arc<parquet::file::metadata::ParquetMetaData>> {
     use base64::Engine as _;
     use parquet::file::reader::FileReader as _;
 
@@ -843,7 +847,7 @@ fn valida_schema_arrow_incorporato(file: ParquetInput, dimensione: u64, tetto: u
     valida_metadati_thrift(metadati, dimensione)?;
 
     let Some(chiavi) = metadati.file_metadata().key_value_metadata() else {
-        return Ok(());
+        return Ok(Arc::new(metadati.clone()));
     };
     let mut incorporati = Vec::new();
     for voce in chiavi {
@@ -873,7 +877,8 @@ fn valida_schema_arrow_incorporato(file: ParquetInput, dimensione: u64, tetto: u
         .filter(|voce| voce.key == plenora_io_model::geometry::GEO_METADATA_KEY)
         .map(|voce| voce.value.as_deref())
         .collect();
-    geo_concordi(&del_footer, &incorporati)
+    geo_concordi(&del_footer, &incorporati)?;
+    Ok(Arc::new(metadati.clone()))
 }
 
 /// Il `geo` del footer e quello dello schema incorporato dicono la stessa cosa.
@@ -978,29 +983,18 @@ use plenora_io_core::registry::descrittori::geoparquet::DESCRIPTOR;
 
 pub struct GeoParquetDriver;
 
-/// Preflight della sorgente per il percorso di lettura.
-///
-/// Estratto perche' `open` sfiorava il tetto di righe, ma anche perche' in
-/// S4.d il cambio semantico del preflight — enumerazione via il modello
-/// unificato e rimozione dei controlli legacy — dovra' avvenire in un punto
-/// solo per driver, non sparso nel corpo di `open`.
+/// Valida la sorgente e ne conserva l'handle aperto.
 fn percorso_verificato(source: Source, opts: &mut ReadOptions) -> Result<SourceData> {
-    driver_common::structure::preflight_data(&DESCRIPTOR, source, opts)
-}
-
-// Un Parquet con schema Arrow geometrico non usa il fallback legacy per nome.
-fn validate_primary_before_retag(schema: &Schema) -> Result<()> {
-    // Verifica il vocabolario ricevuto prima del mapping dal footer.
-    plenora_io_model::vocabolario::verifica_schema(schema)
+    driver_common::structure::preflight_aperto(&DESCRIPTOR, source, opts, apri_file)
 }
 
 fn open_arrow_parquet(
     righe: Option<u64>,
-    path: SourceData,
+    path: &SourceData,
+    aperto: ParquetAperto,
     schema: &SchemaRef,
     opts: &ReadOptions,
 ) -> Result<Box<dyn OpenDatasetHandle>> {
-    plenora_io_model::vocabolario::verifica_schema(schema)?;
     let primary = plenora_io_model::primary::PrimaryState::read(schema)?.position(schema);
     let geometry = primary
         .map(|i| {
@@ -1032,7 +1026,7 @@ fn open_arrow_parquet(
         Box::new(GeoParquetDataset {
             righe,
             loss: LossReport::default(),
-            path,
+            aperto,
             visible_to_physical: (0..out_schema.fields().len()).collect(),
             out_schema,
             bbox_covering: None,
@@ -1073,19 +1067,11 @@ impl FormatDriver for GeoParquetDriver {
         // e l'altro, e la verifica varrebbe per un file che non e' quello
         // letto.
         let sorgente = ParquetInput::open(&path)?;
-        let dimensione = sorgente.length();
-        let tetto = tetto_pagina(opts.budget().context());
-        valida_schema_arrow_incorporato(sorgente.clone(), dimensione, tetto)?;
-        let builder = plenora_io_core::driver::leggendo_arrow("parquet", || {
-            ParquetRecordBatchReaderBuilder::try_new_with_options(
-                sorgente.clone(),
-                opzioni_arrow_del_footer(tetto),
-            )
-            .map_err(|_| fmt_err(&PublicMessage::Curated("Parquet non valido")))
-        })?;
+        let aperto = ParquetAperto::new(sorgente, tetto_pagina(opts.budget().context()))?;
+        let builder = aperto.builder();
         let righe = u64::try_from(builder.metadata().file_metadata().num_rows()).ok();
         let parquet_schema = builder.schema().clone();
-        validate_primary_before_retag(&parquet_schema)?;
+        plenora_io_model::vocabolario::verifica_schema(&parquet_schema)?;
         let geo = read_geo_meta(&builder)?;
         if geo.is_none()
             && parquet_schema.fields().iter().any(|f| {
@@ -1095,7 +1081,7 @@ impl FormatDriver for GeoParquetDriver {
                     == Some(GEOARROW_WKB_EXTENSION)
             })
         {
-            return open_arrow_parquet(righe, path, &parquet_schema, &opts);
+            return open_arrow_parquet(righe, &path, aperto, &parquet_schema, &opts);
         }
         let (geom_name, crs) =
             resolve_geometry_and_crs(&parquet_schema, geo.as_ref(), opts.assume_crs.as_deref())?;
@@ -1154,7 +1140,7 @@ impl FormatDriver for GeoParquetDriver {
             Box::new(GeoParquetDataset {
                 righe,
                 loss,
-                path,
+                aperto,
                 out_schema: out_schema.clone(),
                 bbox_covering,
                 visible_to_physical,
@@ -1765,66 +1751,34 @@ fn identificatore_del_documento(documento: &serde_json::Value) -> Option<String>
     Some(format!("{autorita}:{codice}"))
 }
 
+mod aperto;
+use aperto::ParquetAperto;
+
 struct GeoParquetDataset {
     righe: Option<u64>,
     loss: LossReport,
-    path: SourceData,
+    aperto: ParquetAperto,
     out_schema: SchemaRef,
-    /// Nomi delle colonne bbox del covering spaziale, se il file dichiara
-    /// `covering.bbox` nel metadata `GeoParquet` 1.1 o, in fallback, se sono
-    /// presenti tutti e quattro i nomi convenzionali `_bbox_minx`/... .
-    /// Il pruning spaziale legge min/max da queste colonne (finding #4
-    /// review 2026-08-15 + follow-up).
+    /// Colonne del covering dichiarato o dei quattro nomi convenzionali.
     bbox_covering: Option<[Vec<String>; 4]>,
-    /// Mappa dagli indici logici dello schema esposto (`out_schema`, senza
-    /// le colonne bbox interne) agli indici fisici root dello schema
-    /// `Parquet`. Prima del follow-up review 2026-08-15 la CLI passava
-    /// direttamente `0..out_schema.len()` a `ProjectionMask::roots`, che
-    /// coincide col fisico solo se le colonne rimosse sono in coda: un
-    /// `GeoParquet` esterno con bbox intercalate produceva colonne
-    /// sbagliate o errore di schema. Ora la mappa e' calcolata una volta
-    /// all'apertura e ogni projection la usa per tradurre.
+    /// Mappa dagli indici logici esposti alle colonne fisiche root.
     visible_to_physical: Vec<usize>,
-    /// Gli indici logici, nello schema esposto, delle colonne geometriche che
-    /// non sono dichiarate in `geo.columns`, ma sono marcate come geometria
-    /// dallo schema Arrow incorporato. Vedi
-    /// [`rifiuta_le_altre_geometrie`].
+    /// Geometrie Arrow non dichiarate nel footer geo.columns.
     altre_geometrie: Vec<usize>,
     layers: Vec<LayerContract>,
-    /// Il tetto per una singola pagina non compressa, derivato all'apertura.
-    ///
-    /// Viene dallo stesso snapshot di opzioni con cui il dataset e' stato
-    /// aperto, non ricalcolato a ogni `open_layer_reader`: due letture sullo
-    /// stesso handle non devono poter usare quote diverse. Vedi
-    /// [`tetto_pagina`].
+    /// Tetto della pagina non compressa, fissato dalle opzioni di apertura.
     tetto_pagina: u64,
 }
 
 impl GeoParquetDataset {
-    /// Apre il file **una sola volta** e ne restituisce l'handle condiviso
-    /// insieme al builder, con lo schema Arrow incorporato gia' verificato.
-    ///
-    /// Il file viene riaperto a ogni `open_layer_reader`, quindi riverificato:
-    /// fra l'apertura del dataset e questa chiamata il contenuto su disco puo'
-    /// essere cambiato. Gli handle sono cloni della stessa apertura, cosi'
-    /// verifica e lettura non possono finire su due file diversi — cosa che due
-    /// `open` distinti non garantiscono.
+    /// Riusa handle e metadati validati durante il preflight.
     fn apri_verificato(
         &self,
-    ) -> Result<(
+    ) -> (
         Arc<ParquetInput>,
         ParquetRecordBatchReaderBuilder<ParquetInput>,
-    )> {
-        let sorgente = Arc::new(ParquetInput::open(&self.path)?);
-        let dimensione = sorgente.length();
-        valida_schema_arrow_incorporato(sorgente.as_ref().clone(), dimensione, self.tetto_pagina)?;
-        let per_builder = sorgente.as_ref().clone();
-        let opzioni = opzioni_arrow_del_footer(self.tetto_pagina);
-        let builder = plenora_io_core::driver::leggendo_arrow("parquet", move || {
-            ParquetRecordBatchReaderBuilder::try_new_with_options(per_builder, opzioni)
-                .map_err(|_| fmt_err(&PublicMessage::Curated("Parquet non valido")))
-        })?;
-        Ok((sorgente, builder))
+    ) {
+        (Arc::new(self.aperto.sorgente()), self.aperto.builder())
     }
 
     /// I row group che la lettura toccherà davvero, dopo entrambi i pruning.
@@ -1901,7 +1855,7 @@ impl OpenDatasetHandle for GeoParquetDataset {
         plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
         // Prima di riaprire il file: il rifiuto viene prima di ogni effetto.
         rifiuta_le_altre_geometrie(&self.altre_geometrie, request.projected_fields.as_deref())?;
-        let (sorgente, builder) = self.apri_verificato()?;
+        let (sorgente, builder) = self.apri_verificato();
 
         // Projection pushdown (Fase 2C): se richiesto, leggi SOLO quelle colonne.
         // Con bbox covering, le colonne bbox interne sono SEMPRE proiettate via.
@@ -3720,3 +3674,11 @@ fn prefix_row_groups(
         gruppi
     }
 }
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    APERTURE.lock().unwrap().push(path.to_owned());
+    std::fs::File::open(path)
+}
+#[cfg(test)]
+static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());

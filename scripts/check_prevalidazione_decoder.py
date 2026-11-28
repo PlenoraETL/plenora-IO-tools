@@ -74,9 +74,9 @@ SORVEGLIATI = (
         "errore sui valori che non riconosce",
     ),
     Sorvegliato(
-        "ParquetRecordBatchReaderBuilder::try_new",
+        "ArrowReaderMetadata::try_new",
         "valida_schema_arrow_incorporato",
-        ("crates/driver-geoparquet/src/lib.rs",),
+        ("crates/driver-geoparquet/src/aperto.rs",),
         "il footer Parquet puo' portare ARROW:schema, che passa dalla stessa "
         "conversione infallibile, e i suoi offset Thrift vengono usati senza "
         "controlli",
@@ -287,9 +287,56 @@ def verifica_shapefile(radice: Path) -> list[str]:
     return errori
 
 
+def verifica_parquet(radice: Path) -> list[str]:
+    """I builder ricevono soltanto il footer del newtype privato validato."""
+    relativo = "crates/driver-geoparquet/src/aperto.rs"
+    path = radice / relativo
+    if not path.is_file():
+        return ["Parquet: manca lo stato aperto validato"]
+    codice = codice_rust(path.read_text(encoding="utf-8"))
+    errori = []
+    struttura = re.search(r"struct ParquetAperto\s*\{", codice)
+    if not struttura:
+        return ["Parquet: manca il newtype"]
+    inizio, fine = blocco(codice, struttura.start())
+    if re.search(r"\bpub\b", codice[inizio:fine]):
+        errori.append("Parquet: i campi validati devono essere privati")
+    testo_modulo = path.read_text(encoding="utf-8")
+    for costruzione in re.finditer(r"\b(?:Self|ParquetAperto)\s*\{", codice):
+        prima = codice[max(0, costruzione.start()-7):costruzione.start()]
+        if prima.endswith("struct ") or prima.endswith("impl "):
+            continue
+        numero = codice[:costruzione.start()].count("\n")
+        funzione = next((f for f in funzioni(testo_modulo) if f[1] <= numero < f[2]), None)
+        prefisso = "\n".join(codice.splitlines()[funzione[1]:numero]) if funzione else ""
+        if not funzione or funzione[0] != "new" or not all(x in prefisso for x in ("valida_schema_arrow_incorporato", "ArrowReaderMetadata::try_new")):
+            errori.append("Parquet: stato costruito senza footer validato")
+    lib = (radice / "crates/driver-geoparquet/src/lib.rs").read_text(encoding="utf-8")
+    if not re.search(r"(?m)^mod aperto;", codice_rust(lib)):
+        errori.append("Parquet: modulo aperto non privato")
+    for sorgente in sorted((radice / "crates").rglob("*.rs")):
+        rel = sorgente.relative_to(radice).as_posix()
+        if perimetro.e_codice_di_prova(sorgente) or e_un_file_di_prova(rel):
+            continue
+        testo = sorgente.read_text(encoding="utf-8")
+        sorg = codice_rust(testo)
+        for tipo, alias in re.findall(r"\b(ParquetRecordBatchReaderBuilder|ArrowReaderMetadata)\s+as\s+(\w+)", sorg):
+            sorg = re.sub(r"\b" + re.escape(alias) + r"\s*::", tipo + "::", sorg)
+        for chiamata in re.finditer(r"(?:ParquetRecordBatchReaderBuilder|ArrowReaderMetadata)(?:::<[^;(){}]*>)?\s*::\s*(?:try_new\w*|new_with_metadata|load)\b", sorg):
+            numero = sorg[:chiamata.start()].count("\n")
+            if numero in righe_di_test(testo):
+                continue
+            nome = chiamata.group()
+            contenitore = next((f for f in funzioni(testo) if f[1] <= numero < f[2]), None)
+            metodo = "builder" if "new_with_metadata" in nome else "new"
+            if rel != relativo or not contenitore or contenitore[0] != metodo:
+                errori.append(f"{rel}:{numero+1}: decoder Parquet fuori dallo stato validato")
+    return errori
+
+
 def verifica(radice: Path) -> list[str]:
     """Restituisce l'elenco delle violazioni; vuoto se ogni percorso prevalida."""
-    errori: list[str] = verifica_shapefile(radice)
+    errori: list[str] = verifica_shapefile(radice) + verifica_parquet(radice)
     esclusi_di_test = 0
 
     for sorvegliato in SORVEGLIATI:

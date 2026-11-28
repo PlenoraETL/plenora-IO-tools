@@ -341,3 +341,5 @@ a `a5a90ef` con `fuzz/Cargo.lock` riordinato dalla toolchain VM. Il lock della
 le cinque impronte coincidono con il perimetro corrente.
 La distribuzione candidate, L2 e i due soak da 3600 s restano da eseguire;
 nessun risultato della 8.0.0 viene attribuito alla 9.0.0.
+
+- Semplificazione degli ingressi GPKG, GeoParquet, DXF e XLSX: connessione del catalogo riusata, cursori indipendenti su handle condiviso, footer Parquet validato una volta e archivio XLSX riusato nelle verifiche e negli stili. Prove delle aperture aggiunte; quartetti invariati.

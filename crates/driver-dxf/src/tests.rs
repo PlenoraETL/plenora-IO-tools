@@ -2986,3 +2986,43 @@ fn due_geodata_uguali_a_meno_del_bom_concordano() {
 }
 
 mod tempo_remoto;
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aperto.dxf");
+    std::fs::write(&path, entita(LINEA)).unwrap();
+    let dataset = DxfDriver
+        .open(
+            Source::Path(path),
+            opzioni_lettura().with_assume_crs("EPSG:4326"),
+        )
+        .unwrap();
+    let count = || {
+        APERTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| {
+                p.file_name().is_some_and(|n| dir.path().join(n).exists())
+                    && p.parent().and_then(|p| p.canonicalize().ok())
+                        == dir.path().canonicalize().ok()
+            })
+            .count()
+    };
+    assert_eq!(count(), 1);
+    let mut reader = dataset
+        .open_layer_reader(&plenora_io_core::ReadRequest {
+            layer: dataset.layers()[0].id,
+            projected_fields: None,
+            projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+            pruning_predicate: None,
+            spatial_pruning_hint: None,
+            scope: plenora_io_core::ReadScope::Complete,
+            batch_target: plenora_io_core::BatchTarget::default(),
+            cancellation: plenora_io_model::CancellationToken::default(),
+        })
+        .unwrap();
+    while reader.next_batch().unwrap().is_some() {}
+    assert_eq!(count(), 1);
+}

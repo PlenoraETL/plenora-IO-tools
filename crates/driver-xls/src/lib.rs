@@ -218,7 +218,12 @@ impl FormatDriver for XlsDriver {
 
     #[allow(clippy::too_many_lines)] // Il workbook resta posseduto fino alla chiusura di tutti gli spool.
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
-        let path = driver_common::structure::preflight_data(self.descriptor(), source, &mut opts)?;
+        let path = driver_common::structure::preflight_aperto(
+            self.descriptor(),
+            source,
+            &mut opts,
+            apri_file,
+        )?;
         if !path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -230,18 +235,27 @@ impl FormatDriver for XlsDriver {
                 ),
             ));
         }
-        validate_archive_ratio(&path, opts.budget())?;
+        let mut archive = zip::ZipArchive::new(path.open()?)
+            .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
+        validate_archive_ratio_aperto(&mut archive, opts.budget())?;
         // Calamine and metadata readers receive only the selected row prefix.
         // ZIP members are decompressed incrementally; the suffix is never parsed.
         let prefix = opts
             .row_limit
             .map(|limit| prefix_workbook(&path, limit, &opts))
             .transpose()?;
-        let path = prefix.as_ref().map_or(path, |file| file.path().into());
+        let path = prefix
+            .as_ref()
+            .map_or(path, |file| file.path().into())
+            .pin_with(apri_file)?;
         // FZ-0: il panico di calamine sui riferimenti di cella e' impedito
         // qui, prima che la libreria veda il foglio. La barriera resta sotto,
         // ma un panico catturato e' pur sempre un panico avvenuto.
-        valida_riferimenti_selezionati(&path, opts.budget(), Some("xl/workbook.xml"))?;
+        if prefix.is_some() {
+            archive = zip::ZipArchive::new(path.open()?)
+                .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
+        }
+        valida_riferimenti_selezionati(&mut archive, opts.budget(), Some("xl/workbook.xml"))?;
         let mut wb: Xlsx<_> = leggendo_calamine(|| {
             open_workbook_from_rs(std::io::BufReader::new(path.open()?))
                 .map_err(|_| err(&PublicMessage::Curated("apertura XLSX fallita")))
@@ -285,7 +299,7 @@ impl FormatDriver for XlsDriver {
                     ));
                 }
                 let crs = opts.assume_crs.as_deref();
-                let styles = NativeStyles::read(&path, &sheet.name, opts.budget())?;
+                let styles = NativeStyles::read_archive(&mut archive, &sheet.name, opts.budget())?;
                 infer_layout(
                     &mut wb,
                     &sheet.name,
@@ -443,11 +457,18 @@ impl FormatDriver for XlsDriver {
     }
 }
 
+#[cfg(test)]
 fn validate_archive_ratio(path: &SourceData, budget: &OperationBudget) -> Result<()> {
-    let maximum_ratio = budget.context().limits().decompression_ratio();
-    let file = path.open()?;
-    let mut archive = zip::ZipArchive::new(file)
+    let mut archive = zip::ZipArchive::new(path.open()?)
         .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
+    validate_archive_ratio_aperto(&mut archive, budget)
+}
+
+fn validate_archive_ratio_aperto(
+    archive: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+    budget: &OperationBudget,
+) -> Result<()> {
+    let maximum_ratio = budget.context().limits().decompression_ratio();
     let mut compressed = 0_u64;
     let mut expanded = 0_u64;
     for index in 0..archive.len() {
@@ -474,80 +495,29 @@ fn validate_archive_ratio(path: &SourceData, budget: &OperationBudget) -> Result
     )
 }
 
-/// Tetto sulla **lunghezza** di un token, ricavato dai massimi del formato
-/// XLSX e non da noi: ECMA-376 fissa l'ultima colonna a `XFD` e l'ultima riga a
-/// 1.048.576, cioe' tre lettere e sette cifre. Un token piu' lungo non puo'
-/// essere un riferimento di cella conforme, ma questa sola osservazione non
-/// rende il controllo sottostante un validatore completo del formato.
-///
-/// E' un tetto sulla lunghezza, **non** sul valore: `XFE1` ha tre lettere e
-/// passa pur essendo oltre l'ultima colonna. Per l'overflow che questo controllo
-/// esiste per impedire la lunghezza basta e avanza, e pretendere il valore
-/// esatto vorrebbe il contesto dell'elemento -- vedi `valida_valore_riferimento`.
+/// Lunghezze massime dei riferimenti di cella ECMA-376.
 const MAX_LETTERE_RIFERIMENTO: usize = 3;
 const MAX_CIFRE_RIFERIMENTO: usize = 7;
 
-/// Tetto sui byte di XML ispezionati per singola parte. La prevalidazione deve
-/// essere bounded quanto la lettura che protegge: un `.xlsx` ostile non deve
-/// poter spendere memoria o tempo illimitati *nel controllo*.
+/// Tetto dei byte XML ispezionati per parte.
 const MAX_BYTE_PARTE_XML: u64 = 64 * 1024 * 1024;
 
-/// Numero massimo di **membri dell'archivio**, non delle sole parti XML.
-///
-/// Il controllo guarda `archive.len()`, cioe' ogni voce del central directory:
-/// un contenitore con migliaia di immagini viene fermato quanto uno con
-/// migliaia di fogli. E' voluto -- il tetto difende dall'abuso del contenitore,
-/// non dal numero di fogli -- e la costante si chiamava `MAX_PARTI_XML`, che
-/// suggeriva l'altra cosa. Un workbook conforme ha una parte per foglio piu' il
-/// manifesto e qualche risorsa; migliaia sono un abuso.
-///
-/// Il conteggio avviene **dopo** `ZipArchive::new`: limita cio' che si
-/// ispeziona, non la memoria gia' spesa per caricare il central directory.
+/// Numero massimo di membri del contenitore ZIP.
 const MAX_MEMBRI_ARCHIVIO: usize = 4096;
 
-/// Impedisce il panico di `calamine` **prima** che avvenga (FZ-0).
-///
-/// `calamine` 0.36.1 converte il riferimento testuale di una cella in
-/// coordinate accumulando in `u32` senza controlli
-/// (`src/xlsx/mod.rs:2837-2853`): `col = col * 26 + …` e `row = row * 10 + …`.
-/// Sette lettere bastano a superare `u32::MAX`. Con `overflow-checks = true`,
-/// che il workspace tiene anche in release, e' un panico; senza, sarebbe un
-/// avvolgimento silenzioso e coordinate false.
-///
-/// La barriera `leggendo_calamine` resta come difesa in profondita', ma non
-/// chiude il finding: un panico catturato e' pur sempre un panico avvenuto, e
-/// sotto `libfuzzer-sys` diventa `abort()` prima dell'unwinding. Qui il panico
-/// non avviene.
-///
-/// # Perche' non e' una reimplementazione di `calamine`
-///
-/// Il controllo non indovina la soglia alla quale la libreria trabocca: applica
-/// le lunghezze massime che **il formato stesso** dichiara. `XFD` e 1.048.576
-/// sono nell'ECMA-376, non nel codice di `calamine`, quindi il criterio non
-/// cambia quando cambia la libreria. Un riferimento conforme non viene
-/// rifiutato per questi due tetti di lunghezza; non e' una promessa sulla
-/// conformita' completa di ogni attributo chiamato `r` o `ref`.
-///
-/// # Fail-closed
-///
-/// Un contenitore che non si apre, una parte che non si decomprime, un CRC che
-/// non torna, un XML malformato o piu' parti/byte dei tetti sopra fermano la
-/// lettura con un errore tipizzato. Non c'e' un ramo che, non riuscendo a
-/// controllare, prosegua lo stesso.
+/// Verifica i riferimenti di tutte le parti XML nelle prove storiche.
 #[cfg(test)]
 fn valida_riferimenti_cella(path: &SourceData, budget: &OperationBudget) -> Result<()> {
-    valida_riferimenti_selezionati(path, budget, None)
+    let mut archive = zip::ZipArchive::new(path.open()?)
+        .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
+    valida_riferimenti_selezionati(&mut archive, budget, None)
 }
 
 fn valida_riferimenti_selezionati(
-    path: &SourceData,
+    archive: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
     budget: &OperationBudget,
     selected: Option<&str>,
 ) -> Result<()> {
-    let file = path.open()?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
-
     if archive.len() > MAX_MEMBRI_ARCHIVIO {
         return Err(PlenoraIoError::limite_redatto(
             &PublicMessage::CuratedBetween(
@@ -2305,3 +2275,11 @@ fn close_xml_prefix<W: std::io::Write>(
     }
     Ok(())
 }
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    APERTURE.lock().unwrap().push(path.to_owned());
+    std::fs::File::open(path)
+}
+#[cfg(test)]
+static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
