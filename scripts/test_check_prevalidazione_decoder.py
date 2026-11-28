@@ -75,27 +75,29 @@ fn valida_bit_width_dizionario(sorgente: &Arc<File>, chunk: &ColumnChunkMetaData
 """
 
 SHP_CONFORME = """
-fn infer_geometry_info(path: &Path, dbf_record_count: u32) -> Result<ShpGeometryInfo> {
-    valida_struttura_shp(path)?;
-    let mut reader = ShapeReader::with_shx(source, index)?;
-    let sequential = ShapeReader::new(source)?;
-    Ok(reader.header())
+struct ShapefileAperto { file: File }
+impl Sorgenti {
+    fn valida(&self) -> Result<ShapefileAperto> {
+        valida_struttura_aperta()?;
+        read_dbf_layout_aperto()?;
+        Ok(ShapefileAperto { file })
+    }
 }
-
-fn read_dbf_layout(shp_path: &Path) -> Result<DbfLayout> {
-    let path = shp_path.with_extension("dbf");
-    valida_intestazione_dbf(&path)?;
-    let decoded_names = shapefile::dbase::Reader::from_path(&path)
-        .map_err(|_| err(&PublicMessage::Curated("apertura dello schema DBF fallita")))?
-        .fields();
-    Ok(decoded_names)
+impl ShapefileAperto {
+    fn shapes(&self) {
+        ShapeReader::new(source)
+    }
+    fn records(&self) {
+        shapefile::dbase::ReaderBuilder::new().build(source)
+    }
 }
 """
 
 ALBERO = {
     "crates/driver-ipc/src/lib.rs": IPC_CONFORME,
     "crates/driver-geoparquet/src/lib.rs": PARQUET_CONFORME,
-    "crates/driver-shp/src/lib.rs": SHP_CONFORME,
+    "crates/driver-shp/src/lib.rs": "mod aperto;\n",
+    "crates/driver-shp/src/aperto.rs": SHP_CONFORME,
 }
 
 
@@ -129,31 +131,71 @@ class SondeChiamataNuda(unittest.TestCase):
     def test_albero_conforme_non_produce_violazioni(self) -> None:
         self.assertEqual(self.violazioni(verifica(self.albero())), [])
 
-    def test_ogni_costruttore_shp_esige_prevalidazione(self) -> None:
-        for constructor in ("ShapeReader::new", "ShapeReader::with_shx", "ShapeReader::from_path"):
+    def test_costruttori_fuori_modulo_sono_rifiutati(self) -> None:
+        for constructor in ("ShapeReader::new", "ShapeReader::with_shx", "ShapeReader::from_path",
+                            "shapefile::dbase::Reader::new", "shapefile::dbase::Reader::from_path",
+                            "shapefile::dbase::ReaderBuilder::new", "ReaderBuilder::default"):
             with self.subTest(constructor=constructor):
-                mutato = SHP_CONFORME + (
-                    "\nfn senza_guardia() {\n"
-                    f"    let reader = {constructor}(source)?;\n"
-                    "}\n"
-                )
-                errori = self.violazioni(verifica(self.albero({
-                    "crates/driver-shp/src/lib.rs": mutato,
-                })))
-                self.assertTrue(any(constructor in e and "senza" in e for e in errori), errori)
+                radice = self.albero({"crates/driver-shp/src/lib.rs": "mod aperto;\nfn nuda() { " + constructor + "(source); }"})
+                errori = self.violazioni(verifica(radice))
+                self.assertTrue(any("fuori dal modulo" in e for e in errori), errori)
 
-    def test_il_decoder_dbf_ritirato_puo_essere_assente(self) -> None:
-        mutato = SHP_CONFORME[:SHP_CONFORME.index("fn read_dbf_layout")]
-        self.assertEqual(self.violazioni(verifica(self.albero({
-            "crates/driver-shp/src/lib.rs": mutato,
-        }))), [])
+    def test_alias_fuori_modulo_non_aggira_il_gate(self) -> None:
+        for tipo in ("shapefile::ShapeReader", "shapefile::dbase::Reader", "shapefile::dbase::ReaderBuilder"):
+            with self.subTest(tipo=tipo):
+                sorgente = f"mod aperto;\nuse {tipo} as Nativo;\nfn nuda() {{ Nativo::new(source); }}"
+                errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/lib.rs": sorgente})))
+                self.assertTrue(any("fuori dal modulo" in e for e in errori), errori)
 
-    def test_reintrodurre_dbf_senza_prevalidazione_resta_rosso(self) -> None:
-        mutato = SHP_CONFORME.replace("    valida_intestazione_dbf(&path)?;", "")
-        errori = self.violazioni(verifica(self.albero({
-            "crates/driver-shp/src/lib.rs": mutato,
-        })))
-        self.assertTrue(any("dbase::Reader::from_path" in e for e in errori), errori)
+    def test_turbofish_e_alias_di_tipo_non_aggirano_il_gate(self) -> None:
+        for uso in (
+            "ShapeReader::<BufReader<File>>::new(source)",
+            "shapefile::dbase::Reader::<BufReader<File>>::new(source)",
+            "type Nativo = shapefile::ShapeReader<File>; Nativo::new(source)",
+            "type Nativo = shapefile::dbase::Reader<File>; Nativo::new(source)",
+        ):
+            with self.subTest(uso=uso):
+                mutato = "mod aperto;\nfn nuda() { " + uso + "; }"
+                errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/lib.rs": mutato})))
+                self.assertTrue(any("fuori dal modulo" in e for e in errori), errori)
+
+    def test_import_cfg_test_non_esclude_il_codice_successivo(self) -> None:
+        testo = "#[cfg(test)]\nuse super::Sonda;\nfn nuda() {\n ShapeReader::new(source);\n}"
+        self.assertNotIn(3, righe_di_test(testo))
+
+    def test_costruttore_in_altro_metodo_del_modulo_e_rifiutato(self) -> None:
+        mutato = SHP_CONFORME + "\nfn nuda() { ShapeReader::new(source); }\n"
+        errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/aperto.rs": mutato})))
+        self.assertTrue(any("metodo shapes" in e for e in errori), errori)
+
+    def test_decoder_non_puo_riaprire_un_percorso(self) -> None:
+        for prima, dopo in (
+            ("ShapeReader::new(source)", "ShapeReader::from_path(path)"),
+            (".build(source)", ".open(path)"),
+        ):
+            mutato = SHP_CONFORME.replace(prima, dopo)
+            errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/aperto.rs": mutato})))
+            self.assertTrue(any("riapre" in e for e in errori), errori)
+
+    def test_stato_fabbricabile_fuori_modulo_e_rifiutato(self) -> None:
+        mutato = SHP_CONFORME.replace("file: File", "pub file: File")
+        errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/aperto.rs": mutato})))
+        self.assertTrue(any("campi privati" in e for e in errori), errori)
+
+    def test_newtype_senza_validazione_e_rifiutato(self) -> None:
+        for regola in ("valida_struttura_aperta", "read_dbf_layout_aperto"):
+            mutato = SHP_CONFORME.replace(regola + "()?;", "")
+            errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/aperto.rs": mutato})))
+            self.assertTrue(any("validazione completa" in e for e in errori), errori)
+
+    def test_modulo_pubblico_e_rifiutato(self) -> None:
+        errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/lib.rs": "pub mod aperto;"})))
+        self.assertTrue(any("modulo privato" in e for e in errori), errori)
+
+    def test_decoder_rimosso_e_rifiutato(self) -> None:
+        mutato = SHP_CONFORME.replace("ShapeReader::new(source)", "altro(source)")
+        errori = self.violazioni(verifica(self.albero({"crates/driver-shp/src/aperto.rs": mutato})))
+        self.assertTrue(any("devono essere presenti" in e for e in errori), errori)
 
     def test_il_codice_di_test_e_riconosciuto(self) -> None:
         """L'esclusione dei test e' mirata, non un'amnistia sul file intero."""

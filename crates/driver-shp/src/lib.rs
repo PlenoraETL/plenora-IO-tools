@@ -69,7 +69,9 @@ use plenora_io_model::{
     RowDiagnosticsCompleteness, ROW_DIAGNOSTICS_CONTRACT, ROW_DIAGNOSTICS_INDEX_BASIS,
 };
 
+mod aperto;
 mod dbf_fidelity;
+use aperto::{FileAperto, ShapefileAperto, Sorgenti};
 
 const GEOMETRY: &str = "geometry";
 const DIRECTORY_DATASET_SUFFIX: &str = ".shp.d";
@@ -82,9 +84,7 @@ const DBF_HEADER_TERMINATOR_SIZE: usize = 1;
 const DBF_DELETION_FLAG_SIZE: usize = 1;
 /// Il valore di quel byte quando la riga e' cancellata.
 const DBF_RECORD_CANCELLATO: u8 = b'*';
-/// Il byte che chiude l'elenco dei descrittori. `dbase` lo pretende con un
-/// `debug_assert_eq!`, che sparisce in release: da noi e' un rifiuto, cosi'
-/// l'esito non dipende dalla configurazione di build.
+/// Terminatore obbligatorio dei descrittori DBF.
 const DBF_HEADER_TERMINATOR: u8 = 0x0d;
 /// L'intestazione DBF come posizione di ricerca: i descrittori cominciano li'.
 const SHP_HEADER_SIZE_DBF: u64 = 32;
@@ -106,9 +106,7 @@ const SHP_HEADER_BYTE: i64 = 100;
 const SHP_HEADER_PAROLE: i64 = 50;
 const SHP_RECORD_HEADER_BYTE: i64 = 8;
 const SHX_RECORD_BYTE: i64 = 8;
-/// Le lunghezze dello Shapefile sono in **parole da 16 bit**, e `shapefile` le
-/// riporta in byte moltiplicandole per due dentro un `i32`. Oltre questa soglia
-/// il prodotto trabocca: e' il panico che il target ha trovato sull'indice.
+/// Massimo numero di parole raddoppiabile in i32 dal decoder.
 const SHP_MAX_PAROLE: i64 = (i32::MAX as i64) / 2;
 /// Il contenuto minimo di un record: il solo tag di tipo, quattro byte.
 const SHP_MIN_PAROLE_DI_RECORD: i64 = 2;
@@ -386,28 +384,7 @@ fn is_directory_dataset_path(path: &Path) -> bool {
         })
 }
 
-/// Il set loose non si deduce: si chiede.
-///
-/// Un'estensione non e' un consenso. Fino a questa revisione una destinazione
-/// `*.shp` faceva dedurre il set loose, e chi la scriveva otteneva senza saperlo
-/// una pubblicazione **non crash-atomic**: quattro rename in sequenza, con
-/// rollback best-effort e, quando il rollback fallisce, companion visibili
-/// accanto a nessun `.shp`. Il rischio e' reale ma governabile; sceglierlo per
-/// distrazione non lo e'.
-///
-/// La regola nuova ha due meta' asimmetriche, e l'asimmetria e' voluta:
-///
-/// * `*.shp.d` **deduce** il directory-dataset, perche' e' la forma con la
-///   garanzia piu' forte — un rename solo, atomico — e non c'e' niente da
-///   accettare;
-/// * `*.shp` **non deduce nulla** e pretende `publish_mode=loose_shapefile_set`.
-///   Senza quell'opzione la scrittura e' rifiutata prima di creare lo staging.
-///
-/// Un `publish_mode` che contraddice il suffisso resta un errore in entrambi i
-/// versi: l'opzione dichiara la forma, non la sceglie contro la destinazione.
-///
-/// La procedura di recovery per un set loose interrotto sta in
-/// `PRODUCT.md § Publish` e in `ENGINEERING.md § Pipeline di scrittura`.
+/// Seleziona directory atomica o set sciolto; quest'ultimo richiede opt-in esplicito.
 fn publish_mode(path: &Path, opts: &WriteOptions) -> Result<ShapefilePublishMode> {
     let inferred = if is_directory_dataset_path(path) {
         Some(ShapefilePublishMode::DirectoryDataset)
@@ -528,28 +505,34 @@ impl FormatDriver for ShpDriver {
                 .map(|n| &n[..n.len() - 6])
                 .map(str::to_owned),
         };
-        let path = shapefile_source_path(driver_common::structure::preflight(
-            self.descriptor(),
-            source,
-            &mut opts,
-        )?)?;
+        let sorgenti = std::cell::RefCell::new(None);
+        let path = shapefile_source_path(
+            plenora_io_core::driver::preflight_source_validated(
+                self.descriptor(),
+                source,
+                &mut opts,
+                &|path, options| {
+                    let path = driver_common::structure::shapefile_main(path)?;
+                    *sorgenti.borrow_mut() = Some(Sorgenti::apri(&path, options)?);
+                    Ok(())
+                },
+            )
+            .map_err(|error| driver_common::structure::con_formato_atteso("shp", error))?,
+        )?;
+        let sorgenti = sorgenti
+            .into_inner()
+            .ok_or_else(|| err(&PublicMessage::Curated("shapefile non valido")))?;
         let name = source_name.unwrap_or_else(|| {
             path.file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("layer")
                 .to_owned()
         });
-        let scelta = opts.format_options.get("encoding").map(String::as_str);
-        // Pass 1: inferenza schema (nomi + tipi) dai record, a RAM O(ncol).
-        //
-        // Un DBF che non si decodifica non ferma l'apertura: il layer resta
-        // enumerato e non leggibile, e le codifiche candidate, verificate sui
-        // byte, escono come proposte di `io.inspect`. Ogni altro errore resta
-        // un errore.
-        let inferenza = (|| -> Result<ShpInference> {
-            valida_struttura_shp(&path, physical_prefix(&path, opts.row_limit, scelta)?)?;
-            infer_shp_schema(&path, opts.row_limit, scelta)
-        })();
+        let aperto = sorgenti.valida(opts.row_limit);
+        let inferenza = aperto
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|aperto| infer_schema_aperto(aperto, opts.row_limit));
         let ShpInference {
             cols,
             dbf_layout,
@@ -559,8 +542,7 @@ impl FormatDriver for ShpDriver {
         } = match inferenza {
             Ok(inferenza) => inferenza,
             Err(errore) if dbf_fidelity::e_errore_di_codifica(&errore) => {
-                let dbf = plenora_io_core::dataset_files::companion(&path, "dbf")?;
-                let dbf_encoding = dbf_fidelity::candidati_codifica(&dbf, opts.row_limit)?;
+                let dbf_encoding = sorgenti.candidati(opts.row_limit)?;
                 return plenora_io_core::with_read_budget(
                     Box::new(ShpDataset::rifiutato(
                         name,
@@ -578,7 +560,7 @@ impl FormatDriver for ShpDriver {
         };
         let row_diagnostics =
             ShpRowDiagnosticsConfig::from_options(&opts.format_options, &cols, &dbf_layout)?;
-        let crs = risolvi_crs(&path, &opts)?;
+        let crs = risolvi_crs(sorgenti.prj.clone()?, &opts)?;
         // Senza `.prj` e senza opzione la geometria e' senza CRS: il layer si
         // descrive e non si legge, con il codice stabile che dice che cosa
         // manca, e il riquadro dell'header dice se `EPSG:4326` e' un candidato.
@@ -588,7 +570,7 @@ impl FormatDriver for ShpDriver {
             (
                 Some(errore),
                 Proposte {
-                    crs: proposta_crs_dal_riquadro(&path),
+                    crs: proposta_crs_dal_riquadro(&sorgenti.header_shp),
                     ..Proposte::default()
                 },
             )
@@ -658,7 +640,7 @@ impl FormatDriver for ShpDriver {
                 proposte,
                 righe,
                 contenuto: Some(ShpContenuto {
-                    path,
+                    aperto: aperto?,
                     cols,
                     dbf_layout,
                     dimensions: geometry_contract.dimensions,
@@ -780,7 +762,7 @@ struct ShpDataset {
 
 /// Cio' che serve a leggere: c'e' solo quando l'inferenza e' riuscita.
 struct ShpContenuto {
-    path: PathBuf,
+    aperto: ShapefileAperto,
     cols: Vec<ShpColumn>,
     dbf_layout: DbfLayout,
     dimensions: CoordinateDimensions,
@@ -809,17 +791,8 @@ impl ShpDataset {
     }
 }
 
-/// `EPSG:4326` come candidato se il riquadro dell'header dello `.shp` sta in
-/// longitudine e latitudine, con coordinate finite. Un header che non si
-/// legge non propone nulla: la proposta e' un di piu', non un errore.
-fn proposta_crs_dal_riquadro(path: &Path) -> Vec<PropostaCrs> {
-    let mut intestazione = [0_u8; SHP_HEADER_SIZE];
-    let letta = File::open(path)
-        .and_then(|mut file| file.read_exact(&mut intestazione))
-        .is_ok();
-    if !letta {
-        return Vec::new();
-    }
+/// Propone EPSG:4326 quando il riquadro gia' letto contiene coordinate geografiche finite.
+fn proposta_crs_dal_riquadro(intestazione: &[u8; SHP_HEADER_SIZE]) -> Vec<PropostaCrs> {
     let coordinata = |inizio: usize| {
         let mut byte = [0_u8; 8];
         byte.copy_from_slice(&intestazione[inizio..inizio + 8]);
@@ -918,8 +891,8 @@ impl OpenDatasetHandle for ShpDataset {
             layer.contract.schema.as_ref(),
             request.batch_target,
         );
-        let reader = spawn_parser(ShpParserInput {
-            path: contenuto.path.clone(),
+        let reader = spawn_parser_aperto(ParserAperto {
+            aperto: contenuto.aperto.per_scope(request.scope)?,
             schema: layer.contract.schema.clone(),
             cols,
             dbf_layout: contenuto.dbf_layout.clone(),
@@ -1503,20 +1476,7 @@ const fn shape_tag(s: &Shape) -> &'static str {
     }
 }
 
-/// Le righe scritte dopo un lotto, o il rifiuto se il conteggio non ci sta.
-///
-/// Estratta da `ShpWriter::write` per due ragioni, e la seconda conta piu'
-/// della prima. La prima: dove stava non era provabile senza un lotto da piu'
-/// di `u64::MAX` righe, mentre qui il conteggio e' un argomento. La seconda: il
-/// calcolo era **dopo** il ciclo che scrive le shape, quindi un rifiuto sarebbe
-/// arrivato a scrittura fatta. Lo staging viene comunque buttato, e nessun dato
-/// esce; ma un limite che si constata invece di fermare e' un limite piu'
-/// debole, e adesso il conteggio precede la scrittura.
-///
-/// # Errors
-///
-/// [`PlenoraIoError`] con categoria `ResourceLimit` se la cardinalita' del
-/// lotto non entra in `u64`, o se la somma con le righe gia' scritte trabocca.
+/// Somma le righe scritte rifiutando il superamento del conteggio rappresentabile.
 fn righe_dopo_il_lotto(gia_scritte: u64, nel_lotto: usize) -> Result<u64> {
     let troppe =
         || plenora_io_model::quota::Quota::Rows.exceeded(plenora_io_model::ErrorPhase::Read);
@@ -1649,20 +1609,7 @@ fn wkt_for_id(id: Option<&str>) -> Option<String> {
         .map(|_| WGS84_WKT.to_owned())
 }
 
-/// Il testo del `.prj`, se ce n'e' uno da scrivere.
-///
-/// Il `.prj` e' WKT: una definizione WKT si scrive tale e quale, una in
-/// un'altra grammatica (PROJJSON) no. Fino alla rilettura 10 un PROJJSON finiva
-/// nel `.prj` cosi' com'era, e il file non si rileggeva piu' (il lettore lo
-/// rifiuta come WKT malformato) mentre la conversione riusciva. Ora, per un
-/// identificatore di cui il writer sa sintetizzare il WKT, la definizione e'
-/// sostituita e la perdita e' dichiarata (`crs_definition_not_preserved_derived`,
-/// dalla capability); per ogni altro e' un rifiuto.
-///
-/// # Errors
-///
-/// `unsupported` se la definizione non e' WKT e l'identificatore non e' fra
-/// quelli sintetizzabili.
+/// Risolve la definizione CRS Shapefile nelle grammatiche supportate.
 fn resolve_prj(
     layer: &plenora_io_core::WriteLayer,
     schema: &Schema,
@@ -1702,22 +1649,11 @@ use plenora_io_core::registry::descrittori::shp::GRAMMATICHE_DEL_PRJ;
 
 // --- lettura: helpers ------------------------------------------------------
 
-/// Il CRS dal `.prj`, oppure da `--assume-crs`, oppure **assente**.
-///
-/// Fino alla 10.0.0 lo Shapefile senza `.prj` e senza opzione era un errore
-/// `crs` gia' all'apertura, e `io.inspect` non diceva nulla del file. Ora e'
-/// `CrsResolution::Missing`: il chiamante enumera il layer, lo dichiara non
-/// leggibile con `CrsRequired` e propone i candidati. Un `.prj` che c'e' e non
-/// va bene resta un errore, come prima: non e' un'assenza da colmare.
-fn risolvi_crs(path: &Path, opts: &ReadOptions) -> Result<CrsResolution> {
-    let prj = plenora_io_core::dataset_files::companion(path, "prj")?;
-    if let Some(wkt) = leggi_prj(&prj)? {
+/// Risolve il testo PRJ gia' letto, oppure l'opzione `assume_crs`; senza entrambi restituisce Missing.
+fn risolvi_crs(prj: Option<String>, opts: &ReadOptions) -> Result<CrsResolution> {
+    if let Some(wkt) = prj {
         let assunta = opts.assume_crs.as_deref();
-        // Il `.prj` che e' soltanto il nome `OGC:CRS84` lo dichiara; l'opzione
-        // lo puo' solo ripetere, e l'identificatore ha la grafia canonica. Il
-        // nome non e' una definizione WKT, e non si emette come tale: fino al
-        // 24/10 usciva come definizione `wkt`, che `io.read` emetteva e la
-        // conversione in IPC rifiutava (GEO-005).
+
         if wkt.trim().eq_ignore_ascii_case("OGC:CRS84") {
             if assunta.is_some_and(|assunta| {
                 !plenora_io_model::crs::stesso_identificatore(assunta, "OGC:CRS84")
@@ -1726,24 +1662,16 @@ fn risolvi_crs(path: &Path, opts: &ReadOptions) -> Result<CrsResolution> {
             }
             return Ok(ResolvedCrs::wgs84().into());
         }
-        // Ogni altro `.prj` e' una definizione WKT, e l'identificatore lo
-        // decide la regola unica del modello, la stessa del DXF: radice letta
-        // con il lettore stretto, dichiarazioni con l'una e l'altra parola
-        // chiave, `BOUNDCRS`, forma ESRI di WGS 84 (docs/PRODUCT.md, «tutti:
-        // identificatore di radice di un WKT»). Un `.prj` malformato e' un
-        // errore anche per `io.inspect`, che prima riportava un identificatore
-        // che `io.read` poi rifiutava.
+
         let id = plenora_io_model::crs_definizione::identificatore_wkt(&wkt, assunta)
             .map_err(|rifiuto| rifiuto.errore("shp"))?;
         let Some(id) = id else {
             let raw = RawCrs::new(wkt, None);
             return Err(PlenoraIoError::crs_non_risolto_redatto("shp", &raw));
         };
-        // Il genere dalla radice della definizione, con la regola comune dei
-        // driver: `EPSG:4326` nominato su un `PROJCS` anonimo e' un rifiuto.
+
         let kind = plenora_io_model::crs::crs_kind_for(Some(&id), Some(&wkt), "shp")?;
-        // Lo Shapefile memorizza x poi y, e x e' easting o longitudine:
-        // l'ordine viene dal formato, non dal registro (GEO-002).
+
         return Ok(ResolvedCrs::new(Some(id), kind, Some(wkt))
             .stored_east_first()
             .into());
@@ -1757,20 +1685,7 @@ fn risolvi_crs(path: &Path, opts: &ReadOptions) -> Result<CrsResolution> {
         .into())
 }
 
-/// Il testo del `.prj`, oppure `None` se il file non c'e'.
-///
-/// Fino al 24/10 ogni errore di lettura valeva assenza: un `.prj` che non e'
-/// UTF-8 (un nome Latin-1) o che non si apre spariva, e `--assume-crs`
-/// nominava il CRS che il file dichiarava, qualunque fosse. Solo l'assenza e'
-/// assenza; il resto e' un errore `crs`. Il file si legge fino al tetto
-/// [`MAX_BYTE_DEFINIZIONE_CRS`](plenora_io_model::crs_definizione::MAX_BYTE_DEFINIZIONE_CRS)
-/// piu' un byte: fino al 24/10 si leggeva intero, qualunque ne fosse la
-/// dimensione.
-///
-/// # Errors
-///
-/// `crs` se il `.prj` esiste e non si legge come testo UTF-8;
-/// `limit_exceeded` se supera il tetto.
+/// Legge il PRJ come UTF-8 entro `MAX_BYTE_DEFINIZIONE_CRS`; solo `NotFound` vale assenza.
 fn leggi_prj(prj: &Path) -> Result<Option<String>> {
     use plenora_io_model::crs_definizione::MAX_BYTE_DEFINIZIONE_CRS;
     let non_si_legge = || {
@@ -1778,7 +1693,7 @@ fn leggi_prj(prj: &Path) -> Result<Option<String>> {
             "Shapefile: il .prj esiste ma non si legge",
         ))
     };
-    let file = match File::open(prj) {
+    let file = match aperto::apri_file(prj) {
         Ok(file) => file,
         Err(errore) if errore.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(non_si_legge()),
@@ -1807,12 +1722,13 @@ fn leggi_prj(prj: &Path) -> Result<Option<String>> {
     Ok(Some(testo))
 }
 
-/// La forma stretta di [`risolvi_crs`], per le prove della regola del `.prj`:
-/// un CRS assente e' l'errore che era fino alla 10.0.0, quello che `open` ora
-/// trasforma in un layer rifiutato con `CrsRequired`.
+/// Forma stretta per le prove: un CRS assente e' un errore.
 #[cfg(test)]
 fn resolve_crs(path: &Path, opts: &ReadOptions) -> Result<ResolvedCrs> {
-    match risolvi_crs(path, opts)? {
+    match risolvi_crs(
+        leggi_prj(&plenora_io_core::dataset_files::companion(path, "prj")?)?,
+        opts,
+    )? {
         CrsResolution::Resolved(crs) => Ok(crs),
         CrsResolution::Missing | CrsResolution::DeclaredButUnresolved(_) => {
             Err(PlenoraIoError::crs_redatto(&PublicMessage::Curated(
@@ -1867,18 +1783,6 @@ struct DbfLayout {
     exact_integer_count: usize,
 }
 
-/// Legge la parte strutturale del DBF che `dbase::Record` non espone.
-///
-/// Due proprieta' dipendono dai descrittori originali: i nomi duplicati devono
-/// essere respinti prima che `Record` li comprima in una `HashMap`, e un campo
-/// Numeric largo, senza decimali, deve essere letto dal testo ASCII originale
-/// anziche' dal `f64` gia' arrotondato dalla dipendenza.
-/// Legge i descrittori di campo del DBF e ne verifica nomi e larghezze.
-///
-/// I nomi dei campi **vengono dal file**, quindi non entrano nei messaggi:
-/// escono gli indici, che sono prodotti da questa enumerazione. Un nome vuoto,
-/// un duplicato dopo la normalizzazione ASCII o una larghezza zero fanno
-/// fallire la lettura invece di far perdere silenziosamente una colonna.
 fn leggi_descrittori_dbf(
     reader: &mut impl Read,
     decoded_names: Vec<String>,
@@ -1904,8 +1808,6 @@ fn leggi_descrittori_dbf(
         }
         let normalized = name.to_ascii_uppercase();
         if !seen.insert(normalized) {
-            // Il nome non esce: e' letto dal DBF. Esce l'indice, che e'
-            // prodotto dalla nostra enumerazione dei descrittori.
             return Err(err(&PublicMessage::CuratedWith(
                 "nomi campo DBF duplicati; il file e' rifiutato per non perdere una colonna, \
                  secondo indice",
@@ -1942,59 +1844,28 @@ fn leggi_descrittori_dbf(
     Ok((fields, offset, exact_integer_count))
 }
 
-/// I valori dichiarati dentro un record, e quanto spazio pretendono.
-///
-/// Il layout Shapefile ha tre sole forme: nessun conteggio (i punti singoli),
-/// il solo numero di punti (i multipunto), il numero di parti **e** quello di
-/// punti (polilinee, poligoni, multipatch). I conteggi stanno sempre agli
-/// stessi scostamenti, dopo il tag e il riquadro, e questo permette di
-/// verificarli senza riscrivere il decoder di quattordici tipi.
 enum ConteggiDelRecord {
     Nessuno,
     SoloPunti,
     PartiEPunti,
 }
 
-/// Lo scostamento del primo conteggio: un `i32` di tipo piu' quattro `f64` di
-/// riquadro.
 const SHP_SCOSTAMENTO_CONTEGGI: usize = 4 + 8 * 4;
 
-/// Quanto basta leggere di un record per verificarne i conteggi: il tag, il
-/// riquadro e i due conteggi. Il resto lo legge il decoder.
 const SHP_TESTA_DEL_CONTENUTO: usize = SHP_SCOSTAMENTO_CONTEGGI + 8;
 const SHP_TESTA_DEL_CONTENUTO_BYTE: i64 = 44;
-/// Lo stesso scostamento in `i64`: la testa fissa che precede i conteggi.
 const SHP_SCOSTAMENTO_CONTEGGI_BYTE: i64 = 36;
 
 const fn conteggi_attesi(tag: i32) -> ConteggiDelRecord {
     match tag {
-        // Multipoint, MultipointZ, MultipointM.
         8 | 18 | 28 => ConteggiDelRecord::SoloPunti,
-        // Polyline, Polygon e le loro varianti Z e M, piu' Multipatch.
+
         3 | 5 | 13 | 15 | 23 | 25 | 31 => ConteggiDelRecord::PartiEPunti,
-        // Due casi con la stessa risposta, e vale la pena dire quali sono.
-        // NullShape, Point, PointM e PointZ hanno dimensione fissa e non
-        // dichiarano conteggi. Un tag che non conosciamo lo rifiuta il decoder
-        // con un errore tipizzato: pretendere qui di sapere che cosa contenga
-        // sarebbe indovinare, e rifiutarlo di qui toglierebbe al fuzzer un ramo
-        // di errore legittimo.
+
         _ => ConteggiDelRecord::Nessuno,
     }
 }
 
-/// Il record dichiara piu' elementi di quanti ne stiano nel record stesso?
-///
-/// `shapefile` prenota `Vec::with_capacity(num_points as usize)` **prima** di
-/// leggere i punti, e non lega quel numero alla dimensione del record: un
-/// record da cento byte che ne dichiara due miliardi fa tentare una
-/// prenotazione da decine di gigabyte, e il processo muore per allocazione
-/// fallita invece di rifiutare il file. Un conteggio negativo diventa poi, via
-/// `as usize`, un numero enorme.
-///
-/// Il limite qui e' una condizione **necessaria**, non la dimensione esatta:
-/// ogni parte occupa almeno quattro byte e ogni punto almeno sedici. Basta a
-/// legare cio' che viene prenotato a cio' che il file contiene davvero, e non
-/// richiede di conoscere il layout dei quattordici tipi.
 fn conteggi_del_record(contenuto: &[u8], byte_del_record: i64) -> Result<Option<(i64, i64)>> {
     let Some(tag) = contenuto.get(..4) else {
         return Ok(None);
@@ -2007,12 +1878,7 @@ fn conteggi_del_record(contenuto: &[u8], byte_del_record: i64) -> Result<Option<
             campo[0], campo[1], campo[2], campo[3],
         ])))
     };
-    // La testa fissa fa parte del record, e la sua dimensione dipende da quanti
-    // conteggi il tipo dichiara: quaranta byte per un multipunto, quarantaquattro
-    // per una polilinea. Contarla e' la differenza fra «gli elementi ci stanno»
-    // e «gli elementi ci stanno **dopo** cio' che li precede»: senza, un record
-    // da quarantaquattro byte che dichiara una parte passava, e la lettura
-    // dell'indice delle parti usciva dal record.
+
     let (testa, parti, punti) = match conteggi_attesi(tag) {
         ConteggiDelRecord::Nessuno => return Ok(None),
         ConteggiDelRecord::SoloPunti => (
@@ -2026,14 +1892,7 @@ fn conteggi_del_record(contenuto: &[u8], byte_del_record: i64) -> Result<Option<
             leggi(SHP_SCOSTAMENTO_CONTEGGI + 4),
         ),
     };
-    // Un record troppo corto per portare i propri conteggi va **rifiutato**, non
-    // lasciato passare.
-    //
-    // `read_shape_content` riceve la dimensione del record ma legge dal flusso:
-    // se i conteggi non stanno dentro il record, li legge dai byte che seguono,
-    // cioe' dal record successivo o da quel che c'e'. Un `Vec::with_capacity`
-    // grande quanto quel numero e' l'unica cosa che poi succede -- e' cosi' che
-    // una campagna ha chiesto quattro gigabyte per un file da trecento byte.
+
     let (Some(parti), Some(punti)) = (parti, punti) else {
         return Err(err(&PublicMessage::Curated(
             "record Shapefile troppo corto per il tipo che dichiara",
@@ -2057,21 +1916,9 @@ fn conteggi_del_record(contenuto: &[u8], byte_del_record: i64) -> Result<Option<
     }
 }
 
-/// L'indice delle parti: dove comincia ciascuna, in numeri di punto.
-///
-/// `PartIndexIter` prende la differenza fra due voci consecutive e la passa a
-/// `read_xy_in_vec_of` come numero di punti da leggere. Un indice che scende
-/// rende quella differenza negativa -- e c'e' un `debug_assert!` che lo dice,
-/// cioe' un panico sotto il fuzzer e niente in release, dove il numero negativo
-/// diventa enorme passando da `as usize`. Un indice che sale oltre il numero di
-/// punti dichiarato produce lo stesso effetto senza nemmeno l'asserzione.
-///
-/// La spec vuole l'indice non decrescente e dentro il numero di punti; qui si
-/// pretende esattamente quello.
 fn valida_indice_delle_parti(parti: &[u8], punti: i64) -> Result<()> {
     let mut precedente = 0_i64;
-    // `as_chunks` da' `&[[u8; 4]]`, che e' esattamente cio' che
-    // `from_le_bytes` vuole: la ricostruzione byte per byte non serve.
+
     for voce in parti.as_chunks::<4>().0 {
         let inizio = i64::from(i32::from_le_bytes(*voce));
         if inizio < precedente || inizio > punti {
@@ -2084,13 +1931,12 @@ fn valida_indice_delle_parti(parti: &[u8], punti: i64) -> Result<()> {
     Ok(())
 }
 
-/// Legge dal record quel tanto che serve a verificarlo, e dice quanti byte ha
-/// consumato: il chiamante salta il resto, che e' cio' che legge il decoder.
-fn valida_contenuto_del_record(lettore: &mut BufReader<File>, byte_del_record: i64) -> Result<i64> {
+fn valida_contenuto_del_record(
+    lettore: &mut BufReader<FileAperto>,
+    byte_del_record: i64,
+) -> Result<i64> {
     let da_leggere = byte_del_record.min(SHP_TESTA_DEL_CONTENUTO_BYTE);
-    // La stessa limatura in `usize`. Non e' un ripiego: il valore e' gia'
-    // limitato a quarantaquattro byte, e su una piattaforma dove `i64` non ci
-    // stesse la risposta giusta resterebbe quel massimo.
+
     let quanti = usize::try_from(da_leggere).map_or(SHP_TESTA_DEL_CONTENUTO, |byte| {
         byte.min(SHP_TESTA_DEL_CONTENUTO)
     });
@@ -2108,9 +1954,6 @@ fn valida_contenuto_del_record(lettore: &mut BufReader<File>, byte_del_record: i
         return Ok(da_leggere);
     }
 
-    // `parti * 4` non supera la dimensione del record: lo ha appena verificato
-    // `conteggi_del_record`, ed e' cio' che rende questa lettura limitata dal
-    // file invece che da un numero dichiarato.
     let byte_delle_parti = parti * SHP_BYTE_PER_PARTE;
     let Ok(dimensione_indice) = usize::try_from(byte_delle_parti) else {
         return Err(err(&PublicMessage::Curated(
@@ -2127,7 +1970,6 @@ fn valida_contenuto_del_record(lettore: &mut BufReader<File>, byte_del_record: i
     Ok(da_leggere + byte_delle_parti)
 }
 
-/// I byte utili dichiarati dall'header di un `.shp` o di un `.shx`.
 fn byte_utili_dichiarati(intestazione: &[u8; SHP_HEADER_SIZE], dimensione: u64) -> Result<i64> {
     let dichiarate = i64::from(i32::from_be_bytes([
         intestazione[24],
@@ -2156,21 +1998,72 @@ fn byte_utili_dichiarati(intestazione: &[u8; SHP_HEADER_SIZE], dimensione: u64) 
     Ok(byte)
 }
 
-/// La catena dei record del `.shp`, e i conteggi che ciascuno dichiara.
-fn valida_geometrie_shp(path: &Path, row_limit: Option<u64>) -> Result<(i64, u32)> {
-    let file =
-        File::open(path).map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?;
-    let dimensione = file
-        .metadata()
-        .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?
-        .len();
-    let mut lettore = BufReader::new(file);
-    let mut intestazione = [0_u8; SHP_HEADER_SIZE];
+fn valida_record_indicizzato(
+    lettore: &mut BufReader<FileAperto>,
+    scostamento: i64,
+    parole_dichiarate: i64,
+) -> Result<()> {
+    let Ok(posizione) = u64::try_from(scostamento * 2) else {
+        return Err(err(&PublicMessage::Curated(
+            "voce dell'indice Shapefile fuori intervallo",
+        )));
+    };
     lettore
-        .read_exact(&mut intestazione)
-        .map_err(|_| err(&PublicMessage::Curated("header Shapefile incompleto")))?;
-    let byte_utili = byte_utili_dichiarati(&intestazione, dimensione)?;
+        .seek(SeekFrom::Start(posizione))
+        .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?;
 
+    let mut testa = [0_u8; 8];
+    lettore.read_exact(&mut testa).map_err(|_| {
+        err(&PublicMessage::Curated(
+            "record Shapefile troncato prima della propria testa",
+        ))
+    })?;
+    let parole = i64::from(i32::from_be_bytes([testa[4], testa[5], testa[6], testa[7]]));
+    if parole != parole_dichiarate {
+        return Err(err(&PublicMessage::Curated(
+            "lunghezza del record diversa da quella dichiarata nell'indice",
+        )));
+    }
+
+    valida_contenuto_del_record(lettore, parole * 2).map(|_| ())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "unico passaggio sui record SHP e sulle voci SHX"
+)]
+fn valida_struttura_aperta(
+    shp: FileAperto,
+    shx: Option<(FileAperto, [u8; SHP_HEADER_SIZE])>,
+    intestazione: &[u8; SHP_HEADER_SIZE],
+    header: &[u8; DBF_HEADER_SIZE],
+    row_limit: Option<u64>,
+) -> Result<()> {
+    let byte_utili = byte_utili_dichiarati(
+        intestazione,
+        shp.metadata()
+            .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?
+            .len(),
+    )?;
+    let mut lettore = BufReader::new(shp);
+    lettore.seek(SeekFrom::Start(SHP_HEADER_SIZE as u64))?;
+    let mut indice = shx
+        .map(|(file, header)| {
+            let dimensione = file
+                .metadata()
+                .map_err(|_| err(&PublicMessage::Curated("indice Shapefile non valido")))?
+                .len();
+            let byte = byte_utili_dichiarati(&header, dimensione)?;
+            if (byte - SHP_HEADER_BYTE) % SHX_RECORD_BYTE != 0 {
+                return Err(err(&PublicMessage::Curated(
+                    "indice Shapefile di lunghezza non multipla di una voce",
+                )));
+            }
+            let mut reader = BufReader::new(file);
+            reader.seek(SeekFrom::Start(SHP_HEADER_SIZE as u64))?;
+            Ok((reader, (byte - SHP_HEADER_BYTE) / SHX_RECORD_BYTE))
+        })
+        .transpose()?;
     let mut count = 0_u32;
     let mut posizione = SHP_HEADER_BYTE;
     while posizione < byte_utili && row_limit.is_none_or(|n| u64::from(count) < n) {
@@ -2198,8 +2091,6 @@ fn valida_geometrie_shp(path: &Path, row_limit: Option<u64>) -> Result<(i64, u32
             )));
         }
 
-        // Solo la testa del contenuto: tag, riquadro e conteggi. Il resto lo
-        // legge il decoder, ed e' cio' che questa verifica non deve rifare.
         let letti = valida_contenuto_del_record(&mut lettore, byte_del_record)?;
         let saltati = byte_del_record - letti;
         if saltati > 0 {
@@ -2207,193 +2098,75 @@ fn valida_geometrie_shp(path: &Path, row_limit: Option<u64>) -> Result<(i64, u32
                 .seek_relative(saltati)
                 .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?;
         }
+        if let Some((indice, _)) = &mut indice {
+            let mut grezza = [0_u8; 8];
+            indice
+                .read_exact(&mut grezza)
+                .map_err(|_| err(&PublicMessage::Curated("voce dell'indice troncata")))?;
+            let scostamento = i64::from(i32::from_be_bytes([
+                grezza[0], grezza[1], grezza[2], grezza[3],
+            ]));
+            let dichiarate = i64::from(i32::from_be_bytes([
+                grezza[4], grezza[5], grezza[6], grezza[7],
+            ]));
+            if !(SHP_HEADER_PAROLE..=SHP_MAX_PAROLE).contains(&scostamento)
+                || !(SHP_MIN_PAROLE_DI_RECORD..=SHP_MAX_PAROLE).contains(&dichiarate)
+            {
+                return Err(err(&PublicMessage::Curated(
+                    "voce dell'indice Shapefile fuori intervallo",
+                )));
+            }
+            if (scostamento + 4 + dichiarate) * 2 > byte_utili {
+                return Err(err(&PublicMessage::Curated(
+                    "voce dell'indice Shapefile che punta fuori dal .shp",
+                )));
+            }
+            if scostamento * 2 != posizione {
+                valida_record_indicizzato(&mut lettore, scostamento, dichiarate)?;
+                return Err(err(&PublicMessage::Curated(
+                    "indice Shapefile incoerente: offset non consecutivi o duplicati",
+                )));
+            }
+            if dichiarate != parole {
+                return Err(err(&PublicMessage::Curated(
+                    "lunghezza del record diversa da quella dichiarata nell'indice",
+                )));
+            }
+        }
         count += 1;
         posizione += SHP_RECORD_HEADER_BYTE + byte_del_record;
     }
-    Ok((byte_utili, count))
-}
-
-/// La testa di un record, letta **dove l'indice manda**.
-///
-/// Verificare la catena sequenziale non basta quando c'e' un `.shx`: il lettore
-/// non la percorre, cerca. Uno scostamento che regge il raddoppio e sta dentro
-/// il file puo' comunque puntare in mezzo al contenuto di un altro record, dove
-/// otto byte qualunque diventano una testa di record e la lunghezza che ne
-/// esce torna a traboccare al raddoppio. E' il difetto che il target ha trovato
-/// dopo la prima correzione, ed e' la ragione per cui la verifica dell'indice
-/// legge il `.shp`.
-fn valida_record_indicizzato(
-    lettore: &mut BufReader<File>,
-    scostamento: i64,
-    parole_dichiarate: i64,
-) -> Result<()> {
-    let Ok(posizione) = u64::try_from(scostamento * 2) else {
+    let dichiarati = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    if row_limit.is_none_or(|n| u64::from(count) < n) && count != dichiarati {
         return Err(err(&PublicMessage::Curated(
-            "voce dell'indice Shapefile fuori intervallo",
-        )));
-    };
-    lettore
-        .seek(SeekFrom::Start(posizione))
-        .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?;
-
-    let mut testa = [0_u8; 8];
-    lettore.read_exact(&mut testa).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "record Shapefile troncato prima della propria testa",
-        ))
-    })?;
-    let parole = i64::from(i32::from_be_bytes([testa[4], testa[5], testa[6], testa[7]]));
-    if parole != parole_dichiarate {
-        // La lunghezza sta scritta due volte, nell'indice e nel record. Quando
-        // divergono, il lettore ne usa una per cercare e l'altra per leggere.
-        return Err(err(&PublicMessage::Curated(
-            "lunghezza del record diversa da quella dichiarata nell'indice",
-        )));
+            "numero di geometrie diverso dal numero di record DBF",
+        ))); // profondita: conteggi strutturali
     }
-
-    valida_contenuto_del_record(lettore, parole * 2).map(|_| ())
-}
-
-/// L'indice e' facoltativo: senza, `shapefile` legge i record in sequenza. Con,
-/// ne usa gli scostamenti per cercare -- e li raddoppia dentro un `i32`.
-fn valida_indice_shx(
-    path: &Path,
-    shp_path: &Path,
-    byte_utili_shp: i64,
-    row_limit: Option<u64>,
-) -> Result<()> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.into()),
-    };
-    let dimensione = file
-        .metadata()
-        .map_err(|_| err(&PublicMessage::Curated("indice Shapefile non valido")))?
-        .len();
-    let mut lettore = BufReader::new(file);
-    let mut intestazione = [0_u8; SHP_HEADER_SIZE];
-    lettore
-        .read_exact(&mut intestazione)
-        .map_err(|_| err(&PublicMessage::Curated("header dell'indice incompleto")))?;
-    let byte_utili = byte_utili_dichiarati(&intestazione, dimensione)?;
-
-    if (byte_utili - SHP_HEADER_BYTE) % SHX_RECORD_BYTE != 0 {
-        return Err(err(&PublicMessage::Curated(
-            "indice Shapefile di lunghezza non multipla di una voce",
-        )));
-    }
-
-    // Il `.shp` si apre una volta sola: ogni voce dell'indice ci fa una ricerca,
-    // e riaprirlo a ogni voce trasformerebbe una verifica in un costo.
-    let mut geometrie = BufReader::new(
-        File::open(shp_path).map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?,
-    );
-
-    let mut posizione = SHP_HEADER_BYTE;
-    let mut next_offset = SHP_HEADER_PAROLE;
-    while posizione < byte_utili
-        && row_limit.is_none_or(|n| {
-            ((posizione - SHP_HEADER_BYTE) / SHX_RECORD_BYTE) < i64::try_from(n).unwrap_or(i64::MAX)
-        })
-    {
-        let mut grezza = [0_u8; 8];
-        lettore
-            .read_exact(&mut grezza)
-            .map_err(|_| err(&PublicMessage::Curated("voce dell'indice troncata")))?;
-        let scostamento = i64::from(i32::from_be_bytes([
-            grezza[0], grezza[1], grezza[2], grezza[3],
-        ]));
-        let parole = i64::from(i32::from_be_bytes([
-            grezza[4], grezza[5], grezza[6], grezza[7],
-        ]));
-        if !(SHP_HEADER_PAROLE..=SHP_MAX_PAROLE).contains(&scostamento)
-            || !(SHP_MIN_PAROLE_DI_RECORD..=SHP_MAX_PAROLE).contains(&parole)
-        {
+    if let Some((_, quanti)) = indice {
+        if row_limit.is_none_or(|n| u64::from(count) < n) && i64::from(count) != quanti {
             return Err(err(&PublicMessage::Curated(
-                "voce dell'indice Shapefile fuori intervallo",
+                "numero di record .shp diverso dall indice .shx",
             )));
         }
-        // Lo scostamento e' in parole e punta alla **testa** del record: il
-        // record occupa quattro parole di testa piu' la propria lunghezza.
-        if (scostamento + 4 + parole) * 2 > byte_utili_shp {
+        if quanti != i64::from(dichiarati) {
             return Err(err(&PublicMessage::Curated(
-                "voce dell'indice Shapefile che punta fuori dal .shp",
+                "numero di geometrie diverso dal numero di record DBF",
             )));
         }
-        valida_record_indicizzato(&mut geometrie, scostamento, parole)?;
-        if scostamento != next_offset {
-            return Err(err(&PublicMessage::Curated(
-                "indice Shapefile incoerente: offset non consecutivi o duplicati",
-            )));
-        }
-        next_offset = scostamento + 4 + parole;
-        posizione += SHX_RECORD_BYTE;
-    }
-    if row_limit.is_none_or(|n| {
-        ((posizione - SHP_HEADER_BYTE) / SHX_RECORD_BYTE) < i64::try_from(n).unwrap_or(i64::MAX)
-    }) && next_offset * 2 != byte_utili_shp
-    {
-        return Err(err(&PublicMessage::Curated(
-            "numero di record .shp diverso dall indice .shx",
-        )));
     }
     Ok(())
 }
 
-/// La struttura di `.shp` e `.shx`, verificata **prima** di consegnarli a
-/// `shapefile`.
-///
-/// La crate tratta i valori dichiarati nel file come se venissero da un file
-/// che ha scritto lei: moltiplica per due lunghezze `i32` senza controllo,
-/// prenota vettori grandi quanto un conteggio dichiarato, e usa gli
-/// scostamenti dell'indice per cercare dentro il `.shp`. Su un file ostile
-/// l'esito e' un panico o un'allocazione fallita -- e sotto `libfuzzer-sys` un
-/// panico e' un `abort()` che nessun `catch_unwind` vede.
-///
-/// Non e' una convalida semantica: un file che passa di qui puo' ancora essere
-/// rifiutato dal decoder, ed e' giusto cosi'. Serve a garantire che il rifiuto
-/// sia un `Err`.
-fn valida_struttura_shp(shp_path: &Path, row_limit: Option<u64>) -> Result<()> {
-    let (byte_utili, count) = valida_geometrie_shp(shp_path, row_limit)?;
-    let mut header = [0_u8; 8];
-    File::open(plenora_io_core::dataset_files::required(
-        &plenora_io_core::dataset_files::companion(shp_path, "dbf")?,
-    )?)?
-    .read_exact(&mut header)?;
-    if row_limit.is_none_or(|n| u64::from(count) < n)
-        && count != u32::from_le_bytes([header[4], header[5], header[6], header[7]])
-    {
-        return Err(err(&PublicMessage::Curated(
-            "numero di geometrie diverso dal numero di record DBF", // profondita: conteggi strutturali
-        )));
-    }
-    valida_indice_shx(
-        &plenora_io_core::dataset_files::companion(shp_path, "shx")?,
-        shp_path,
-        byte_utili,
-        row_limit,
-    )
-}
-
-/// La lunghezza minima che `dbase` legge da un campo, per tipo.
-///
-/// La crate dichiara queste dimensioni in `FieldType::size()` e **non le
-/// verifica**: legge comunque `field_bytes[0]` da un logico, o
-/// `field_bytes[..4]` da un intero. Un descrittore che dichiara meno byte fa
-/// uscire l'indice dalla fetta, e la fetta panica.
 const fn lunghezza_minima_del_campo(tipo: u8) -> Option<usize> {
     match tipo {
         b'L' => Some(1),
         b'I' => Some(4),
-        // Date: otto cifre. Currency, Double e DateTime: otto byte.
+
         b'D' | b'Y' | b'B' | b'T' => Some(8),
         _ => None,
     }
 }
 
-/// La parte "utile" di un campo, come la ritaglia `dbase`: si ferma al primo
-/// NUL e scarta gli spazi ai due capi.
 fn parte_utile_del_campo(byte: &[u8]) -> &[u8] {
     let fino_al_nul = byte.iter().position(|b| *b == 0).unwrap_or(byte.len());
     let dati = &byte[..fino_al_nul];
@@ -2405,74 +2178,19 @@ fn parte_utile_del_campo(byte: &[u8]) -> &[u8] {
     &dati[inizio..fine]
 }
 
-/// Un campo `D` che `dbase` non riesce a interpretare **senza panicare**.
-///
-/// # Che cosa fa `dbase`, e perche' non basta guardare la lunghezza
-///
-/// `Date::from_str` affetta la stringa a byte -- `s[0..4]`, `s[4..6]`,
-/// `s[6..8]` -- senza guardare ne' la lunghezza ne' i confini di carattere. Un
-/// campo che porta meno di otto byte utili esce dall'intervallo; uno che porta
-/// un carattere multibyte cade dentro di esso. Entrambi sono panici, e nessuno
-/// dei due e' un errore di parsing che la crate restituirebbe.
-///
-/// La prima stesura di questa difesa pretendeva otto byte ASCII e si fermava
-/// li'. Non bastava, e la campagna del 2026-09-04 l'ha attraversata: fra questi
-/// byte e la stringa che `dbase` affetta c'e' una **decodifica**, e la
-/// decodifica puo' restituire meno caratteri dei byte che ha ricevuto -- fino a
-/// nessuno. Otto byte di controllo passavano la lunghezza e arrivavano a
-/// `from_str` come stringa vuota, dove `s[0..4]` e' fuori dai limiti.
-///
-/// # La condizione, ora
-///
-/// Ogni byte dev'essere una **cifra ASCII**. Non e' una stretta arbitraria: e'
-/// la forma che il formato prescrive per un campo `D` -- `YYYYMMDD` -- e ha la
-/// proprieta' che serve, che nessuna decodifica sposta. Le cifre ASCII sono
-/// invarianti in ogni codifica che un `.dbf` possa dichiarare, quindi otto
-/// cifre restano otto caratteri qualunque strada prendano, e la fetta che
-/// `dbase` fa e' dentro i limiti per costruzione.
-///
-/// # Perche' non si prova a replicare la decodifica
-///
-/// Perche' sarebbero due parser della stessa cosa, e due parser divergono. Qui
-/// si verifica una proprieta' che **sopravvive** alla decodifica invece di
-/// prevederne il risultato: e' un'affermazione piu' debole, e regge senza
-/// sapere quale codifica il file dichiari.
-///
-/// # L'assenza resta una sola
-///
-/// Il campo in bianco -- la rappresentazione canonica del DBF -- che `dbase`
-/// riconosce **prima** di decodificare, guardando i byte. Una stringa vuota
-/// ottenuta da byte di controllo non e' un'assenza: e' un valore malformato, e
-/// per questa funzione lo era gia' -- byte non vuoti che non sono cifre.
 fn data_non_interpretabile(byte: &[u8]) -> bool {
     let utile = parte_utile_del_campo(byte);
     if utile.is_empty() {
-        // Tutto spazi, o niente prima del NUL: `dbase` la legge come data
-        // assente senza mai arrivare al parsing. E' il solo caso in cui un
-        // campo `D` che non porta una data e' un file valido.
         return false;
     }
     utile.len() != 8 || !utile.iter().all(u8::is_ascii_digit)
 }
 
-/// Il giorno giuliano piu' grande che `dbase` sa convertire senza traboccare.
-///
-/// `julian_day_number_to_gregorian_date` lavora in `i32` e comincia con
-/// `4 * jdn + 274_277`: bastano numeri ben piu' piccoli di `i32::MAX` per far
-/// traboccare quel prodotto. Invece di ricostruire la soglia esatta di
-/// un'aritmetica altrui, si pretende un giorno che esista: `5_373_484` e' il
-/// 31 dicembre 9999, e oltre non c'e' data da leggere.
 const DBF_MASSIMO_GIORNO_GIULIANO: i32 = 5_373_484;
-/// I millisecondi di un giorno. `Time::from_word` divide e rimoltiplica il
-/// parola-tempo passando da `u32`: un valore negativo diventa enorme e il
-/// prodotto trabocca.
 const DBF_MILLISECONDI_DEL_GIORNO: i32 = 86_400_000;
 
-/// Un campo `T` che `dbase` non riesce a convertire **senza traboccare**.
 fn data_e_ora_non_convertibili(byte: &[u8]) -> bool {
     let Some(grezzo) = byte.get(..8) else {
-        // Il descrittore ne pretende otto: se non ci sono, a rifiutare e' il
-        // controllo sulla larghezza del campo, non questo.
         return false;
     };
     let giorno = i32::from_le_bytes([grezzo[0], grezzo[1], grezzo[2], grezzo[3]]);
@@ -2481,36 +2199,11 @@ fn data_e_ora_non_convertibili(byte: &[u8]) -> bool {
         || !(0..DBF_MILLISECONDI_DEL_GIORNO).contains(&ora)
 }
 
-/// I panici di `dbase`, chiusi **prima** di arrivarci.
-///
-/// `dbase` ricava il numero di campi dall'intestazione con
-/// `(offset_to_first_record - 32 - 1) / 32`, e per i file Visual `FoxPro` sottrae
-/// prima i 263 byte di backlink. Nessuna delle due sottrazioni e' controllata:
-///
-/// * un `offset_to_first_record` sotto la soglia fa `attempt to subtract with
-///   overflow` dove le `debug_assertions` sono attive -- cioe' sotto il fuzzer
-///   -- e senza di esse produce per wrap un numero di campi assurdo;
-/// * un file dichiarato Visual `FoxPro` con offset sotto i 263 byte incontra un
-///   `panic!("Invalid file")` scritto a mano nella crate.
-///
-/// `read_dbf_layout` faceva gia' entrambi i controlli, con `checked_sub`, ma
-/// **dopo** aver costruito il `Reader`: il panico arrivava prima. L'ordine e'
-/// tutto, ed e' la ragione per cui questa verifica e' una funzione a se' e non
-/// una riga in piu' -- `scripts/check_prevalidazione_decoder.py` pretende che
-/// compaia in ogni funzione che apre un `dbase::Reader`, e prima della
-/// chiamata.
-///
-/// E' la stessa famiglia di `valida_file_ipc` e
-/// `valida_schema_arrow_incorporato`: un decoder esterno che si fida di un
-/// campo del file, e un driver che deve controllarlo prima di consegnarglielo.
-/// Trovato dal target `shp_reader` alla sua prima campagna.
-fn valida_intestazione_dbf(path: &Path, row_limit: Option<u64>) -> Result<()> {
-    let mut file =
-        File::open(path).map_err(|_| err(&PublicMessage::Curated("apertura del DBF fallita")))?;
-    let mut intestazione = [0_u8; DBF_HEADER_SIZE];
-    file.read_exact(&mut intestazione)
-        .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
-
+fn valida_intestazione_aperta(
+    mut file: FileAperto,
+    intestazione: &[u8; DBF_HEADER_SIZE],
+    row_limit: Option<u64>,
+) -> Result<(Vec<[u8; DBF_FIELD_DESCRIPTOR_SIZE]>, usize, Option<u64>)> {
     let dichiarato = usize::from(u16::from_le_bytes([intestazione[8], intestazione[9]]));
     let utile = if DBF_VERSIONI_VISUAL_FOXPRO.contains(&intestazione[0]) {
         dichiarato
@@ -2524,24 +2217,11 @@ fn valida_intestazione_dbf(path: &Path, row_limit: Option<u64>) -> Result<()> {
         dichiarato
     };
     if utile < DBF_HEADER_SIZE + DBF_HEADER_TERMINATOR_SIZE {
-        // Trentatre' byte: l'intestazione piu' il suo terminatore. Sotto questa
-        // soglia non c'e' spazio nemmeno per zero descrittori, e la divisione
-        // che li conta lavora su una sottrazione negativa.
         return Err(err(&PublicMessage::Curated(
             "offset del primo record DBF piu' corto dell'intestazione",
         )));
     }
 
-    // Il terzo punto in cui `dbase` si ferma invece di tornare: dopo i
-    // descrittori pretende il terminatore con un `debug_assert_eq!`. Con le
-    // `debug_assertions` attive -- cioe' sotto il fuzzer -- un byte diverso e'
-    // un panico; senza, l'asserzione sparisce e il file viene letto come se il
-    // terminatore ci fosse. Rifiutarlo qui chiude il panico **e** rende
-    // l'esito lo stesso nelle due configurazioni.
-    //
-    // La posizione si calcola con l'aritmetica di `dbase`, non con la nostra:
-    // la sua divisione tronca, e `read_dbf_layout` invece rifiuta i resti. Qui
-    // interessa sapere che cosa leggera' **lui**.
     let descrittori =
         (utile - DBF_HEADER_SIZE - DBF_HEADER_TERMINATOR_SIZE) / DBF_FIELD_DESCRIPTOR_SIZE;
     let posizione = DBF_HEADER_SIZE + descrittori * DBF_FIELD_DESCRIPTOR_SIZE;
@@ -2558,75 +2238,27 @@ fn valida_intestazione_dbf(path: &Path, row_limit: Option<u64>) -> Result<()> {
 
     let descrittori =
         (utile - DBF_HEADER_SIZE - DBF_HEADER_TERMINATOR_SIZE) / DBF_FIELD_DESCRIPTOR_SIZE;
-    let campi = leggi_campi_da_validare(&mut file, descrittori)?;
+    let (campi, grezzi) = leggi_campi_da_validare(&mut file, descrittori)?;
 
-    // Il passo fra due record e' **calcolato**, non letto: `dbase::File::open`
-    // sovrascrive `size_of_record` dell'header con la somma delle larghezze piu'
-    // il flag di cancellazione, perche' -- dice il suo commento -- certi
-    // produttori non contano quel byte. Leggere qui il valore dichiarato
-    // significherebbe scorrere i record con un passo diverso dal suo, e
-    // guardare i byte sbagliati.
-    //
-    // Che il valore dichiarato sia coerente con quello calcolato lo verifica
-    // `read_dbf_layout`; qui interessa solo dove si trovano i valori.
     let record = DBF_DELETION_FLAG_SIZE + campi.iter().map(|campo| campo.lunghezza).sum::<usize>();
 
-    valida_fine_del_dbf(&file, &intestazione, utile, record)?;
+    valida_fine_del_dbf(&mut file, intestazione, utile, record)?;
 
-    if campi.iter().any(|campo| matches!(campo.tipo, b'D' | b'T')) {
-        // Il costo di questa scansione lo paga solo chi ha campi temporali:
-        // sono gli unici tipi il cui **valore** puo' fermare la crate. Gli
-        // altri si fermano al descrittore -- una stringa che non e' un numero
-        // e' un errore di parsing, e la crate lo restituisce.
-        valida_i_valori_temporali(&mut file, &intestazione, record, &campi, row_limit)?;
-    }
-    Ok(())
+    let physical_limit = if row_limit.is_some()
+        || campi.iter().any(|campo| matches!(campo.tipo, b'D' | b'T'))
+    {
+        let count = valida_i_valori_temporali(&mut file, intestazione, record, &campi, row_limit)?;
+        row_limit.map(|_| count)
+    } else {
+        None
+    };
+    Ok((grezzi, utile, physical_limit))
 }
 
-/// Il byte che chiude un file dBase, quando c'e'.
-///
-/// La specifica lo prevede; non tutti i produttori lo scrivono, e un file che
-/// finisce esattamente sull'ultimo record e' altrettanto valido. Le due
-/// fixture `.dbf` di questo repository lo portano, ed e' **l'unico** byte che
-/// segue i loro record: la coda ammessa e' stata caratterizzata su di loro
-/// prima di fissarla, invece di dedurla dalla specifica.
 const DBF_FINE_FILE: u8 = 0x1A;
 
-/// Oltre i record che l'header dichiara non c'e' niente da leggere.
-///
-/// # Il difetto che chiude
-///
-/// `RecordIterator::next` di `dbase`, davanti a un record **cancellato**, fa
-/// `continue` senza incrementare il proprio contatore: salta il record e ne
-/// legge un altro al suo posto. La finestra di lettura scorre percio' in avanti
-/// di uno per ogni cancellato, e con abbastanza cancellati arriva a leggere
-/// byte che l'header non dichiara come record.
-///
-/// Quei byte nessuno li valida: la prevalidazione dei valori temporali scorre i
-/// record **dichiarati**, ed e' giusto che lo faccia, perche' sono quelli che
-/// il file afferma di contenere. Il risultato e' che un `.dbf` con un record
-/// cancellato e una coda ostile porta `Date::from_str` a una stringa piu' corta
-/// di quattro caratteri, dove `s[0..4]` esce dall'intervallo -- un panico, non
-/// un errore.
-///
-/// E' la seconda meta' del reperto del 2026-09-04, e non si vedeva perche' la
-/// prima bastava a spiegarlo.
-///
-/// # Perche' il conteggio dell'header, e non una scansione piu' larga
-///
-/// Perche' e' il conteggio a essere autorevole. Allargare la prevalidazione ai
-/// record non dichiarati vorrebbe dire validare byte che il file non dichiara
-/// essere record -- e deciderne il numero con la stessa aritmetica sbagliata da
-/// cui nasce il difetto. Qui si afferma il contrario: dopo l'ultimo record
-/// dichiarato **non c'e' un record**, e il file lo deve rispettare.
-///
-/// # Che cosa resta ammesso
-///
-/// La fine esatta, e il solo `0x1A`. Non un byte qualunque: un byte diverso e'
-/// l'inizio di qualcosa, e distinguere «un byte innocuo» da «il primo byte di
-/// un record» non si puo' fare guardandone uno solo.
 fn valida_fine_del_dbf(
-    file: &File,
+    file: &mut FileAperto,
     intestazione: &[u8; DBF_HEADER_SIZE],
     primo_record: usize,
     passo: usize,
@@ -2637,11 +2269,7 @@ fn valida_fine_del_dbf(
         intestazione[6],
         intestazione[7],
     ]));
-    // Aritmetica controllata: `dichiarati` e `passo` vengono dal file, e il
-    // prodotto di due valori dichiarati non ha un tetto che il formato imponga.
-    // Un traboccamento qui produrrebbe una fine piu' vicina del vero, cioe'
-    // rifiuterebbe un file valido -- ma anche questo va detto invece che
-    // subito.
+
     let ultimo_byte = u64::try_from(passo)
         .ok()
         .and_then(|passo| dichiarati.checked_mul(passo))
@@ -2658,8 +2286,6 @@ fn valida_fine_del_dbf(
         .len();
 
     if dimensione <= ultimo_byte {
-        // Piu' corto di quanto dichiari: e' un altro difetto, e lo nomina un
-        // altro controllo. Qui interessa solo cio' che avanza.
         return Ok(());
     }
     let avanzo = dimensione - ultimo_byte;
@@ -2670,7 +2296,7 @@ fn valida_fine_del_dbf(
     }
 
     let mut coda = [0_u8; 1];
-    let mut lettore = file;
+    let lettore = file;
     lettore
         .seek(SeekFrom::Start(ultimo_byte))
         .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
@@ -2685,14 +2311,17 @@ fn valida_fine_del_dbf(
     Ok(())
 }
 
-/// Il poco che serve sapere di un campo per dire se `dbase` ci panichera'.
 struct CampoDaValidare {
     tipo: u8,
     lunghezza: usize,
     scostamento: usize,
 }
 
-fn leggi_campi_da_validare(file: &mut File, quanti: usize) -> Result<Vec<CampoDaValidare>> {
+fn leggi_campi_da_validare(
+    file: &mut FileAperto,
+    quanti: usize,
+) -> Result<(Vec<CampoDaValidare>, Vec<[u8; DBF_FIELD_DESCRIPTOR_SIZE]>)> {
+    let mut descrittori = Vec::with_capacity(quanti);
     file.seek(SeekFrom::Start(SHP_HEADER_SIZE_DBF))
         .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
 
@@ -2702,6 +2331,7 @@ fn leggi_campi_da_validare(file: &mut File, quanti: usize) -> Result<Vec<CampoDa
         let mut grezzo = [0_u8; DBF_FIELD_DESCRIPTOR_SIZE];
         file.read_exact(&mut grezzo)
             .map_err(|_| err(&PublicMessage::Curated("descrittori DBF incompleti")))?;
+        descrittori.push(grezzo);
         let tipo = grezzo[11];
         let lunghezza = usize::from(grezzo[16]);
         if let Some(minima) = lunghezza_minima_del_campo(tipo) {
@@ -2718,16 +2348,16 @@ fn leggi_campi_da_validare(file: &mut File, quanti: usize) -> Result<Vec<CampoDa
         });
         scostamento += lunghezza;
     }
-    Ok(campi)
+    Ok((campi, descrittori))
 }
 
 fn valida_i_valori_temporali(
-    file: &mut File,
+    file: &mut FileAperto,
     intestazione: &[u8; DBF_HEADER_SIZE],
     lunghezza_record: usize,
     campi: &[CampoDaValidare],
     row_limit: Option<u64>,
-) -> Result<()> {
+) -> Result<u64> {
     let primo = u64::from(u16::from_le_bytes([intestazione[8], intestazione[9]]));
     let quanti = u32::from_le_bytes([
         intestazione[4],
@@ -2736,9 +2366,7 @@ fn valida_i_valori_temporali(
         intestazione[7],
     ]);
     if lunghezza_record == 0 {
-        // Nessun byte per record: non c'e' nessun valore da leggere, e la
-        // divisione che seguirebbe non avrebbe senso.
-        return Ok(());
+        return Ok(0);
     }
     file.seek(SeekFrom::Start(primo))
         .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
@@ -2746,39 +2374,19 @@ fn valida_i_valori_temporali(
     let mut lettore = BufReader::new(file);
     let mut record = vec![0_u8; lunghezza_record];
     let mut active = 0_u64;
+    let mut count = 0_u64;
     for _ in 0..quanti {
         if row_limit.is_some_and(|n| active >= n) {
             break;
         }
         if lettore.read_exact(&mut record).is_err() {
-            // Il file finisce prima dei record dichiarati: e' un errore che la
-            // crate restituisce leggendo, non un panico. Non tocca a questa
-            // verifica trasformarlo in un rifiuto diverso.
-            return Ok(());
+            return Ok(count);
         }
+        count += 1;
         if record[0] != b'*' {
             active += 1;
         }
-        // I record cancellati **non** si saltano.
-        //
-        // Qui c'era un `continue`, e sopra il perche': «un record cancellato non
-        // viene letto, `dbase` salta i suoi byte senza decodificarne un solo
-        // campo». Non e' vero, e non era mai stato verificato. La fuzz smoke ha
-        // trovato un `.dbf` il cui unico record e' marcato `*` e il cui campo `D`
-        // fa panicare `Date::from_str` -- `end byte index 4 is out of bounds for
-        // string of length 1` -- attraversando l'apertura del driver e il
-        // drenaggio, cioe' la strada vera e non un ramo del fuzzing.
-        //
-        // Il resto di quel commento cadeva con la premessa: temeva che validare
-        // i cancellati facesse fallire un dataset «che oggi si legge». Un
-        // dataset con una data malformata in una riga cancellata oggi non si
-        // legge -- panica -- e un rifiuto tipizzato al posto di un panico e' cio'
-        // che questa funzione esiste per dare.
-        //
-        // Resta vero che il lettore fisico del driver riconosce il marcatore e
-        // non consegna la riga. Riconoscerlo **dopo** averne decodificato i campi
-        // e' un'altra cosa dal non leggerli, ed e' la distinzione che il commento
-        // precedente aveva perso.
+
         for temporale in campi
             .iter()
             .filter(|campo| matches!(campo.tipo, b'D' | b'T'))
@@ -2799,124 +2407,70 @@ fn valida_i_valori_temporali(
             }
         }
     }
-    Ok(())
+    Ok(count)
 }
 
-/// I due conteggi di descrittori devono coincidere prima di leggerli.
-///
-/// Uno viene dalla nostra aritmetica sull'header, l'altro da quanti campi
-/// `dbase` ha decodificato. Non e' un controllo ridondante: `leggi_descrittori_dbf`
-/// scorre **un descrittore per nome decodificato**, quindi se i due numeri
-/// divergessero il lettore si fermerebbe a meta' dei trentadue byte di un
-/// descrittore, e il controllo sul terminatore che segue leggerebbe un byte
-/// qualunque. Il rifiuto qui tiene allineate le due letture prima che si
-/// disallineino.
-///
-/// Estratta dal chiamante perche' la divergenza non e' producibile da un file:
-/// dipende da come `dbase` interpreta l'header, cioe' da un contratto con la
-/// dipendenza e non da un input. Qui i due conteggi sono argomenti, e la logica
-/// del rifiuto si prova senza doverla far accadere.
-///
-/// # Errors
-///
-/// [`PlenoraIoError`] se i due conteggi non coincidono. Il numero che esce e'
-/// quello **decodificato**, che e' nostro; quello dell'header viene dal file.
-fn descrittori_concordi(dichiarati: usize, decodificati: usize) -> Result<()> {
-    if dichiarati == decodificati {
-        return Ok(());
-    }
-    Err(err(&PublicMessage::CuratedWith(
-        "numero di descrittori DBF incoerente con l'header, descrittori decodificati",
-        NumeroStrutturale::Conteggio(driver_common::saturating_u64(decodificati)),
-    )))
-}
-
-fn read_dbf_layout(
-    shp_path: &Path,
+fn read_dbf_layout_aperto(
+    file: FileAperto,
+    header: &[u8; DBF_HEADER_SIZE],
+    encoding: Result<dbf_fidelity::TextEncoding>,
     row_limit: Option<u64>,
-    scelta: Option<&str>,
-) -> Result<DbfLayout> {
-    let path = plenora_io_core::dataset_files::companion(shp_path, "dbf")?;
-    valida_intestazione_dbf(&path, row_limit)?;
-    let encoding = dbf_fidelity::TextEncoding::from_path(&path, scelta)?;
-    let decoded_names = dbf_fidelity::reader(&path)
-        .map_err(|_| err(&PublicMessage::Curated("apertura dello schema DBF fallita")))?
-        .fields()
+) -> Result<(DbfLayout, Option<u64>)> {
+    let (descrittori, descriptor_end, physical_limit) =
+        valida_intestazione_aperta(file, header, row_limit)?;
+    let encoding = encoding?;
+    let decoded_names = descrittori
         .iter()
-        .map(|field| field.name().to_owned())
+        .map(|d| {
+            let end = d[..11].iter().position(|b| *b == 0).unwrap_or(11);
+            String::from_utf8_lossy(&d[..end]).into_owned()
+        })
         .collect::<Vec<_>>();
-    let mut reader = BufReader::new(
-        File::open(&path).map_err(|_| err(&PublicMessage::Curated("apertura del DBF fallita")))?,
-    );
-    let mut header = [0_u8; DBF_HEADER_SIZE];
-    reader
-        .read_exact(&mut header)
-        .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
+    let mut reader = std::io::Cursor::new(descrittori.as_flattened());
     let record_count = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     let header_length = usize::from(u16::from_le_bytes([header[8], header[9]]));
     let declared_record_length = usize::from(u16::from_le_bytes([header[10], header[11]]));
     let descriptor_end = if header[0] == DBF_VISUAL_FOXPRO_VERSION {
-        header_length
-            .checked_sub(DBF_VISUAL_FOXPRO_BACKLINK_SIZE)
-            .ok_or_else(|| {
-                err(&PublicMessage::Curated(
-                    "header Visual FoxPro piu' corto del backlink",
-                ))
-            })?
+        descriptor_end
     } else {
         header_length
     };
-    let descriptor_bytes = descriptor_end
-        .checked_sub(DBF_HEADER_SIZE + DBF_HEADER_TERMINATOR_SIZE)
-        .ok_or_else(|| err(&PublicMessage::Curated("lunghezza header DBF non valida")))?;
-    if descriptor_bytes % DBF_FIELD_DESCRIPTOR_SIZE != 0 {
+    let descriptor_bytes = descriptor_end - DBF_HEADER_SIZE - DBF_HEADER_TERMINATOR_SIZE;
+    if !descriptor_bytes.is_multiple_of(DBF_FIELD_DESCRIPTOR_SIZE) {
         return Err(err(&PublicMessage::Curated(
             "lunghezza descrittori DBF non valida",
         )));
     }
-
     let field_count = descriptor_bytes / DBF_FIELD_DESCRIPTOR_SIZE;
-    descrittori_concordi(field_count, decoded_names.len())?;
     let (mut fields, offset, exact_integer_count) =
         leggi_descrittori_dbf(&mut reader, decoded_names, field_count)?;
-    dbf_fidelity::restore_names(&path, &mut fields, encoding)?;
-    let mut terminator = [0_u8; 1];
-    reader.read_exact(&mut terminator).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "terminatore dell'header DBF mancante",
-        ))
-    })?;
-    if terminator[0] != DBF_HEADER_TERMINATOR {
-        return Err(err(&PublicMessage::Curated(
-            "terminatore header DBF non valido",
-        )));
-    }
+    dbf_fidelity::restore_names(&descrittori, &mut fields, encoding)?;
     if declared_record_length != offset && declared_record_length.checked_add(1) != Some(offset) {
-        // La lunghezza dichiarata viene dal file; quella richiesta dai campi
-        // la calcoliamo noi.
         return Err(err(&PublicMessage::CuratedWith(
             "lunghezza di record DBF dichiarata incoerente con i campi, byte richiesti",
             NumeroStrutturale::Conteggio(driver_common::saturating_u64(offset)),
         )));
     }
-    Ok(DbfLayout {
-        encoding,
-        header_length,
-        // `dbase` adotta la lunghezza calcolata quando un produttore omette il
-        // deletion flag dalla lunghezza dichiarata; il lettore raw deve restare
-        // allineato allo stesso comportamento.
-        record_length: offset,
-        record_count,
-        fields,
-        exact_integer_count,
-    })
+    Ok((
+        DbfLayout {
+            encoding,
+            header_length,
+
+            record_length: offset,
+            record_count,
+            fields,
+            exact_integer_count,
+        },
+        physical_limit,
+    ))
 }
 
 struct DbfExactIntegerRows {
-    reader: BufReader<File>,
+    reader: BufReader<FileAperto>,
     layout: DbfLayout,
     records_read: u32,
     buffer: Vec<u8>,
+    raw_values: Vec<Option<FieldValue>>,
 }
 
 enum DbfPhysicalRow {
@@ -2929,11 +2483,8 @@ enum DbfPhysicalRow {
 }
 
 impl DbfExactIntegerRows {
-    fn open(shp_path: &Path, layout: &DbfLayout) -> Result<Self> {
-        let mut reader = BufReader::new(
-            File::open(plenora_io_core::dataset_files::companion(shp_path, "dbf")?)
-                .map_err(|_| err(&PublicMessage::Curated("apertura del DBF fallita")))?,
-        );
+    fn from_file(file: FileAperto, layout: &DbfLayout) -> Result<Self> {
+        let mut reader = BufReader::new(file);
         reader
             .seek(SeekFrom::Start(layout.header_length as u64))
             .map_err(|_| {
@@ -2946,6 +2497,7 @@ impl DbfExactIntegerRows {
             layout: layout.clone(),
             records_read: 0,
             buffer: vec![0_u8; layout.record_length],
+            raw_values: Vec::new(),
         })
     }
 
@@ -2964,7 +2516,6 @@ impl DbfExactIntegerRows {
             DBF_RECORD_CANCELLATO => return Ok(Some(DbfPhysicalRow::Deleted)),
             b' ' => {}
             _ => {
-                // Il byte non esce: e' letto dal payload.
                 return Err(err(&PublicMessage::Curated(
                     "marcatore di record DBF non valido",
                 )));
@@ -3421,38 +2972,12 @@ fn shape_type_label(shape_type: Option<&str>) -> &str {
 /// soltanto, M e' opzionale record per record e richiede una scansione; i
 /// comuni percorsi XY/M non devono decodificare tutte le geometrie durante
 /// l'apertura per poi decodificarle di nuovo durante la lettura.
-fn open_shapes(path: &Path, row_limit: Option<u64>) -> Result<ShapeReader<BufReader<File>>> {
-    valida_struttura_shp(path, row_limit)?;
-    let source = BufReader::new(File::open(path)?);
-    let index = plenora_io_core::dataset_files::resolve_exact(
-        &plenora_io_core::dataset_files::companion(path, "shx")?,
-    )?;
-    let result = match index {
-        Some(index) => ShapeReader::with_shx(source, BufReader::new(File::open(index)?)),
-        None => ShapeReader::new(source),
-    };
-    result.map_err(|_| {
-        err(&PublicMessage::Curated(
-            "geometrie o indice Shapefile non leggibili",
-        ))
-    })
-}
-
-fn infer_geometry_info(
-    path: &Path,
-    dbf_record_count: u32,
+fn infer_geometria_aperta(
+    aperto: &ShapefileAperto,
     row_limit: Option<u64>,
 ) -> Result<ShpGeometryInfo> {
-    let mut reader = open_shapes(path, row_limit)?;
+    let mut reader = aperto.shapes()?;
     let native_type = reader.header().shape_type;
-    if let Ok(shape_count) = reader.shape_count() {
-        if shape_count != dbf_record_count as usize {
-            // Entrambi i conteggi vengono dal file: resta la condizione.
-            return Err(err(&PublicMessage::Curated(
-                "numero di geometrie diverso dal numero di record DBF",
-            )));
-        }
-    }
     let (shape_type, geometry_types) = header_geometry(native_type)?;
     let mut z_has_measure = false;
     if native_type.has_z() {
@@ -3484,37 +3009,13 @@ fn infer_geometry_info(
     })
 }
 
-/// Pass 1: nomi campo, tipo DBF e contratto geometrico nativo, a RAM O(ncol).
-// Passata unica sul DBF: layout, accumulatori di tipo, righe cancellate e
-// verifica di precisione condividono lo stesso scorrimento dei record. Spezzarla
-// significherebbe rileggere il file e perdere la garanzia O(ncol).
+/// Inferisce nomi, tipi e contratto geometrico dai file gia' validati, a RAM O(ncol).
 #[allow(clippy::too_many_lines)]
-fn infer_shp_schema(
-    path: &Path,
-    row_limit: Option<u64>,
-    scelta: Option<&str>,
-) -> Result<ShpInference> {
-    let dbf_layout = read_dbf_layout(path, row_limit, scelta)?;
-    let mut exact_rows = DbfExactIntegerRows::open(path, &dbf_layout)?;
-    let geometry_info = infer_geometry_info(
-        path,
-        dbf_layout.record_count,
-        physical_prefix(path, row_limit, scelta)?,
-    )?;
-    // `read_dbf_layout` ha gia' validato lo stesso file poche righe sopra, e la
-    // ripetizione e' voluta: la garanzia deve valere per **questa** apertura,
-    // non per una che le sta accanto oggi.
-    //
-    // Il costo non e' sempre lo stesso: trentadue byte piu' i descrittori quando
-    // non ci sono campi temporali, una scansione dei record quando ce ne sono --
-    // perche' li' il valore, non il descrittore, e' cio' che puo' fermare il
-    // lettore.
-    valida_intestazione_dbf(
-        &plenora_io_core::dataset_files::companion(path, "dbf")?,
-        row_limit,
-    )?;
-    let mut reader = dbf_fidelity::reader(&plenora_io_core::dataset_files::companion(path, "dbf")?)
-        .map_err(|_| err(&PublicMessage::Curated("apertura del DBF fallita")))?;
+fn infer_schema_aperto(aperto: &ShapefileAperto, row_limit: Option<u64>) -> Result<ShpInference> {
+    let dbf_layout = aperto.layout().clone();
+    let mut exact_rows = aperto.exact_rows()?;
+    let geometry_info = infer_geometria_aperta(aperto, aperto.physical_limit())?;
+    let mut reader = aperto.records()?;
     let mut accs: HashMap<String, TypeAccumulator> = dbf_layout
         .fields
         .iter()
@@ -3624,8 +3125,8 @@ fn infer_shp_schema(
     })
 }
 
-struct ShpParserInput {
-    path: PathBuf,
+struct ParserAperto {
+    aperto: ShapefileAperto,
     schema: SchemaRef,
     cols: Vec<ShpColumn>,
     dbf_layout: DbfLayout,
@@ -3641,14 +3142,11 @@ struct ShpParserInput {
     cancellation: plenora_io_model::CancellationToken,
 }
 
-/// Pass 2: thread che scorre i record e produce batch da `batch_size` righe.
-// Corpo unico del thread di parsing: lo stato del ciclo (reader shp, reader
-// dbf, builder, diagnostica, scope) e' condiviso da tutte le fasi e spezzarlo
-// richiederebbe di esporre quello stato in strutture ausiliarie.
+/// Produce batch in un thread usando i file gia' aperti e validati.
 #[allow(clippy::too_many_lines)]
-fn spawn_parser(input: ShpParserInput) -> Result<Box<dyn LayerReader>> {
-    let ShpParserInput {
-        path,
+fn spawn_parser_aperto(input: ParserAperto) -> Result<Box<dyn LayerReader>> {
+    let ParserAperto {
+        aperto,
         schema,
         cols,
         dbf_layout,
@@ -3663,40 +3161,17 @@ fn spawn_parser(input: ShpParserInput) -> Result<Box<dyn LayerReader>> {
         scope,
         cancellation,
     } = input;
-    // Le validazioni stanno **fuori** dalla chiusura, e prima che il thread
-    // parta: un file che farebbe panicare `shapefile` o `dbase` viene rifiutato
-    // dal chiamante come errore tipizzato, invece che dentro un thread appena
-    // creato -- dove il panico diventa un abort che nessun `catch_unwind` vede.
-    let physical_limit = physical_prefix(
-        &path,
-        match scope {
-            ReadScope::Complete => None,
-            ReadScope::AcceptedRows(n) => Some(n),
-        },
-        // La codifica gia' decisa all'apertura, per nome: la stessa scelta,
-        // non una nuova lettura del `.cpg`.
-        dbf_layout.encoding.nome(),
-    )?;
-    valida_struttura_shp(&path, physical_limit)?;
-    valida_intestazione_dbf(
-        &plenora_io_core::dataset_files::companion(&path, "dbf")?,
-        match scope {
-            ReadScope::Complete => None,
-            ReadScope::AcceptedRows(n) => Some(n),
-        },
-    )?;
     let reader = spawn_batch_reader(DESCRIPTOR.id(), layer, 2, move |emitter: BatchEmitter| {
         if scope == ReadScope::AcceptedRows(0) {
             return Ok(());
         }
-        let mut shape_reader = open_shapes(&path, physical_limit)
+        let mut shape_reader = aperto
+            .shapes()
             .map_err(|_| err(&PublicMessage::Curated("shapefile non valido")))?;
-        let mut dbf_reader =
-            dbf_fidelity::reader(&plenora_io_core::dataset_files::companion(&path, "dbf")?)
-                .map_err(|_| err(&PublicMessage::Curated("apertura del DBF fallita")))?;
+        let mut dbf_reader = aperto.records()?;
         let mut shapes = shape_reader.iter_shapes();
         let mut records = dbf_reader.iter_records();
-        let mut exact_rows = DbfExactIntegerRows::open(&path, &dbf_layout)?;
+        let mut exact_rows = aperto.exact_rows()?;
         let mut geom = include_geometry.then(BinaryBuilder::new);
         let mut builders: Vec<InferredColumnBuilder> = cols
             .iter()
@@ -4209,21 +3684,7 @@ pub fn __fuzz_leggi_bundle(dati: &[u8], opts: ReadOptions) -> Result<usize> {
 #[cfg(test)]
 mod tests;
 
-/// Map the active row prefix to physical records, without decoding cell values.
-fn physical_prefix(path: &Path, limit: Option<u64>, scelta: Option<&str>) -> Result<Option<u64>> {
-    let Some(limit) = limit else {
-        return Ok(None);
-    };
-    let layout = read_dbf_layout(path, Some(limit), scelta)?;
-    let mut rows = DbfExactIntegerRows::open(path, &layout)?;
-    let mut active = 0_u64;
-    while active < limit {
-        let Some(row) = rows.next_physical(None)? else {
-            break;
-        };
-        if matches!(row, DbfPhysicalRow::Active { .. }) {
-            active += 1;
-        }
-    }
-    Ok(Some(u64::from(rows.records_read)))
-}
+#[cfg(test)]
+mod adattatori_test;
+#[cfg(test)]
+use adattatori_test::*;

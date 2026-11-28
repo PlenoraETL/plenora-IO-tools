@@ -2,6 +2,38 @@
 
 ## 10.1.0 - non rilasciata
 
+### Semplificazione 1: Shapefile aperto e validato
+
+- Il preflight consegna al driver gli header e gli handle: una sola apertura
+  per SHP, SHX, DBF, PRJ e CPG, al massimo cinque per inspect. Inferenza,
+  proposte CRS/codifica e streaming riusano gli stessi handle. I cursori
+  indipendenti consentono la lettura DBF nativa e dei numeri esatti senza
+  riaprire il percorso o caricare il dataset intero in memoria.
+- Catena geometrica e indice SHX sono verificati insieme; header e descrittori
+  DBF sono conservati, e il conteggio del prefisso fisico condivide la scansione
+  dei valori temporali. I valori raw decodificati sono riusati per la stessa
+  riga. Le precedenze diagnostiche, i messaggi e il quartetto restano invariati.
+  Una lettura che estende il prefisso ispezionato valida il nuovo ambito sugli
+  stessi handle prima di costruire i decoder.
+- `check_prevalidazione_decoder.py` passa, per Shapefile/DBF, dalla presenza
+  di chiamate locali alla garanzia strutturale: solo i metodi del newtype
+  `ShapefileAperto`, nel modulo privato `aperto`, costruiscono i decoder.
+  Il gate rifiuta costruttori esterni, alias e stato pubblicamente costruibile;
+  le sonde negative sono aggiornate. Le prove preesistenti del driver sono
+  invariate, con adattatori compilati soltanto sotto `cfg(test)`. Il registro
+  test-layout passa da 67 a 73 elementi condizionali per questi adattatori e
+  per il contatore, con motivazione generata dallo script.
+- Aggiunte due prove con contatore delle aperture; eliminati controlli ripetuti
+  e commenti storici dal percorso di lettura. Nessuna modifica al registro del
+  quartetto: i siti rimasti costruiscono gli stessi errori tipizzati. Il
+  registro dei fallback e' rigenerato (Shapefile 17 -> 16): eliminati due
+  ripieghi di conversione del limite SHX; il parsing diretto dei nomi conserva
+  la regola del terminatore implicito a 11 byte.
+- Il wrapper di test `spawn_parser` dichiara `cfg(test)` anche sul singolo
+  elemento per gli inventari AST che scandiscono i file separatamente.
+  Riallineata con `code_size.py --aggiorna` la misura globale a 67856 righe;
+  il tetto di 67000 resta invariato e ancora superato.
+
 ### Processo: qualifica e rilascio snelli
 
 - `scripts/qualifica.py --rigenera` e `--solo-verifica`: stessi gate locali e CI,

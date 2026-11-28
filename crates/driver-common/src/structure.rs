@@ -287,26 +287,48 @@ fn dxf(path: &SourceData, opts: &ReadOptions) -> Result<()> {
 }
 fn shp_header(path: &Path) -> Result<()> {
     let (h, length) = header::<100>(path, "shp")?;
+    shapefile_header(&h, length)
+}
+
+/// Verifica i byte dell'header gia' letti dal driver.
+/// # Errors
+/// Contenuto Shapefile non valido.
+pub fn shapefile_header(h: &[u8; 100], length: u64) -> Result<()> {
     let words = u32::from_be_bytes([h[24], h[25], h[26], h[27]]);
     require(
         h[..4] == [0, 0, 0x27, 0x0a] && le32(&h[28..]) == 1000 && u64::from(words) * 2 == length,
         "shp",
     )
 }
-fn shapefile(path: &Path) -> Result<()> {
-    use plenora_io_core::dataset_files::{companion, required, resolve, resolve_exact};
-    let main = if path.is_dir() {
+/// Risolve il membro principale di un file o contenitore Shapefile.
+/// # Errors
+/// Errori di risoluzione del filesystem o membro principale assente.
+pub fn shapefile_main(path: &Path) -> Result<PathBuf> {
+    use plenora_io_core::dataset_files::resolve;
+    Ok(if path.is_dir() {
         resolve(&path.join("data.shp"))?
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
     } else {
         path.to_owned()
-    };
+    })
+}
+
+fn shapefile(path: &Path) -> Result<()> {
+    use plenora_io_core::dataset_files::{companion, required, resolve_exact};
+    let main = shapefile_main(path)?;
     shp_header(&main)?;
     if let Some(index) = resolve_exact(&companion(&main, "shx")?)? {
         shp_header(&index)?;
     }
     let dbf = required(&companion(&main, "dbf")?)?;
     let (h, length) = header::<32>(&dbf, "shp")?;
+    shapefile_dbf_header(&h, length)
+}
+
+/// Verifica lunghezze e conteggio dall'header DBF gia' letto.
+/// # Errors
+/// Contenuto Shapefile non valido.
+pub fn shapefile_dbf_header(h: &[u8; 32], length: u64) -> Result<()> {
     let start = u64::from(u16::from_le_bytes([h[8], h[9]]));
     let record = u64::from(u16::from_le_bytes([h[10], h[11]]));
     require(

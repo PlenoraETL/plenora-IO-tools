@@ -26,6 +26,9 @@ stessa funzione, **prima** della chiamata. Due proprieta', ed entrambe servono:
   decoder. Senza questa, spostare la chiamata altrove aggirerebbe il gate
   restando verde.
 
+Per Shapefile il modulo privato `aperto` costruisce i decoder soltanto nei
+metodi del newtype validato; il gate controlla anche alias e campi privati.
+
 L'ordine conta ed e' verificato: prevalidare *dopo* aver costruito il reader
 non serve a niente, perche' il panico avviene durante la costruzione.
 """
@@ -87,43 +90,7 @@ SORVEGLIATI = (
         "totale del chunk: senza prevalidazione l'esito e' un abort del "
         "processo, che nessun catch_unwind vede (FZ-0.2)",
     ),
-    Sorvegliato(
-        "ShapeReader::from_path",
-        "valida_struttura_shp",
-        ("crates/driver-shp/src/lib.rs",),
-        "`shapefile` raddoppia dentro un `i32` le lunghezze dichiarate "
-        "nell'header e gli scostamenti dell'indice, e prenota un vettore grande "
-        "quanto il conteggio di punti di un record senza legarlo alla "
-        "dimensione del record: su un file ostile l'esito e' un panico o "
-        "un'allocazione che il processo non sopravvive",
-        presenza_richiesta=False,
-    ),
-    Sorvegliato(
-        "ShapeReader::with_shx",
-        "valida_struttura_shp",
-        ("crates/driver-shp/src/lib.rs",),
-        "geometrie e indice risolti devono essere validati prima del decoder",
-    ),
-    Sorvegliato(
-        "ShapeReader::new",
-        "valida_struttura_shp",
-        ("crates/driver-shp/src/lib.rs",),
-        "il percorso senza indice deve validare la catena dei record",
-    ),
-    Sorvegliato(
-        "dbase::Reader::from_path",
-        "valida_intestazione_dbf",
-        ("crates/driver-shp/src/lib.rs",),
-        "`dbase::File::open` ricava il numero di campi con una sottrazione non "
-        "controllata sull'offset del primo record, e per i file dichiarati "
-        "Visual FoxPro ne fa una seconda sui 263 byte di backlink; sotto la "
-        "soglia la prima e' un `attempt to subtract with overflow` e la seconda "
-        "un `panic!(\"Invalid file\")` scritto a mano. Trovato dal target "
-        "`shp_reader` alla sua prima campagna",
-        # PR #81 legge ora nomi e valori dai byte DBF validati: il vecchio
-        # decoder puo' essere assente, ma una reintroduzione resta sorvegliata.
-        presenza_richiesta=False,
-    ),
+
 )
 
 # Le crate che possono legittimamente nominare i decoder sorvegliati. Un uso
@@ -132,10 +99,6 @@ CRATE_AMMESSE = {
     "FileReader::try_new": ("crates/driver-ipc",),
     "ParquetRecordBatchReaderBuilder::try_new": ("crates/driver-geoparquet",),
     "SerializedPageReader::new": ("crates/driver-geoparquet",),
-    "ShapeReader::from_path": ("crates/driver-shp",),
-    "ShapeReader::with_shx": ("crates/driver-shp",),
-    "ShapeReader::new": ("crates/driver-shp",),
-    "dbase::Reader::from_path": ("crates/driver-shp",),
 }
 
 INIZIO_FUNZIONE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
@@ -175,7 +138,13 @@ def righe_di_test(testo: str) -> set[int]:
             # Salta fino alla graffa di apertura, poi conta fino alla chiusura.
             apertura = numero
             while apertura < len(righe) and "{" not in righe[apertura]:
+                if righe[apertura].rstrip().endswith(";"):
+                    dentro.update(range(numero, apertura + 1))
+                    break
                 apertura += 1
+            if apertura < len(righe) and "{" not in righe[apertura]:
+                numero = apertura + 1
+                continue
             if apertura >= len(righe):
                 break
             profondita = 0
@@ -220,9 +189,107 @@ def funzioni(testo: str) -> list[tuple[str, int, int]]:
     return risultato
 
 
+MODULO_SHP = "crates/driver-shp/src/aperto.rs"
+
+
+def codice_rust(testo: str) -> str:
+    """Elimina commenti e stringhe conservando posizioni e righe."""
+    from check_errori_redatti import spoglia
+    return spoglia(testo)
+
+
+def blocco(testo: str, apertura: int) -> tuple[int, int]:
+    inizio = testo.index("{", apertura)
+    profondita = 1
+    fine = inizio + 1
+    while fine < len(testo) and profondita:
+        profondita += (testo[fine] == "{") - (testo[fine] == "}")
+        fine += 1
+    return inizio, fine
+
+
+def verifica_shapefile(radice: Path) -> list[str]:
+    """Il newtype privato e' l'unico proprietario dei costruttori SHP/DBF."""
+    errori = []
+    modulo = radice / MODULO_SHP
+    if not modulo.is_file():
+        return [f"{MODULO_SHP}: manca il confine dei decoder Shapefile"]
+    testo = modulo.read_text(encoding="utf-8")
+    codice = codice_rust(testo)
+    lib = radice / "crates/driver-shp/src/lib.rs"
+    if not lib.is_file() or not re.search(r"(?m)^mod aperto;", codice_rust(lib.read_text(encoding="utf-8"))):
+        errori.append("Shapefile: aperto deve essere un modulo privato")
+    struttura = re.search(r"\bstruct ShapefileAperto\s*\{", codice)
+    implementazione = re.search(r"\bimpl ShapefileAperto\s*\{", codice)
+    if not struttura or not implementazione:
+        return errori + ["Shapefile: manca il newtype validato o la sua implementazione"]
+    inizio, fine = blocco(codice, struttura.start())
+    if re.search(r"\bpub\b", codice[inizio:fine]):
+        errori.append("ShapefileAperto: lo stato validato deve avere campi privati")
+    impl_inizio, impl_fine = blocco(codice, implementazione.start())
+    funzioni_modulo = funzioni(testo)
+    trovati = set()
+    # Include qualificazioni e import con alias: un alias non sposta il confine.
+    for sorgente in sorted((radice / "crates").rglob("*.rs")):
+        relativo = sorgente.relative_to(radice).as_posix()
+        if perimetro.e_codice_di_prova(sorgente) or e_un_file_di_prova(relativo):
+            continue
+        originale = sorgente.read_text(encoding="utf-8")
+        sorg = codice_rust(originale)
+        solo_test = righe_di_test(originale)
+        for tipo, alias in re.findall(r"\b(ShapeReader|ReaderBuilder|Reader)\s+as\s+(\w+)", sorg):
+            sorg = re.sub(r"\b" + re.escape(alias) + r"\s*::", tipo + "::", sorg)
+        for alias, tipo in re.findall(r"\btype\s+(\w+)\s*=\s*(?:shapefile\s*::\s*)?(?:dbase\s*::\s*)?(ShapeReader|ReaderBuilder|Reader)\b", sorg):
+            sorg = re.sub(r"\b" + re.escape(alias) + r"\s*::", tipo + "::", sorg)
+        pattern = r"(?:(?:shapefile\s*::\s*)?ShapeReader|(?:shapefile\s*::\s*)?dbase\s*::\s*(?:Reader|ReaderBuilder)|\bReaderBuilder|shapefile\s*::\s*Reader)(?:::<[^;(){}]*>)?\s*::\s*(new|with_shx|from_path|default)\b"
+        # Un Reader importato da dbase (anche con alias) e' anch'esso un decoder DBF.
+        if re.search(r"(?:dbase|shapefile).*?\bReader\b", sorg):
+            pattern += r"|\bReader(?:::<[^;(){}]*>)?\s*::\s*(?:new|from_path)\b"
+        for chiamata in re.finditer(pattern, sorg):
+            numero = sorg[:chiamata.start()].count("\n")
+            if numero in solo_test:
+                continue
+            nome = chiamata.group()
+            if relativo != MODULO_SHP:
+                errori.append(f"{relativo}:{numero + 1}: {nome} fuori dal modulo validato, senza garanzia strutturale")
+                continue
+            if "from_path" in nome:
+                errori.append(f"{MODULO_SHP}:{numero + 1}: {nome} riapre un percorso invece di usare gli handle validati")
+            # Le sostituzioni degli alias possono cambiare gli offset, non le righe.
+            riga_inizio_impl = codice[:impl_inizio].count("\n")
+            riga_fine_impl = codice[:impl_fine].count("\n")
+            contenitore = next((f for f in funzioni_modulo if f[1] <= numero < f[2]), None)
+            metodo = contenitore[0] if contenitore else ""
+            atteso = "shapes" if "ShapeReader" in nome else "records"
+            if not (riga_inizio_impl <= numero <= riga_fine_impl and metodo == atteso):
+                errori.append(f"{MODULO_SHP}:{numero + 1}: {nome} deve stare nel metodo {atteso} del newtype validato")
+            else:
+                firma = "\n".join(testo.splitlines()[contenitore[1]:numero + 1])
+                if "&self" not in firma:
+                    errori.append(f"{MODULO_SHP}: {metodo} deve ricevere lo stato validato")
+                trovati.add(atteso)
+    for metodo, inizio, fine in funzioni_modulo:
+        if metodo in {"shapes", "records"} and re.search(r"\.\s*open\s*\(", "\n".join(codice.splitlines()[inizio:fine])):
+            errori.append(f"{MODULO_SHP}: {metodo} riapre un percorso nel decoder")
+    if trovati != {"shapes", "records"}:
+        errori.append("Shapefile: i due punti di costruzione shapes/records devono essere presenti")
+    # Solo valida puo' produrre lo stato, dopo entrambe le verifiche.
+    for costruzione in re.finditer(r"\bShapefileAperto\s*\{", codice):
+        if costruzione.start() == struttura.start() + len("struct ") or codice[max(0, costruzione.start()-5):costruzione.start()] == "impl ":
+            continue
+        numero = codice[:costruzione.start()].count("\n")
+        if numero in righe_di_test(testo):
+            continue
+        contenitore = next((f for f in funzioni_modulo if f[1] <= numero < f[2]), None)
+        prima = "\n".join(codice.splitlines()[contenitore[1]:numero]) if contenitore else ""
+        if not contenitore or contenitore[0] != "valida" or not all(nome in prima for nome in ("valida_struttura_aperta", "read_dbf_layout_aperto")):
+            errori.append("ShapefileAperto: costruzione senza validazione completa in Sorgenti::valida")
+    return errori
+
+
 def verifica(radice: Path) -> list[str]:
     """Restituisce l'elenco delle violazioni; vuoto se ogni percorso prevalida."""
-    errori: list[str] = []
+    errori: list[str] = verifica_shapefile(radice)
     esclusi_di_test = 0
 
     for sorvegliato in SORVEGLIATI:
@@ -336,6 +403,7 @@ def main() -> int:
         + ", ".join(
             f"{s.costruttore} preceduto da {s.prevalidazione}" for s in SORVEGLIATI
         )
+        + "; Shapefile/DBF confinati al newtype privato validato"
         + f"; {esclusi} costruzioni escluse perche' in codice di test"
     )
     return 0

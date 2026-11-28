@@ -1,13 +1,14 @@
 //! Confine raw DBF: la decodifica permissiva interna di dbase non e' mai
 //! l'autorita' per nomi, Character o numeri ASCII. Tutti sono verificati e
 //! ricostruiti dai byte, prima dell'inferenza e prima di emettere una riga.
-use super::{err, DbfExactIntegerRows, DbfFieldLayout};
+use super::{err, DbfExactIntegerRows, DbfFieldLayout, FileAperto};
 use plenora_io_model::error_table::Situation;
 use plenora_io_model::proposte::{PropostaCodifica, RagioneCodifica};
 use plenora_io_model::{PlenoraIoError, PublicMessage, Result};
 use shapefile::dbase::{FieldValue, Record};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -67,7 +68,11 @@ impl TextEncoding {
     /// coordinate giuste in un posto sbagliato, in silenzio, mentre una
     /// codifica sbagliata produce testo visibilmente sbagliato, e la scelta
     /// nasce proprio dall'aver visto che il `.cpg` o l'LDID lo producono.
-    pub(super) fn from_path(path: &Path, scelta: Option<&str>) -> Result<Self> {
+    pub(super) fn from_header(
+        path: &Path,
+        header: &[u8; 32],
+        scelta: Option<&str>,
+    ) -> Result<Self> {
         if let Some(nome) = scelta {
             return Self::da_nome(nome).ok_or_else(|| {
                 Situation::InvalidConfiguration.error_with(&PublicMessage::Curated(
@@ -75,12 +80,9 @@ impl TextEncoding {
                 ))
             });
         }
-        let mut header = [0; 32];
-        File::open(path)
-            .map_err(|_| codepage_error())?
-            .read_exact(&mut header)
-            .map_err(|_| codepage_error())?;
-        let cpg = match File::open(plenora_io_core::dataset_files::companion(path, "cpg")?) {
+        let cpg = match super::aperto::apri_file(&plenora_io_core::dataset_files::companion(
+            path, "cpg",
+        )?) {
             Ok(file) => {
                 let mut bytes = Vec::new();
                 file.take(129)
@@ -223,8 +225,12 @@ pub fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
 /// # Errors
 ///
 /// [`codepage_error`] se l'header o i descrittori non si leggono.
-pub fn candidati_codifica(path: &Path, row_limit: Option<u64>) -> Result<Vec<PropostaCodifica>> {
-    let mut lettore = BufReader::new(File::open(path).map_err(|_| codepage_error())?);
+pub fn candidati_codifica(
+    sorgente: FileAperto,
+    encoding: &Result<TextEncoding>,
+    row_limit: Option<u64>,
+) -> Result<Vec<PropostaCodifica>> {
+    let mut lettore = BufReader::new(sorgente);
     let mut header = [0_u8; 32];
     lettore
         .read_exact(&mut header)
@@ -296,7 +302,7 @@ pub fn candidati_codifica(path: &Path, row_limit: Option<u64>) -> Result<Vec<Pro
     }
     // Quella che il file dichiara, se si decide: `.cpg` o LDID. L'ANSI ambiguo
     // dell'LDID `0x57` e' Windows per il produttore che lo scrive.
-    let dichiarata = match TextEncoding::from_path(path, None) {
+    let dichiarata = match *encoding {
         Ok(TextEncoding::AmbiguousAnsi) => TextEncoding::da_nome("windows-1252"),
         Ok(codifica) => Some(codifica),
         Err(_) => None,
@@ -331,18 +337,12 @@ pub fn candidati_codifica(path: &Path, row_limit: Option<u64>) -> Result<Vec<Pro
 mod prove_delle_codifiche;
 
 pub fn restore_names(
-    path: &Path,
+    descrittori: &[[u8; 32]],
     fields: &mut [DbfFieldLayout],
     encoding: TextEncoding,
 ) -> Result<()> {
-    let mut file = File::open(path).map_err(|_| codepage_error())?;
-    file.seek(SeekFrom::Start(32))
-        .map_err(|_| codepage_error())?;
     let mut seen = BTreeSet::new();
-    for field in fields {
-        let mut descriptor = [0; 32];
-        file.read_exact(&mut descriptor)
-            .map_err(|_| codepage_error())?;
+    for (field, descriptor) in fields.iter_mut().zip(descrittori) {
         let end = descriptor[..11].iter().position(|b| *b == 0).unwrap_or(11);
         let name = encoding.decode(&descriptor[..end])?;
         if name.is_empty() || !seen.insert(name.to_ascii_uppercase()) {
@@ -353,20 +353,6 @@ pub fn restore_names(
         field.name = name;
     }
     Ok(())
-}
-
-pub fn reader(
-    path: &Path,
-) -> std::result::Result<shapefile::dbase::Reader<BufReader<File>>, shapefile::dbase::Error> {
-    shapefile::dbase::ReaderBuilder::new()
-        // I risultati Character e i nomi vengono sostituiti dai byte originali.
-        // La scelta esplicita evita fallback diversi secondo le feature dbase.
-        .with_encoding(shapefile::dbase::encoding::UnicodeLossy)
-        .with_options(
-            shapefile::dbase::ReadingOptions::default()
-                .character_trim(shapefile::dbase::TrimOption::End),
-        )
-        .open(path)
 }
 
 /// Forma decimale canonica (segno, cifre significative, esponente). Nessuna
@@ -462,10 +448,13 @@ impl DbfExactIntegerRows {
         }
     }
 
-    pub(super) fn validate_raw_fields(&self) -> Result<()> {
-        for field in &self.layout.fields {
-            self.raw_value(field)?;
-        }
+    pub(super) fn validate_raw_fields(&mut self) -> Result<()> {
+        self.raw_values = self
+            .layout
+            .fields
+            .iter()
+            .map(|field| self.raw_value(field))
+            .collect::<Result<_>>()?;
         Ok(())
     }
 
@@ -474,9 +463,9 @@ impl DbfExactIntegerRows {
         // provvisori e definitivi. leggi_descrittori_dbf verifica i primi,
         // restore_names verifica anche l'unicita' dei nomi esatti.
         let mut restored = Record::default();
-        for field in &self.layout.fields {
-            let value = self
-                .raw_value(field)?
+        for (field, value) in self.layout.fields.iter().zip(&self.raw_values) {
+            let value = value
+                .clone()
                 .or_else(|| record.get(&field.source_name).cloned())
                 .ok_or_else(|| err(&PublicMessage::Curated("DBF: campo dichiarato assente")))?;
             restored.insert(field.name.clone(), value);
@@ -488,3 +477,15 @@ impl DbfExactIntegerRows {
 
 #[cfg(test)]
 mod cpg_alias_tests;
+
+#[cfg(test)]
+impl TextEncoding {
+    pub(super) fn from_path(path: &Path, scelta: Option<&str>) -> Result<Self> {
+        let mut header = [0; 32];
+        File::open(path)
+            .map_err(|_| codepage_error())?
+            .read_exact(&mut header)
+            .map_err(|_| codepage_error())?;
+        Self::from_header(path, &header, scelta)
+    }
+}
