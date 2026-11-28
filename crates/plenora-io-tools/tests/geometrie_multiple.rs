@@ -113,6 +113,13 @@ fn calls(source: &str, function: &str, callee: &str) -> bool {
                 self.calls.visit_block(&node.block);
             }
         }
+        fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+            if node.sig.ident == self.function {
+                if let Some(block) = &node.default {
+                    self.calls.visit_block(block);
+                }
+            }
+        }
         fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
             if node.sig.ident == self.function {
                 self.calls.visit_block(&node.block);
@@ -130,7 +137,17 @@ fn calls(source: &str, function: &str, callee: &str) -> bool {
     visitor.calls.found
 }
 
-fn assert_reader_route(name: &str, source: &str) {
+fn assert_driver_routes(name: &str, source: &str) {
+    assert!(calls(source, "create", "validate_plan"), "{name}: writer");
+    assert!(
+        calls(
+            include_str!("../../plenora-io-core/src/driver.rs"),
+            "validate_plan",
+            "validate_write"
+        ),
+        "{name}: shared validation"
+    );
+
     if name == "driver-filegdb" {
         assert!(calls(source, "open", "open_selected"), "{name}: selection");
         assert!(
@@ -181,8 +198,7 @@ fn enumeration_guards_driver_and_surface_routes() {
     for name in &registered {
         let source =
             std::fs::read_to_string(root.join("crates").join(name).join("src/lib.rs")).unwrap();
-        assert!(calls(&source, "create", "validate_write"), "{name}: writer");
-        assert_reader_route(name, &source);
+        assert_driver_routes(name, &source);
     }
     let cli = std::fs::read_to_string(root.join("crates/plenora-io-tools/src/lib.rs")).unwrap();
     for operation in ["cmd_read", "cmd_convert"] {

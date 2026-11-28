@@ -12,23 +12,11 @@ use crate::crs::CrsDefinitionFormat;
 /// la stessa del contratto per la geometria.
 const PROFONDITA_MASSIMA: usize = 32;
 
-/// Il tetto sui byte di **ogni** definizione CRS che entra nel lettore stretto.
+/// Tetto sui byte di ogni definizione CRS prima del lettore stretto, indipendentemente dalla
+/// sorgente.
 ///
-/// Vale da qualunque sorgente: il `.prj` di uno Shapefile, il `GEODATA` di un
-/// DXF, la riga di `gpkg_spatial_ref_sys`, il `crs` di `GeoParquet`, il
-/// metadato di un campo Arrow IPC, la definizione di `FileGDB`.
-///
-/// Una definizione reale e' di qualche KiB; il lettore stretto tiene in memoria
-/// un token per ogni elemento, qualche decina di byte per byte d'ingresso nel
-/// caso peggiore (`,,,,`), quindi un MiB costa qualche decina di MB.
-/// Fino al 24/10 il `.prj` si leggeva intero, senza tetto, e le definizioni di
-/// un metadato erano limitate solo dai byte del metadato: una riga di
-/// `gpkg_spatial_ref_sys` di 8 MiB costava 700 MB di picco, una di 32 MiB
-/// esauriva la scadenza. Ora la regola e' una: oltre il tetto e'
-/// `limit_exceeded` ([`verifica_dimensione_definizione`], chiamata da
-/// [`crate::crs::crs_kind_for`], da [`crate::crs::verifica_crs_emesso`] e dalla
-/// lettura dei metadati Arrow), e il lettore stretto non apre un testo piu'
-/// lungo (lo tratta come malformato, una difesa che non decide da sola).
+/// I punti d’ingresso restituiscono `limit_exceeded` oltre il tetto; il lettore stretto
+/// rifiuta comunque il testo troppo lungo come malformato.
 pub const MAX_BYTE_DEFINIZIONE_CRS: usize = 1 << 20;
 
 /// La definizione sta nel tetto [`MAX_BYTE_DEFINIZIONE_CRS`].
@@ -323,11 +311,9 @@ enum Identita {
 /// `--assume-crs`: la **regola unica** dello Shapefile (`.prj`) e del DXF
 /// (`GEODATA` in WKT).
 ///
-/// `Ok(None)` e' un CRS dichiarato e non risolto. Fino al 24/10 ciascun driver decideva con piu' letture parziali del testo
-/// (una per la radice, una per l'altra parola chiave, una per la forma ESRI,
-/// una per il `BOUNDCRS`), e ogni rilettura ne trovava una che diceva una cosa
-/// diversa dalle altre: un'etichetta sbagliata senza errore. Qui la lettura e'
-/// una, sull'albero del lettore stretto, e decide cosi':
+/// `Ok(None)` indica un CRS dichiarato non risolto.
+///
+/// La lettura stretta decide così:
 ///
 /// 1. il testo si legge con la grammatica WKT 1 o WKT 2 in cui e' ben formato;
 ///    malformato in entrambe e' [`RifiutoIdentita::Malformata`];
@@ -435,13 +421,13 @@ fn identita_wkt(testo: &str) -> Result<Identita, Malformata> {
 /// `PRIMEM` e' `["Greenwich", 0]`; lo `UNIT` e' `["degree", 0.0174532925199433]`.
 /// I nomi sono interi, ASCII case-insensitive: `WGS 84` o `GCS_WGS_1984` per la
 /// radice, `WGS_1984` o `D_WGS_1984` per il datum, `WGS 84` o `WGS_1984` per
-/// l'ellissoide. I numeri si confrontano come decimali esatti
+/// l'ellissoide.
+///
+/// I numeri si confrontano come decimali esatti
 /// ([`stesso_decimale`]): `6378137.0` e' `6378137`, `0.0174532925199433` non
 /// ammette un'altra cifra, una forma esponenziale non e' riconosciuta.
 ///
-/// Fino al 24/10 bastavano i due nomi, e `GEOGCS["WGS 84",DATUM["WGS_1984",
-/// SPHEROID["GRS 1980",...]],PRIMEM["Paris",2.337],UNIT["grad",...]]` diventava
-/// `EPSG:4326`, come un `DATUM` senza ellissoide. Un nodo in piu' (`AXIS`,
+/// Un nodo in piu' (`AXIS`,
 /// `TOWGS84`, un `AUTHORITY` annidato) toglie la forma: la deduzione vale solo
 /// dove la definizione non puo' dire altro. Una forma non riconosciuta resta
 /// anonima: non risolta senza opzione, e l'opzione la nomina.
@@ -520,15 +506,13 @@ fn stesso_decimale(testo: &str, canonico: &str) -> bool {
 /// `PROJCS`, `PROJCRS`, `PROJECTEDCRS` (`ProjectedCRS`) sono proiettati; un
 /// `GEODCRS` o `GEODETICCRS` (`GeodeticCRS`) e' geografico solo con un
 /// `CS[ellipsoidal,...]` figlio diretto (`coordinate_system.subtype`
-/// `ellipsoidal`), perche' altrimenti e' geocentrico. Ogni altra radice --
+/// `ellipsoidal`), perche' altrimenti e' geocentrico.
+///
+/// Ogni altra radice --
 /// `GEOCCS`, `BOUNDCRS`, `COMPOUNDCRS`, `COMPD_CS`, `DERIVEDPROJCRS`, verticali,
 /// ingegneristici -- ha genere ignoto: quello di un CRS composto o vincolato
 /// non e' quello di una sua parte. `None` per un PROJJSON senza `type`, che
 /// del genere non dice niente: decide l'identificatore.
-///
-/// Fino al 24/10 i driver cercavano `PROJCS[` e `GEOGCS[` **nel testo**: un
-/// `PROJECTEDCRS[`, `projcrs [` o `PROJCS(` usciva geografico per il
-/// `BASEGEOGCRS[` annidato, e con gli assi est/nord diventava `lon_lat`.
 ///
 /// # Errors
 /// [`Malformata`] se la definizione non e' ben formata nel formato dichiarato.

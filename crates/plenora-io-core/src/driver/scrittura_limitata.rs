@@ -1,22 +1,5 @@
-//! Il macchinario della scrittura: writer limitato, risorse del batch, staging.
-//!
-//! Estratto da `driver.rs` per M1. E' l'unico dei tre gruppi che ne chiama un
-//! altro -- `validate_geometry_batch_at`, una volta sola -- e quella chiamata
-//! e' ora un `use` visibile invece di una fra vicini.
-//!
-//! # Perche' questo spostamento e' il piu' delicato dei tre
-//!
-//! Qui vivono le risorse con rilascio osservabile: `LimitedWriter` e
-//! `WriteBatchResources` tengono lease di memoria, spill e concorrenza, e il
-//! momento in cui un `Drop` li restituisce e' parte del comportamento, non un
-//! dettaglio. Un'estrazione che cambiasse l'ordine di distruzione, o che
-//! spostasse un ritorno anticipato oltre un rilascio, non si vedrebbe in nessun
-//! conteggio di riferimenti.
-//!
-//! Lo spostamento e' percio' **solo** un cambio di file: nessuna riga e' stata
-//! riordinata, nessun `drop` esplicito aggiunto o tolto, nessun ritorno
-//! anticipato spostato. Cio' che il gruppo usa del genitore arriva per
-//! `use super::*`.
+//! Scrittura limitata, risorse del batch e staging. Le lease di memoria, spill e concorrenza
+//! restano vive fino al rilascio delle risorse custodite; l’ordine dei drop è parte del contratto.
 
 use plenora_io_model::Result;
 
@@ -90,7 +73,10 @@ impl LimitedWriter {
     fn geometry_quota_error(&self, error: PlenoraIoError) -> PlenoraIoError {
         let limits = self.budget.context().limits();
         if error.category == ErrorCategory::ResourceLimit
-            && error.message == plenora_io_model::quota::Quota::WkbComponents.rule().message
+            && error.situazione
+                == Some(plenora_io_model::error_table::Situation::QuotaExceeded(
+                    plenora_io_model::quota::Quota::WkbComponents,
+                ))
             && self.budget.remaining(OperationCounter::GeometryComponents)
                 < super::saturating_u64(limits.effective_wkb_components())
         {

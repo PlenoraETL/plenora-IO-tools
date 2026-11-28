@@ -221,18 +221,11 @@ pub fn stato_per_il_piano(
     }
 }
 
-/// Lo stato dell'identificatore **per questo piano**.
+/// Raffina l’id per piano tramite la capability e la rilettura del WKT emesso.
 ///
-/// Due raffinamenti sopra [`stato_per_il_piano`]. Il primo e' della capability
-/// ([`CrsRepresentationCapabilities::crs_id_per`]): senza la definizione che lo
-/// porta, l'identificatore di `GeoParquet` si rilegge come il default del
-/// formato. Il secondo e' della derivazione dalla definizione: `derived` vale
-/// solo se il WKT che il writer emette si rilegge, con la regola dei lettori,
-/// nello **stesso** identificatore (GEO-005). Un `.prj` sintetizzato per
-/// `OGC:CRS84` si rilegge `EPSG:4326`, un `PROJCS` anonimo si rilegge non
-/// risolto: in entrambi l'identificatore va riportato da fuori, e lo stato
-/// onesto e' `absent`. Fino alla rilettura 11 erano `derived` (era la deviazione
-/// dichiarata «Shapefile, DXF: identificatore dal WKT»).
+/// La derivazione
+/// vale solo se restituisce lo stesso identificatore GEO-005; altrimenti l’id è absent e
+/// richiede un’opzione esterna.
 pub fn stato_dell_identificatore(
     rappresentazioni: &CrsRepresentationCapabilities,
     fonti: &FontiDelPiano,
@@ -301,16 +294,12 @@ const SRID_NOT_PRESERVED_DERIVED: &str = "srid_not_preserved_derived";
 const CRS_DEFINITION_NOT_PRESERVED_ABSENT: &str = "crs_definition_not_preserved_absent";
 const CRS_DEFINITION_NOT_PRESERVED_DERIVED: &str = "crs_definition_not_preserved_derived";
 
-/// L'epoca delle coordinate di un CRS dinamico (`GeoParquet` 1.1, `epoch`), come
-/// il contratto la porta: un metadato nativo, perche' il vocabolario Arrow non
-/// ha una chiave per lei (rilettura 13).
+/// Epoca delle coordinate del CRS dinamico, trasportata come metadato nativo perché il
+/// vocabolario Arrow non ha una chiave dedicata.
 const EPOCA_DELLE_COORDINATE: &str = "geoparquet.epoch";
 
-/// I formati che scrivono l'epoca: `GeoParquet` nel campo `epoch` della
-/// colonna, Arrow IPC nella chiave nativa del campo. Gli altri non hanno dove
-/// metterla, e senza l'epoca le coordinate di un CRS dinamico si leggono a
-/// un'altra data: la perdita si dichiara (`crs_coordinate_epoch_not_preserved`).
-/// Fino alla rilettura 13 spariva in una conversione `lossless`.
+/// `GeoParquet` scrive epoch nella colonna e IPC nel metadato nativo. Gli altri formati dichiarano
+/// `crs_coordinate_epoch_not_preserved`.
 const PORTANO_L_EPOCA: [&str; 2] = ["geoparquet", "ipc"];
 
 const CRS_COORDINATE_EPOCH_NOT_PRESERVED: &str = "crs_coordinate_epoch_not_preserved";

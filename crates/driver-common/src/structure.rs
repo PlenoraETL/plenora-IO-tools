@@ -66,9 +66,7 @@ pub fn preflight_with(
 /// preflight: su disco e riapribile da memoria.
 #[must_use]
 pub fn con_formato_atteso(id: &str, error: PlenoraIoError) -> PlenoraIoError {
-    if error.category == plenora_io_model::ErrorCategory::InvalidConfiguration
-        && error.message == Situation::DirectoryInsteadOfFile.rule().message
-    {
+    if error.situazione == Some(Situation::DirectoryInsteadOfFile) {
         Situation::DirectoryInsteadOfFile.error_with(&PublicMessage::CuratedPair(
             "directory al posto del file; formato atteso:",
             label(id),

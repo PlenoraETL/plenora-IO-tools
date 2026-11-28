@@ -30,7 +30,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::{Bbox, ReadRequest};
-use plenora_io_core::{validate_write, with_write_validation, WritePlan};
+use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -508,16 +508,10 @@ impl FormatDriver for GpkgDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
+        self.validate_plan(plan, opts)?;
         let planned_options = contract_plan::prepare_write(plan, opts)?;
         let opts = &planned_options;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
@@ -624,12 +618,8 @@ struct LayerRead {
     rtree_table: Option<String>,
     schema: SchemaRef,
     attrs: Vec<(String, DataType)>,
-    /// SRS ID del layer come dichiarato in `gpkg_geometry_columns`. Il reader
-    /// lo confronta con l'`srs_id` dell'header di ogni feature: la
-    /// specifica `GeoPackage` vieta la coesistenza di sistemi di riferimento
-    /// diversi nella stessa feature table, e una discordanza silenziosa
-    /// verrebbe interpretata con il CRS sbagliato (finding #7 review
-    /// 2026-08-15).
+    /// SRS ID dichiarato dalla tabella, confrontato con l’header di ogni feature per rifiutare
+    /// CRS discordanti.
     layer_srs_id: i32,
 }
 
@@ -643,13 +633,17 @@ struct GpkgDataset {
 }
 
 impl OpenDatasetHandle for GpkgDataset {
-    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
-        self.righe
-            .get(&layer.0)
-            .map(|&rows| plenora_io_model::proposte::RigheStimate {
-                rows,
-                source: plenora_io_model::proposte::FonteRighe::Index,
-            })
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState {
+            refusal: self.rifiuti.get(&layer.0),
+            proposals: None,
+            estimated_rows: self.righe.get(&layer.0).map(|&rows| {
+                plenora_io_model::proposte::RigheStimate {
+                    rows,
+                    source: plenora_io_model::proposte::FonteRighe::Index,
+                }
+            }),
+        }
     }
 
     fn preserves_unreadable_objects(&self) -> bool {
@@ -657,9 +651,6 @@ impl OpenDatasetHandle for GpkgDataset {
     }
     fn layers(&self) -> &[LayerContract] {
         &self.layers
-    }
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.rifiuti.get(&layer.0).cloned()
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         use plenora_io_core::loss::FidelityReasonCode;
@@ -669,10 +660,7 @@ impl OpenDatasetHandle for GpkgDataset {
         // la tipizzazione dinamica di SQLite, che non impone il tipo dichiarato
         // dalla colonna. La valutazione resta preventiva; le occorrenze reali
         // finiscono nel `LossReport` del reader.
-        let mut assessment = plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        );
+        let mut assessment = DESCRIPTOR.fidelity_assessment();
         assessment.add_reason(
             FidelityReasonCode::TypeCoercion,
             "SQLite non impone il tipo dichiarato: un REAL in colonna INTEGER viene troncato o \
@@ -695,19 +683,7 @@ impl OpenDatasetHandle for GpkgDataset {
     }
 
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
-            return Err(rifiuto);
-        }
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        let idx = self
-            .layers
-            .iter()
-            .position(|l| l.id.0 == request.layer.0)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+        let idx = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
         let m = &self.metas[idx];
         let sqlite_path = percorso_sqlite(&self.path)?;
         controlla_companion(&sqlite_path)?;
@@ -777,14 +753,8 @@ impl OpenDatasetHandle for GpkgDataset {
             schema: schema.clone(),
             include_geometry: selected.geometry,
             attrs: selected.attrs,
-            batch_sizer: plenora_io_core::AdaptiveBatchSizer::new(
-                schema.as_ref(),
-                request.batch_target,
-            ),
-            remaining: match request.scope {
-                plenora_io_core::ReadScope::Complete => u64::MAX,
-                plenora_io_core::ReadScope::AcceptedRows(limit) => limit,
-            },
+            batch_sizer: request.batch_sizer(schema.as_ref()),
+            remaining: request.scope.row_limit().unwrap_or(u64::MAX),
             last_rowid: None,
             layer_srs_id: m.layer_srs_id,
             layer,
@@ -847,12 +817,10 @@ struct GpkgReader {
     include_geometry: bool,
     attrs: Vec<(String, DataType)>,
     batch_sizer: plenora_io_core::AdaptiveBatchSizer,
-    /// Cursore keyset per la paginazione. `None` prima della prima pagina;
-    /// dopo la prima pagina resta `Some(rowid)` dell'ultimo record osservato.
-    /// Usare `Option` invece di un sentinel `i64` copre anche i rowid `<= 0`
-    /// che `SQLite` consente esplicitamente (finding #5).
+    /// Cursore keyset: `None` prima della prima pagina, poi rowid dell’ultimo record osservato.
+    /// Ammette anche rowid zero e negativi.
     last_rowid: Option<i64>,
-    /// SRS ID di tabella per il confronto per-feature (finding #7).
+    /// SRS ID di tabella per il confronto con ogni feature.
     layer_srs_id: i32,
     layer: LayerContract,
     /// Perdite osservate leggendo: conteggi per categoria ed esempi bounded.
@@ -1659,33 +1627,11 @@ const fn gpkg_dimensions(z: i64, m: i64) -> CoordinateDimensions {
     }
 }
 
-/// I tipi geometrici **effettivamente presenti** nella colonna, scanditi.
+/// Inferisce i tipi geometrici presenti con una scansione O(righe), memoria O(tipi distinti), quota
+/// righe e limiti WKB per cella.
 ///
-/// # Perche' serve
-///
-/// `gpkg_geometry_columns.geometry_type_name` puo' valere `GEOMETRY`, che e' il
-/// tipo generico: dice che la colonna ne accetta piu' d'uno, non quali. Un
-/// contratto che si fermasse li' arriverebbe al writer senza tipi dichiarati, e
-/// i formati che li pretendono in anticipo -- `GeoParquet`, che li scrive nel
-/// proprio metadato `geo`, e KML -- rifiuterebbero una conversione che il file
-/// puo' fare. Il rifiuto sarebbe corretto e la causa starebbe qui: non e' il
-/// writer a dover essere allentato, e' il reader a dover dire che cosa ha.
-///
-/// # Perche' e' bounded, e in che senso
-///
-/// Scorre le geometrie una volta, in tempo O(righe) e memoria O(tipi distinti),
-/// sotto **due** quote gia' esistenti: `max_rows`, che ferma la scansione di
-/// una tabella piu' lunga di quanto la lettura accetterebbe comunque, e i
-/// limiti WKB per cella, che `inspect_wkb` applica al singolo blob. Non
-/// decodifica le coordinate: ispeziona l'intestazione della geometria.
-///
-/// # Che cosa fa con le geometrie illeggibili
-///
-/// Le salta. Questa e' una scansione **descrittiva**, non una validazione: a
-/// rifiutare un blob corrotto e' la lettura vera, con la propria diagnostica di
-/// riga. Fermarsi qui trasformerebbe l'inferenza del contratto nel primo posto
-/// che pronuncia un rifiuto di dati, e sposterebbe l'errore da dove si capisce
-/// a dove capita.
+/// Salta i blob illeggibili: il rifiuto e la diagnostica di riga
+/// spettano alla lettura effettiva.
 fn tipi_geometrici_osservati(
     conn: &Connection,
     tabella: &str,
@@ -1843,12 +1789,8 @@ mod contract_plan;
 mod schema;
 use schema::{build_schema, schema_read_loss};
 
-/// Header `GeoPackage` estratto dal blob geometria (`StandardGeoPackageBinary`).
-///
-/// Il chiamante confronta `srs_id` con quello del layer (finding #7 della
-/// review 2026-08-15): un blob con SRS discordante non deve essere esposto
-/// come se avesse il CRS della tabella, perche' le coordinate sarebbero
-/// interpretate in un sistema sbagliato senza alcuna diagnostica.
+/// Header `StandardGeoPackageBinary` estratto dal blob. Il chiamante deve confrontarne `srs_id`
+/// con quello del layer prima di esporre la geometria.
 struct GpkgBlobHeader<'a> {
     srs_id: i32,
     payload: &'a [u8],
@@ -1901,10 +1843,8 @@ fn strip_gpkg_header(blob: &[u8]) -> Result<&[u8]> {
     parse_gpkg_header(blob).map(|header| header.payload)
 }
 
-/// Header `StandardGeoPackageBinary` (8 byte, senza envelope) per un payload
-/// WKB. Il byte di flag comprende endianess (bit 0) e, dalla review
-/// 2026-08-15 finding #12, il bit "empty geometry" (bit 4). Prima del fix
-/// la bandiera restava sempre 0x01 anche per geometrie vuote.
+/// Header `GeoPackage` di otto byte senza envelope per il payload WKB, con flag endianess al bit 0
+/// ed empty al bit 4.
 const fn gpkg_header(srs_id: i32, is_empty: bool) -> [u8; 8] {
     let s = srs_id.to_le_bytes();
     // Bit 0 = 1 (little-endian). Bit 4 = 1 se il payload rappresenta una
@@ -1914,86 +1854,13 @@ const fn gpkg_header(srs_id: i32, is_empty: bool) -> [u8; 8] {
     [b'G', b'P', 0, flags, s[0], s[1], s[2], s[3]]
 }
 
-/// Classifica un payload WKB come vuoto o non vuoto per l'unica
-/// finalita' del bit "empty" nell'header `GeoPackage`. Supporta:
+/// Classifica il bit empty `GeoPackage` per ISO/EWKB XY/Z/M/ZM, tipi 1–7, scendendo nei figli e
+/// riconoscendo POINT EMPTY NaN con i limiti WKB condivisi (coordinate e figli, plausibilità prima
+/// dell’addebito).
 ///
-/// - ISO WKB XY / XYZ / XYM / XYZM (tipi 1-7 e le famiglie +1000/+2000/+3000);
-/// - EWKB (`PostGIS`) con flag Z/M/SRID e prefisso SRID opzionale;
-/// - `POINT EMPTY` codificato come coordinate tutte `NaN`;
-/// - collezioni (Multi*, `GeometryCollection`) e famiglie `LineString`/
-///   `Polygon`, **ispezionate nei figli** e non solo nel conteggio di
-///   primo livello.
-///
-/// # Perche' i figli (lotto S11)
-///
-/// Fino a `f7b6d79` la classificazione si fermava al primo livello:
-/// `count == 0` voleva dire vuoto, e qualunque altro conteggio voleva dire
-/// non vuoto. Una `GeometryCollection` con un solo figlio `POINT EMPTY`, o
-/// un `MultiPolygon` il cui unico poligono non ha anelli, risultavano
-/// **non vuoti** — e il bit "empty" dell'header `GeoPackage` diceva il
-/// falso su una geometria che i validator conformi leggono come vuota.
-/// Un contenitore e' vuoto quando non contiene niente **di non vuoto**,
-/// ed e' una proprieta' che si vede solo scendendo.
-///
-/// # I budget, e perche' non sono numeri nuovi
-///
-/// Scendere significa ricorrere, e ricorrere su un payload ostile senza
-/// tetto significa esaurire lo stack: una collection annidata costa nove
-/// byte per livello. I tetti sono quelli del **contratto del bordo** gia'
-/// dichiarato in `WkbLimits` — 64 MiB per cella, 100k componenti,
-/// profondita' 64 — invece di costanti locali: due contratti per la stessa
-/// superficie divergono, e nessuno se ne accorge.
-///
-/// Lo stesso numero non basta: serve la stessa **unita' di misura**. Un
-/// componente e' una coordinata o una geometria figlia, come conta
-/// `inspect_geometry` in `wkb_lossless`; gli anelli di un poligono e la
-/// geometria radice non si addebitano. La prima stesura contava geometrie
-/// visitate e anelli, e a quota stretta i due percorsi divergevano in entrambi
-/// i versi: un poligono con un anello vuoto passava di la' ed era rifiutato di
-/// qua, una `LineString` con piu' punti il contrario. Una sonda confronta gli
-/// esiti dei due su dieci payload e tredici quote.
-///
-/// Anche l'ordine e' quello: prima la plausibilita' in byte di un conteggio
-/// (`conteggio_plausibile`, che e' `Reader::ensure_count`), poi l'addebito. Un
-/// `count` ostile non deve poter esaurire il budget prima di essere
-/// riconosciuto impossibile.
-///
-/// # I membri di un aggregato
-///
-/// Un `MULTIPOINT` che contiene una `LINESTRING` non e' una geometria di cui
-/// abbia senso chiedersi se sia vuota. La regola su quali tipi un aggregato
-/// ammette e' quella del parser condiviso, chiesta a lui con `membro_ammesso`:
-/// riscriverne la tabella qui avrebbe creato una seconda verita', e le due
-/// sarebbero divergute in silenzio.
-///
-/// # Fail-closed, e l'unico caso che non lo e'
-///
-/// Un payload troncato, con byte order non valido, con flavor ISO
-/// sconosciuto, con aritmetica che esce dal tipo o che esaurisce un budget
-/// restituisce `Err` invece di indovinare — il caller (finding #12
-/// follow-up review 2026-08-15) rifiuta la feature invece di scrivere un
-/// header incoerente.
-///
-/// L'eccezione, dichiarata: i tipi che questa classificazione non sa
-/// **dimensionare** — le varianti curve e superficie estese fuori
-/// dall'insieme trattato — restano il safe-default storico «non vuoto».
-/// Non e' un rifiuto perche' non e' un difetto del payload: e' un limite
-/// di questa funzione, e trasformarlo in `Err` rifiuterebbe geometrie che
-/// oggi vengono scritte. Dentro una collezione quel limite si propaga: se
-/// un figlio non e' misurabile, i fratelli non sono nemmeno raggiungibili,
-/// e l'intero contenitore torna «non vuoto».
-///
-/// # Perche' non si riusa `decode_wkb`
-///
-/// `plenora_io_model::wkb_lossless::decode_wkb` sa gia' percorrere il WKB
-/// con gli stessi tetti, e non e' un caso che non venga chiamato qui. E'
-/// un decoder **lossless**: rifiuta tutto cio' che non sa rappresentare
-/// esattamente — byte residui, tipi fuori dal suo insieme, coordinate
-/// incoerenti con la dimensionalita' — e usarlo per un bit dell'header
-/// farebbe fallire la scrittura di geometrie che oggi passano. Costruisce
-/// inoltre l'albero tipizzato completo, con un `Vec` per anello e per
-/// figlio, su **ogni riga scritta**: per un flag e' un prezzo che non si
-/// paga.
+/// Rifiuta payload troncati, ordine o flavor invalidi, membri incompatibili,
+/// overflow e quote esaurite; tipi estesi non dimensionabili rendono non vuoto anche il contenitore
+/// senza costruire un AST lossless.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WkbShape {
     Empty,
@@ -2032,19 +1899,8 @@ impl BudgetForma {
         }
     }
 
-    /// Addebita componenti, con l'unita' di misura del parser condiviso.
-    ///
-    /// Un «componente» e' una **coordinata** o una **geometria figlia**, non una
-    /// geometria visitata: e' cio' che `inspect_geometry` conta in
-    /// `wkb_lossless`, e contare diversamente qui significherebbe avere due
-    /// tetti con lo stesso nome. La prima stesura addebitava la radice e ogni
-    /// anello, e a quota stretta i due percorsi divergevano in entrambi i versi
-    /// -- un poligono con un anello vuoto passava di la' e veniva rifiutato di
-    /// qua, una `LineString` con piu' punti il contrario.
-    ///
-    /// L'esaurimento e' un **rifiuto**, non una visita troncata: fermarsi a
-    /// meta' e rispondere «vuoto» significherebbe rispondere di una geometria
-    /// di cui non si e' guardato il resto.
+    /// Addebita coordinate e geometrie figlie come il parser condiviso, escludendo radice e
+    /// anelli. L’esaurimento rifiuta il payload senza restituire un verdetto parziale di vuoto.
     fn addebita(&mut self, quanti: usize) -> Result<()> {
         self.componenti_residui = self.componenti_residui.checked_sub(quanti).ok_or_else(|| {
             plenora_io_model::quota::Quota::WkbComponents
@@ -2442,16 +2298,8 @@ fn wkb_shape(payload: &[u8], limiti: &WkbLimits) -> Result<WkbShape> {
 /// registra sempre, con una definizione canonica.
 pub use plenora_io_core::registry::descrittori::gpkg::SRS_CON_DEFINIZIONE_CANONICA;
 
-/// La riga `EPSG:4326` che ogni `GeoPackage` deve avere (GPKG 1.3, requisito 11).
-///
-/// E' il testo della tabella 21: un WKT 1 **senza** `AXIS`, non la forma del
-/// registro EPSG, che dichiara latitudine poi longitudine.
-///
-/// Fino alla rilettura 11 la riga portava `GEOGCS["WGS 84"]`: un WKT che la
-/// regola dei lettori non risolve, e che lo Shapefile e il DXF scrivevano tale
-/// e quale, cosi' un `GeoPackage` in WGS 84 convertito in Shapefile si
-/// rileggeva non risolto. Questa porta l'autorita' di radice, e la regola la
-/// rilegge `EPSG:4326`.
+/// WKT 1 di EPSG:4326 dalla tabella 21 di `GeoPackage` 1.3, requisito 11. Omette AXIS e porta
+/// l’autorità di radice che i lettori risolvono come EPSG:4326.
 pub const WKT_WGS84_GPKG: &str = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]]";
 
 fn init_gpkg(conn: &Connection) -> Result<()> {

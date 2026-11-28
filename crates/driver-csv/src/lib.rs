@@ -23,8 +23,7 @@ use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
 use arrow_array::{
-    Array, ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch,
-    RecordBatchOptions, StringArray,
+    Array, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
 };
 use arrow_schema::{Field, Schema, SchemaRef};
 
@@ -44,7 +43,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
-use plenora_io_core::{validate_write, with_write_validation, WritePlan};
+use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -451,12 +450,7 @@ impl FormatDriver for CsvDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
+        self.validate_plan(plan, opts)?;
         for layer in &plan.layers {
             for field in layer.contract.schema.fields() {
                 if plenora_io_model::geometry::is_geometry_field(field)
@@ -475,27 +469,10 @@ impl FormatDriver for CsvDriver {
                 }
             }
         }
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("CSV: un solo layer per file"),
@@ -577,39 +554,27 @@ struct CsvDataset {
 }
 
 impl OpenDatasetHandle for CsvDataset {
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState::single(
+            &self.layers,
+            layer,
+            plenora_io_core::driver::LayerReadState {
+                refusal: self.rifiuto.as_ref(),
+                proposals: Some(&self.proposte),
+                estimated_rows: None,
+            },
+        )
+    }
+
     fn layers(&self) -> &[LayerContract] {
         &self.layers
     }
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.layers
-            .iter()
-            .any(|candidato| candidato.id == layer)
-            .then(|| self.rifiuto.clone())
-            .flatten()
-    }
-    fn proposte(&self, layer: LayerId) -> Proposte {
-        if self.layers.iter().any(|candidato| candidato.id == layer) {
-            self.proposte.clone()
-        } else {
-            Proposte::default()
-        }
-    }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
-            return Err(rifiuto);
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        let (indices, layer) = plenora_io_core::project_layer_contract(&self.layers[0], request)?;
+        let (indices, layer) =
+            plenora_io_core::driver::prepare_projected_layer(self, &DESCRIPTOR, request)?;
         let include_geometry = self.geom.is_some() && indices.binary_search(&0).is_ok();
         let attrs = indices
             .iter()
@@ -620,10 +585,7 @@ impl OpenDatasetHandle for CsvDataset {
                     .copied()
             })
             .collect();
-        let batch_sizer = plenora_io_core::AdaptiveBatchSizer::new(
-            layer.contract.schema.as_ref(),
-            request.batch_target,
-        );
+        let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let reader = spawn_parser(
             SorgenteCsv {
                 path: self.path.clone(),
@@ -635,10 +597,7 @@ impl OpenDatasetHandle for CsvDataset {
             layer.contract.schema.clone(),
             batch_sizer,
             layer,
-            match request.scope {
-                plenora_io_core::ReadScope::Complete => None,
-                plenora_io_core::ReadScope::AcceptedRows(limit) => Some(limit),
-            },
+            request.scope.row_limit(),
         )?;
         Ok(plenora_io_core::with_cancellation(
             loss_table::with_native_report(reader, self.loss.clone()),
@@ -1027,20 +986,13 @@ fn finish_batch(
     builders: &mut [InferredColumnBuilder],
     row_count: usize,
 ) -> Result<RecordBatch> {
-    let mut arrays: Vec<ArrayRef> =
-        Vec::with_capacity(usize::from(geom_b.is_some()) + builders.len());
-    if let Some(builder) = geom_b {
-        arrays.push(Arc::new(builder.finish()));
-    }
-    for b in builders.iter_mut() {
-        arrays.push(b.finish());
-    }
-    let options = RecordBatchOptions::new().with_row_count(Some(row_count));
-    RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "costruzione del RecordBatch fallita",
-        ))
-    })
+    driver_common::finish_geometry_batch(
+        err,
+        schema,
+        geom_b,
+        &mut builders.iter_mut().map(InferredColumnBuilder::finish),
+        row_count,
+    )
 }
 
 // --- scrittura streaming ---------------------------------------------------
@@ -1263,3 +1215,6 @@ fn cell_string(v: &JsonValue) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+use arrow_array::ArrayRef;

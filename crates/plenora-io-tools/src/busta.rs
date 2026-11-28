@@ -1,40 +1,12 @@
 // Regola 4, IO-NULL-001: la semantica di tutti i nullable non e qualificata.
 // Ambito CLI/Rust/runtime; hazard: null letto come non applicabile senza prova.
 // Rientro: stati tipizzati per ogni nullable; registro docs/PRODUCT.md.
-//! I tetti della diagnostica nella busta, e il troncamento che li dichiara.
 //!
-//! # Perche' esistono
+//! Limita la diagnostica JSON serializzata a 12 KiB per ciascuna delle cinque sezioni più 4 KiB
+//! aggregati, senza redistribuire il budget inutilizzato.
 //!
-//! `read_loss`, `write_loss` e le tre valutazioni di fedelta' finiscono nella
-//! busta JSON della CLI, che e' un'interfaccia esterna. Prima di questo modulo
-//! nessuna di quelle sezioni aveva un tetto in byte, e le stringhe che le
-//! riempiono portano identificatori che vengono dal file: la dimensione della
-//! busta la decideva chi forniva il file.
-//!
-//! # La ripartizione e' fissa
-//!
-//! Dodici KiB per ciascuna delle **cinque** sezioni, quattro KiB per la
-//! struttura aggregata e per le dichiarazioni di troncamento, sessantaquattro
-//! in tutto. Il budget non speso **non** si redistribuisce, ed e' una scelta,
-//! non un'omissione: con un consumo sequenziale una sezione grande affamerebbe
-//! quelle che la seguono, e la stessa sezione produrrebbe un output diverso a
-//! seconda di quanto ha occupato un'altra. Una diagnostica che cambia per
-//! ragioni che non la riguardano non e' una diagnostica.
-//!
-//! # Il conteggio e' sui byte serializzati
-//!
-//! Non sulla lunghezza delle stringhe di partenza: un dettaglio che contiene
-//! virgolette o accenti occupa nel JSON piu' byte di quanti caratteri abbia, e
-//! misurare prima dell'escaping vorrebbe dire misurare un'altra cosa. Qui si
-//! serializza e si contano i byte che escono davvero.
-//!
-//! # Le quattro cause restano separate
-//!
-//! Categorie, ragioni, esempi e budget in byte sono quattro modi diversi di
-//! restare fuori, e sommarli in un numero solo direbbe a chi legge che qualcosa
-//! e' stato tolto senza dirgli che cosa. Nessun troncamento e' silenzioso: se
-//! nemmeno la struttura minima entra nel budget si fallisce chiusi, perche' la
-//! sola cosa peggiore di una diagnostica troncata e' una troncata che tace.
+//! Dichiara separatamente i tagli di
+//! categorie, ragioni, esempi e byte e fallisce se la struttura minima non entra.
 
 use serde_json::{json, Map, Value};
 
@@ -63,32 +35,12 @@ pub const BYTE_DELLA_STRUTTURA: usize = 4 * 1024;
 /// Il tetto complessivo della diagnostica in una busta: 64 KiB.
 pub const MAX_BYTE_BUSTA: usize = SEZIONI * BYTE_PER_SEZIONE + BYTE_DELLA_STRUTTURA;
 
-/// Il tetto che ERR-011 pone alla **busta d'errore intera**.
-///
-/// # Perche' e' distinto da `MAX_BYTE_BUSTA`
-///
-/// `MAX_BYTE_BUSTA` limita le cinque sezioni diagnostiche di un risultato
-/// riuscito: tre fedelta' e due rapporti di perdita. E' nostro, ed e' otto
-/// volte piu' stretto di questo.
-///
-/// ERR-011 parla d'altro: «The compact UTF-8 JSON encoding of a public error
-/// MUST NOT exceed 524,288 bytes». L'oggetto misurato e' la busta **completa**
-/// -- identita', messaggio, assi, e `row_diagnostics` quando c'e' -- e nessuna
-/// costante la limitava. Il registro `contracts/limiti-della-diagnostica.json`
-/// lo dichiarava come l'unico asse scoperto dei sette; questo modulo lo chiude.
+/// Tetto ERR-011 di 524288 byte UTF-8 sul JSON compatto dell’intera busta d’errore, inclusi
+/// identità e diagnostica di riga. È distinto dai 64 KiB della diagnostica dei risultati riusciti.
 pub const MAX_BYTE_ERRORE: usize = 524_288;
 
-/// Lo spazio che i campi d'identita' aggiungeranno alla busta.
-///
-/// La libreria rende la busta **senza** identita': `component`,
-/// `component_version` e `command` li mette il binding di processo. Se la
-/// libreria misurasse soltanto cio' che ha in mano, una busta al limite
-/// passerebbe da lei e sforerebbe dopo, nel punto in cui nessuno guarda piu'.
-///
-/// La riserva e' generosa per costruzione -- il nome del componente e' una
-/// costante, la versione e il comando sono corti -- e generosa e' la direzione
-/// giusta: sbagliarla in eccesso taglia un po' prima del necessario, sbagliarla
-/// in difetto lascia passare una busta fuori contratto.
+/// Riserva spazio per `component`, `component_version` e `command` aggiunti dal binding di
+/// processo. Il limite deve valere anche dopo l’inserimento dell’identità.
 pub const RISERVA_IDENTITA: usize = 256;
 
 /// Che cosa e' stato tolto per far stare la busta nel tetto di ERR-011.
@@ -120,28 +72,11 @@ fn byte_compatti(documento: &Value) -> usize {
     serde_json::to_vec(documento).map_or(usize::MAX, |v| v.len())
 }
 
-/// Riduce una busta d'errore finche' non sta nel tetto di ERR-011.
+/// Riduce la busta entro ERR-011 rimuovendo prima gli esempi, poi la diagnostica facoltativa, e
+/// dichiarando ogni riduzione mediante il codice.
 ///
-/// # L'ordine in cui si toglie, e perche' e' quello
-///
-/// Si toglie prima cio' che costa meno a chi legge. Gli **esempi** della
-/// diagnostica di riga sono illustrazioni: `counts` e `observed_total` restano,
-/// e chi automatizza decide su quelli. Poi l'intera diagnostica, che e'
-/// facoltativa per contratto. Da ultimo restano i quattro assi piu' il codice,
-/// che sono cio' su cui una macchina **deve** poter decidere: toglierli
-/// renderebbe l'errore illeggibile invece che piu' corto.
-///
-/// Ogni riduzione si **dichiara**, sostituendo il codice: una busta accorciata
-/// in silenzio direbbe a chi la riceve che la diagnostica non c'era, mentre la
-/// verita' e' che non ci stava. Sono due cose diverse, e la seconda si puo'
-/// chiedere di nuovo con un'invocazione piu' stretta.
-///
-/// # Che cosa questa funzione non promette
-///
-/// Che il caso si presenti. Nessun percorso d'errore del prodotto arriva vicino
-/// a mezzo megabyte: `row_diagnostics` ha un tetto di 64 esempi e il messaggio
-/// e' curato. E' una guardia, e una guardia che non scatta mai va comunque
-/// provata -- altrimenti si scopre che non funziona il giorno in cui serve.
+/// Conserva sempre i quattro assi e il codice
+/// necessari alla decisione del consumatore.
 #[must_use]
 pub fn entro_il_tetto_dell_errore(
     mut documento: Value,
@@ -213,47 +148,14 @@ fn dichiara(mut documento: Value, riduzione: RiduzioneDellErrore) -> Value {
     documento
 }
 
-/// La versione del protocollo che ogni busta dichiara.
-///
-/// Una sola, e per questo una costante invece di un tipo. Fino alla 3.0.0 era
-/// un enum con due varianti, e il binario sapeva consegnare entrambe: il
-/// profilo pubblico vieta a un artefatto di servire due versioni del protocollo
-/// JSON, e un consumatore che ne trovava due nello stesso binario non poteva
-/// sapere quale gli sarebbe arrivata senza leggere il comando.
+/// Unica versione del protocollo JSON servita dall’artefatto e dichiarata da ogni busta.
 pub const PROTOCOLLO: u64 = 2;
 
-/// Il nome di contratto di una busta.
+/// Nome di contratto dell’operazione, equivalente sulle superfici e verificato contro
+/// `contracts/nomi-dei-contratti.json`.
 ///
-/// # Da dove viene il nome
-///
-/// CLI-2.0 §5 chiama questo campo «operation-specific, namespaced contract
-/// identifier», e §10 esige che il contratto d'uscita resti **equivalente**
-/// fra le superfici. Quindi dove un contratto fissato assegna gia' un
-/// identificatore, quello e' il nome: non c'e' niente da scegliere.
-///
-/// Fino alla 3.0.0 tutte le buste portavano il suffisso `v2`, che e' quello
-/// del **protocollo** — un'altra cosa dalla versione dell'operazione. La
-/// coincidenza reggeva finche' nessuno confrontava; confrontando, cinque nomi
-/// su nove erano diversi da quelli del catalogo comune.
-///
-/// # Perche' la tabella sta anche in `contracts/nomi-dei-contratti.json`
-///
-/// Perche' il confronto con la fonte dev'essere **eseguibile**. Due voci
-/// smentiscono la somiglianza dei nomi, ed e' esattamente il caso in cui una
-/// sostituzione meccanica avrebbe sbagliato:
-///
-/// * `read` rende `plenora-io-read-result-v2` e non `plenora-io-read-v1`: il
-///   catalogo distingue l'ingresso `…-read-input-v1` dall'uscita, e il
-///   segmento `result` serve a quello;
-/// * l'errore e' `plenora-error-v1` **senza** `io`, perche' SURF-015 dice che
-///   i fallimenti pubblici mappano sul contratto d'errore **comune**, che ha
-///   un nome suo. Resta nostro `plenora-io-error-details-v1`, che e' il
-///   contenuto facoltativo di `details`, non la busta.
-///
-/// `--version` e' l'unica busta senza un contratto fissato a cui allinearsi:
-/// non e' un'operazione del catalogo ma una superficie di scoperta, quindi il
-/// suffisso resta quello del protocollo ed e' l'unico caso in cui `v2`
-/// significa ancora quello che dice.
+/// `read` usa `plenora-io-read-result-v2`, l’errore
+/// `plenora-error-v1`; soltanto `--version`, fuori catalogo, usa la versione del protocollo.
 #[must_use]
 pub fn contratto(nome: &str) -> String {
     match nome {
@@ -300,25 +202,9 @@ pub struct Troncamento {
 }
 
 impl Troncamento {
-    /// La dichiarazione **piu' grande** che questa sezione potra' emettere.
-    ///
-    /// Si misura con questa, non con quella vuota. La prima stesura riservava
-    /// lo spazio della dichiarazione a zero e poi ci scriveva i contatori veri:
-    /// una sezione che ne tronca ottantamila sostituisce `0` con cinque cifre,
-    /// e il documento finale usciva **oltre** il budget su cui era stato deciso
-    /// il taglio. I dodici KiB devono comprendere anche cio' che la sezione
-    /// dichiara di aver tolto, se no il tetto vale per un documento diverso da
-    /// quello che esce.
-    ///
-    /// Lo spazio si riserva a `u64::MAX` -- venti cifre -- e non al massimo che
-    /// l'ingresso corrente potrebbe produrre: il contatore e' un `u64` e niente
-    /// nel tipo lo limita piu' in basso. Una stima piu' stretta rimetterebbe il
-    /// tetto in mano a quante voci porta il file, che e' esattamente cio' che i
-    /// limiti esistono per togliergli.
-    ///
-    /// `troncato` sta a `false` e non a `true` perche' `false` e' la stringa
-    /// **piu' lunga** delle due: il caso peggiore e' quello, per quanto suoni
-    /// strano che il peggiore sia il caso in cui non si e' tolto niente.
+    /// Dichiarazione di troncamento massima, inclusa nella riserva prima di tagliare la sezione.
+    /// Usa contatori `u64::MAX` e `false`, più lungo di `true`, per coprire il caso peggiore
+    /// serializzato.
     fn segnaposto_massimo() -> Value {
         Self {
             categorie_omesse: u64::MAX,
@@ -406,7 +292,10 @@ where
     (ultima_buona, fuori as u64)
 }
 
-/// La sezione `counts` di un rapporto di perdita, dentro il proprio budget.
+/// Serializza `counts` nel budget di sezione in ordine canonico per identificatore.
+///
+/// Restituisce
+/// `BudgetInsufficiente` se non entra nemmeno l’oggetto minimo con la dichiarazione di troncamento.
 ///
 /// # Errors
 ///
@@ -538,7 +427,8 @@ fn documento_dell_esempio(esempio: &LossExample) -> Value {
     Value::Object(documento)
 }
 
-/// Una valutazione di fedelta' dentro il proprio budget.
+/// Serializza la fedeltà nel budget ordinando le ragioni per `(codice, dettaglio)`. Restituisce
+/// `BudgetInsufficiente` se non entrano livello e dichiarazione minima.
 ///
 /// # Errors
 ///
@@ -676,14 +566,8 @@ fn documento_della_classe(classe: ArrowTypeClass) -> Value {
     json!(classe.nome())
 }
 
-/// La diagnostica di una busta sta nel tetto complessivo?
-///
-/// I tetti per sezione non delimitano l'aggregato: cinque sezioni ciascuna
-/// dentro i propri dodici KiB fanno sessanta KiB, e a quel punto la struttura
-/// che le contiene non ha piu' un limite proprio. Questo controllo lo mette, e
-/// **fallisce chiuso**: una busta oltre il tetto non si pubblica troncandola in
-/// silenzio, perche' a quel punto nessuna delle dichiarazioni per sezione
-/// direbbe la verita' sull'insieme.
+/// Verifica il tetto aggregato di sezioni diagnostiche e struttura. Restituisce
+/// `BudgetInsufficiente` oltre `MAX_BYTE_BUSTA`, senza troncamenti silenziosi.
 ///
 /// # Errors
 ///

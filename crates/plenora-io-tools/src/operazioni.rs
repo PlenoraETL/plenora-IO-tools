@@ -1,43 +1,9 @@
-//! La superficie Rust pubblica: le sei operazioni del catalogo, per nome.
 //!
-//! # Perché questo modulo esiste
+//! Superficie Rust delle sei operazioni del catalogo con `Richiesta` nominata e documenti JSON
+//! conformi agli schemi pubblici, condivisi con la CLI.
 //!
-//! Il profilo io-tools richiede una superficie Rust con una mappatura
-//! versionata verso le operazioni, verificata da un consumatore che importi
-//! **solo** gli export documentati. Le operazioni erano implementate dentro il
-//! binario, dove nessuno può importarle, e gli unici nomi disponibili erano
-//! quelli del binding — `cmd_read`, `Cli` — cioè il vocabolario della riga di
-//! comando.
-//!
-//! Qui i nomi sono quelli del catalogo comune, e l'ingresso è una `Richiesta`
-//! con campi nominati invece di una struttura di argomenti con posizionali. La
-//! differenza non è cosmetica: un consumatore Rust che dovesse sapere che la
-//! sorgente è `positionals[0]` starebbe programmando contro la CLI, non contro
-//! l'operazione.
-//!
-//! # Che cosa questa superficie **non** promette
-//!
-//! Un risultato tipizzato. Ogni operazione rende il documento JSON del proprio
-//! contratto d'uscita — `plenora-io-read-result-v2` e compagni — e non una
-//! struct Rust.
-//!
-//! È una scelta, e ha un costo: chi consuma da Rust legge `Value` e non campi.
-//! In cambio l'equivalenza fra le due superfici, che SURF-017 e CLI-2.0 §10
-//! pretendono, non è una promessa da verificare ma una conseguenza: la CLI e
-//! questo modulo chiamano la stessa funzione e rendono lo stesso documento, e
-//! gli schemi pubblicati in `contracts/schemas/` lo governano per entrambe.
-//! Strutture tipizzate potranno arrivare **accanto** a questo, senza cambiare
-//! la mappatura: sarebbero un'aggiunta, non una sostituzione.
-//!
-//! # L'errore
-//!
-//! Ogni operazione rende `Err(documento)` con la busta d'errore del contratto
-//! comune: i quattro assi, il codice, la fase, l'effetto remoto e la politica
-//! di ritentare. Il **codice d'uscita del processo** non c'è, e non è una
-//! dimenticanza: è una proiezione del binding, e `uscita_della_categoria` la
-//! applica nel binario. Un'API che rendesse un `i32` costringerebbe chi la usa
-//! in libreria a ragionare su un numero che riguarda un processo che non ha
-//! avviato.
+//! Gli errori restituiscono la busta comune;
+//! il codice d’uscita è una proiezione del binding di processo tramite `uscita_della_categoria`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -51,26 +17,11 @@ use crate::Cli;
 /// da `plenora-io-core`: si costruiscono validati (`nuovi`, `con`).
 pub use plenora_io_core::{LimitiArchivio, QuotaArchivio};
 
-/// L'ingresso di un'operazione, con i campi che i contratti dichiarano.
+/// Ingresso condiviso delle operazioni, con nomi degli schemi pubblici e validazione dei campi
+/// richiesti eseguita dall’operazione; i campi non usati sono ignorati.
 ///
-/// I nomi sono quelli degli schemi `*-input-v1` di `contracts/schemas/`, non
-/// quelli dei flag: `source_format` e non `--from`. Chi programma contro
-/// l'operazione legge lo schema; chi programma contro la CLI legge l'aiuto.
-///
-/// I campi che un'operazione non usa vengono ignorati da quella operazione. Non
-/// è permissività: è che le sei condividono un ingresso perché condividono la
-/// pipeline, e sei struct diverse avrebbero fatto sei conversioni identiche.
-/// Che cosa ciascuna richiede lo dice il suo schema, e lo fa rispettare
-/// l'operazione con un errore tipizzato -- non il tipo Rust.
-///
-/// # Come si costruisce, e perché non con un letterale
-///
-/// Con `sulla_sorgente` e i metodi `con_*`, che si concatenano. Il letterale
-/// `Richiesta { .. }` **non** compila da fuori: la struct è
-/// `#[non_exhaustive]`, e un campo aggiunto in futuro non deve rompere chi la
-/// costruisce. È una proprietà che ho scoperto sbagliando — la prima stesura
-/// documentava `..Default::default()` come idioma, e non compilava nemmeno
-/// nelle prove d'integrazione di questo crate, che per Rust sono già "fuori".
+/// Costruire con
+/// `sulla_sorgente` e i metodi `con_*`: `non_exhaustive` esclude i letterali esterni.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Richiesta {

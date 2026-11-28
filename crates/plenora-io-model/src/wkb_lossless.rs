@@ -1127,30 +1127,11 @@ pub fn encode_wkb_into(
     encode_wkb_into_bounded(geometry, flavor, output, usize::MAX)
 }
 
-/// Codifica l'AST WKB nel buffer fornito, **senza mai superare** `max_bytes`.
+/// Codifica nel buffer svuotato rispettando `max_bytes` prima di ogni scrittura, accettando
+/// anche la dimensione esatta del tetto.
 ///
-/// Il buffer viene svuotato prima di scrivere, quindi `max_bytes` e' la
-/// dimensione massima della codifica, non un incremento su cio' che il buffer
-/// gia' conteneva. Il tetto e' verificato prima di ogni scrittura, cosi' il
-/// buffer non lo supera in nessun istante intermedio.
-///
-/// Una codifica lunga **esattamente** `max_bytes` byte e' accettata: il tetto
-/// e' un massimo, non un valore proibito.
-///
-/// Serve perche' i driver tabellari controllano la **rappresentazione
-/// d'ingresso** — il testo WKT, il JSON grezzo — prima di costruire l'AST, ma
-/// la codifica WKB puo' essere piu' grande di quel testo. Senza questo tetto
-/// il buffer cresceva oltre `max_wkb_cell_bytes` e il rifiuto arrivava piu'
-/// tardi, dall'adapter, quando la memoria era gia' stata allocata.
-///
-/// # Stato del buffer in caso di errore
-///
-/// **Il buffer viene lasciato vuoto.** Vale per ogni errore, non solo per il
-/// superamento del tetto: anche una geometria incoerente rifiutata a meta'
-/// codifica lascia il buffer vuoto. Un prefisso WKB parziale e' un valore
-/// perfettamente plausibile da riutilizzare per sbaglio — e' una sequenza di
-/// byte ben formata fino a dove arriva — e non c'e' ragione per cui il
-/// chiamante debba ricordarsi di ripulire.
+/// Ogni errore lascia il buffer vuoto; propaga gli errori
+/// di `encode_wkb_into` e Wkb per superamento del tetto.
 ///
 /// # Errors
 ///

@@ -1,63 +1,9 @@
-//! Dove le librerie native trovano i propri dati, quando il binario gira dentro
-//! un artefatto.
+//! Definisce le radici dei dati e plugin dell’artefatto, da applicare all’ambiente e alle API
+//! native: config option GDAL prima di `CPLFindFile` e `OSRSetPROJSearchPaths` per PROJ.
 //!
-//! # Il problema
-//!
-//! Le librerie che l'artefatto porta con se' hanno cotti dentro i percorsi del
-//! prefisso in cui sono state **costruite**: `share/gdal` per i dati di GDAL,
-//! `share/proj` per la griglia di PROJ, `lib/gdalplugins` per i plugin. Sulla
-//! macchina di chi installa quei percorsi non esistono, e il degrado non
-//! somiglia a un difetto d'installazione: somiglia a un difetto del dato -- un
-//! CRS che non si risolve, un driver che non si registra.
-//!
-//! # Perche' il piano sta qui e l'applicazione altrove
-//!
-//! Perche' applicarlo **una volta sola** non basta, e le due vie non sono
-//! equivalenti.
-//!
-//! Su Linux impostare l'ambiente del processo funziona: `setenv` aggiorna
-//! `environ`, ed e' esattamente cio' che `getenv` legge -- quindi anche le
-//! librerie native lo vedono.
-//!
-//! Su Windows no. `std::env::set_var` chiama `SetEnvironmentVariableW`, che
-//! aggiorna il blocco d'ambiente **del processo**; il runtime C mantiene una
-//! propria copia, e `getenv` legge quella. GDAL e PROJ chiamano `getenv`: la
-//! variabile impostata da Rust non la vedono affatto.
-//!
-//! Il difetto e' stato trovato dal relocation smoke su Windows, e non altrove:
-//! con l'ambiente del runner ancora intatto i dati si trovavano lo stesso, e
-//! nulla lo mostrava. Con le sentinelle al posto delle radici, l'artefatto
-//! falliva alla prima conversione con un CRS.
-//!
-//! La cura e' applicare il piano **anche** dentro GDAL. Non pero' con un
-//! meccanismo solo: le config option bastano per cio' che legge GDAL, e non
-//! bastano per PROJ.
-//!
-//! # Che cosa e' stato misurato, invece che supposto
-//!
-//! Con il default nascosto e l'ambiente avvelenato, su GDAL 3.6 in container:
-//!
-//! - `GDAL_DATA` come config option: **funziona**, purche' impostata prima del
-//!   primo `CPLFindFile` -- GDAL inizializza il proprio finder una volta sola.
-//! - `PROJ_DATA` come config option: **non funziona**. Nemmeno `PROJ_LIB`.
-//!   GDAL non la inoltra a PROJ, e la ricerca resta quella cotta dentro PROJ.
-//! - `OSRSetPROJSearchPaths`: **funziona**. E' l'unica via, ed e' per questo
-//!   che il fork governato la espone.
-//!
-//! La prima stesura di questa cura applicava solo le config option, e
-//! sembrava ragionevole. Il relocation smoke Windows e' rimasto rosso con lo
-//! stesso identico messaggio, ed e' cosi' che si e' scoperto che GDAL e PROJ
-//! non condividono quella tabella.
-//!
-//! # `XML_CATALOG_FILES` su Windows resta scoperta
-//!
-//! libxml2 legge `getenv` e non ha ne' config option ne' un'API di percorso.
-//! Su Windows la variabile impostata da Rust non la vede, e il catalogo resta
-//! quello cotto nel prefisso di costruzione. Quel percorso su una macchina che
-//! installa non esiste, quindi l'entita' esterna **non** si risolve lo stesso:
-//! l'esito voluto arriva per assenza invece che per configurazione. E' piu'
-//! debole di come suonerebbe dire che la variabile e' impostata, e vale la pena
-//! scriverlo invece di lasciarlo credere.
+//! Su Windows
+//! il runtime C non vede `set_var`; per libxml2 manca un’API equivalente e il catalogo XML resta
+//! inaccessibile per assenza del percorso di build, non per configurazione.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

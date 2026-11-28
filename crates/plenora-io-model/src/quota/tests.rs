@@ -1,5 +1,6 @@
 use super::*;
 use crate::budget::{OperationCounter, PipelineBudget, ResourcePool, SourceEntry};
+use crate::IoErrorCode;
 
 #[test]
 fn enumeration_has_unique_names_defaults_and_invalid_values() {

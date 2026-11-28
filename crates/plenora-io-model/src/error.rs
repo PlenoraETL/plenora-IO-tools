@@ -44,18 +44,8 @@ pub enum CapabilityReason {
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCategory {
     InvalidPlan,
-    /// La richiesta non e' ben formata per il driver scelto.
-    ///
-    /// Regola normativa (errata S6 del pacchetto decisionale del Lotto 0):
-    /// chiave sconosciuta, fase errata, valore malformato o fuori dominio
-    /// stanno **qui**; una richiesta valida che il driver o il formato non
-    /// sanno servire sta in [`ErrorCategory::Unsupported`].
-    ///
-    /// La differenza non e' terminologica. `Unsupported` e' una risposta sul
-    /// prodotto, e davanti a essa un chiamante automatico cambia driver o
-    /// formato; questa e' una risposta sull'input, e la reazione corretta e'
-    /// correggere la richiesta. Instradare un refuso verso `Unsupported`
-    /// manda chi automatizza nella direzione sbagliata.
+    /// Richiesta malformata: chiave sconosciuta, fase errata o valore fuori dominio. Una richiesta
+    /// valida non servibile dal driver appartiene invece a `Unsupported`.
     InvalidConfiguration,
     Schema,
     DataMapping,
@@ -445,6 +435,9 @@ impl IoErrorCode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlenoraIoError {
+    /// Identità interna della regola; assente per gli errori espliciti e dopo deserializzazione.
+    #[serde(skip)]
+    pub situazione: Option<crate::error_table::Situation>,
     pub code: IoErrorCode,
     pub category: ErrorCategory,
     pub phase: ErrorPhase,
@@ -572,26 +565,11 @@ impl std::fmt::Display for ContractIdentifier {
     }
 }
 
-/// Il contesto strutturato di un errore.
+/// Contesto semantico non serializzabile: driver, layer, campo e ragione di capability.
 ///
-/// # Semantico, non del wire
-///
-/// Non ha campi che si chiamano come quelli di un contratto, non e'
-/// serializzabile e non conosce nessun envelope. Dice **cosa** si sa
-/// dell'errore — quale driver, quale layer, quale campo, quale ragione di
-/// capability — e si ferma li'.
-///
-/// La traduzione verso `plenora-io-error-v1` e, in futuro, verso
-/// `plenora-error-v1`, e' compito del DTO: e' **l'unico** adattatore, ed e' il
-/// posto dove `driver` diventa `provider` e il resto confluisce in `details`.
-/// Se quei nomi comparissero qui, il tipo semantico diventerebbe una copia del
-/// wire e cambierebbe ogni volta che il wire cambia — che e' esattamente cio'
-/// che tenerli separati evita.
-///
-/// # Niente testo libero
-///
-/// Nessun campo accetta testo da dipendenze o payload. L'unico testo e' il
-/// nome di un [`ContractIdentifier`], che viene da un contratto validato.
+/// Il DTO
+/// traduce nel contratto pubblico; il solo testo non statico ammesso proviene da un
+/// `ContractIdentifier` validato.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ErrorContext {
@@ -671,18 +649,8 @@ impl ErrorContext {
     }
 }
 
-/// Un numero che si puo' far uscire in un messaggio d'errore.
-///
-/// La ratifica di S9 ammette «indici, conteggi, limiti o codici strutturali
-/// tipizzati; mai valori numerici letti dal payload». Il tipo non puo'
-/// verificare da dove viene un `u64` — nessun tipo puo' — ma **nomina il
-/// ruolo** al sito di costruzione, e quello e' cio' che un tipo puo' fare qui:
-/// scrivere `NumeroStrutturale::Valore(cella)` e' un gesto che si vede in
-/// review, mentre passare un `u64` in mezzo ad altri no.
-///
-/// La distinzione non e' pedanteria. «riga 47» e' una posizione che il
-/// chiamante conosce gia'; «valore 47.3» e' il dato. Il primo aiuta a trovare
-/// il problema, il secondo lo espone.
+/// Indice, conteggio, limite o codice strutturale tipizzato ammesso nel messaggio pubblico. Il
+/// chiamante deve garantirne la provenienza strutturale, mai da un valore del payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NumeroStrutturale {
@@ -840,17 +808,11 @@ pub enum PublicMessage {
     ),
     /// La ragione tipizzata per cui una capability non c'e'.
     Capability(CapabilityReason),
-    /// **L'unica variante che porta testo runtime.**
+    /// Unica variante con token runtime, bounded, scappato e troncato alla costruzione in
+    /// `format_options::valida_opzioni`.
     ///
-    /// Il token e' bounded, scappato e troncato alla costruzione, e si conia
-    /// solo dentro `format_options::valida_opzioni`. Vedi l'errata normativa
-    /// del 2026-08-19.
-    ///
-    /// Gli altri campi **non** sono testo runtime: `driver`, `testo` e
-    /// `dettaglio` sono `&'static str`, e `ammesse` e' un elenco di
-    /// `&'static str` — le chiavi che lo schema dichiara. La lista e' costruita
-    /// a runtime, i suoi elementi no, ed e' la differenza che conta: nessuno di
-    /// quei caratteri viene dal file o da una dipendenza.
+    /// Driver, testo, dettaglio e singole chiavi ammesse restano
+    /// stringhe statiche.
     OpzioneRifiutata {
         driver: &'static str,
         testo: &'static str,
@@ -896,56 +858,18 @@ impl std::fmt::Display for PublicMessage {
     }
 }
 
-/// Tetto globale sul messaggio pubblico: **2048 byte UTF-8 del valore
-/// decodificato**.
+/// Tetto globale di 2048 byte UTF-8 sul valore decodificato di `PlenoraIoError::message`, applicato
+/// da tutti i costruttori.
 ///
-/// # Cosa garantisce, e cosa no
-///
-/// Garantisce che `PlenoraIoError::message` — la `String` Rust, cioe' il
-/// **valore decodificato** — non superi 2048 byte UTF-8.
-///
-/// **Non** garantisce che il campo occupi 2048 byte una volta serializzato in
-/// JSON. L'escaping espande: una virgoletta diventa due byte, un carattere di
-/// controllo diventa sei (``). Un messaggio al limite fatto di soli
-/// controlli si serializza in circa dodici kilobyte piu' le virgolette.
-///
-/// La prima stesura di questa doc prometteva il limite **sul wire**. Era falso:
-/// il codice misura `String::len()`, che e' il valore decodificato, e nessuna
-/// misura avveniva dopo la serializzazione. Un tetto che promette una cosa e ne
-/// misura un'altra e' peggio di nessun tetto, perche' qualcuno ci dimensiona un
-/// buffer.
-///
-/// Se un giorno servisse anche un limite sul wire, va **dichiarato a parte e
-/// misurato dopo la serializzazione**. Oggi non e' promesso, e il test
-/// `il_tetto_e_sul_valore_decodificato_non_sul_json` fissa la differenza invece
-/// di lasciarla implicita.
-///
-/// # Perche' byte e non caratteri
-///
-/// Perche' e' la grandezza che un consumatore puo' usare per dimensionare
-/// qualcosa. Contare i caratteri lascerebbe passare un messaggio quattro volte
-/// piu' grande a parita' di conteggio.
-///
-/// # Globale
-///
-/// Vale su ogni errore, comunque costruito: e' applicato nell'unico punto da
-/// cui passano tutti i costruttori, non e' una raccomandazione che ogni sito
-/// deve ricordare.
+/// Non limita i byte JSON dopo escaping, che sono misurati separatamente al
+/// confine della busta.
 pub const MAX_MESSAGE_BYTES: usize = 2048;
 
 /// Il marcatore che rende visibile un troncamento.
 const MARCATORE_TRONCAMENTO: &str = "…";
 
-/// Riporta un messaggio dentro [`MAX_MESSAGE_BYTES`], troncando su un confine
-/// di carattere.
-///
-/// Il troncamento e' deterministico: lo stesso messaggio produce sempre lo
-/// stesso taglio. Non tronca a meta' di un carattere UTF-8 — una stringa Rust
-/// non lo permetterebbe comunque, ma la ricerca del confine e' esplicita
-/// invece che affidata a un `panic` evitato per fortuna.
-///
-/// Il risultato include il marcatore **dentro** il tetto: la garanzia e' che
-/// il valore decodificato non superi mai 2048 byte, non che li superi di tre.
+/// Tronca deterministicamente a un confine UTF-8 entro `MAX_MESSAGE_BYTES`. Il marcatore è incluso
+/// nel tetto del valore decodificato.
 fn limita_messaggio(message: String) -> String {
     if message.len() <= MAX_MESSAGE_BYTES {
         return message;
@@ -976,6 +900,7 @@ impl PlenoraIoError {
         message: impl Into<String>,
     ) -> Self {
         Self {
+            situazione: None,
             code: IoErrorCode::Generic,
             category,
             phase,
@@ -990,17 +915,8 @@ impl PlenoraIoError {
         }
     }
 
-    /// Costruttore **redatto**: non accetta testo libero, per costruzione.
-    ///
-    /// È la via nuova di S9. Coesiste con i costruttori storici finché la
-    /// migrazione non arriva a zero in ogni crate; il gate per-crate
-    /// (`scripts/check_errori_redatti.py`) impedisce che un crate già migrato
-    /// torni indietro.
-    ///
-    /// Il messaggio è renderizzato **una volta**, alla costruzione, e passa dal
-    /// tetto globale come qualunque altro: `plenora-io-error-v1` resta
-    /// invariato, perché sul wire finisce la stessa `String` di prima. Ciò che
-    /// cambia è chi ha deciso quel testo — un tipo, non un `format!`.
+    /// Costruisce un errore da messaggio redatto, senza testo libero. Renderizza una sola volta e
+    /// applica il tetto globale al messaggio pubblico.
     #[must_use]
     pub fn redatto(
         code: IoErrorCode,
@@ -1024,68 +940,26 @@ impl PlenoraIoError {
     /// Un errore WKB redatto.
     #[must_use]
     pub fn wkb_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::Wkb,
-            ErrorCategory::DataMapping,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::InvalidWkb.error_with(message)
     }
 
     /// Una quota superata, redatta.
     #[must_use]
     pub fn limite_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::LimitExceeded,
-            ErrorCategory::ResourceLimit,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::ValidationLimit.error_with(message)
     }
 
-    /// Una quota superata **alla pubblicazione**, redatta.
-    ///
-    /// # Perche' un costruttore a parte
-    ///
-    /// Perche' la fase e' un'altra, ed e' un valore osservabile.
-    /// `ERRORS-1.0` ERR-003 dice che `phase` nomina «the last externally
-    /// meaningful phase known to have started», e un limite rilevato mentre si
-    /// pubblica arriva quando la lettura e' avvenuta e la scrittura e' finita:
-    /// lo staging esiste, e la sua dimensione e' cio' che il limite confronta.
-    /// Dichiarare `Validate` direbbe a un orchestratore che l'operazione non
-    /// aveva cominciato, mentre l'intero output e' stato prodotto e scartato.
-    ///
-    /// [`Self::limite_redatto`] resta per i limiti che scattano davvero in
-    /// validazione -- il tetto sulle righe, quelli sul WKT -- dove `Validate`
-    /// e' giusto. Cambiarlo per tutti avrebbe spostato la fase di ottantasei
-    /// chiamanti per correggerne tre.
+    /// Quota superata durante la pubblicazione, con fase `Commit` osservabile. `limite_redatto`
+    /// conserva Validate per i limiti rilevati in validazione.
     #[must_use]
     pub fn limite_alla_pubblicazione_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::LimitExceeded,
-            ErrorCategory::ResourceLimit,
-            ErrorPhase::Commit,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::PublicationLimit.error_with(message)
     }
 
     /// Una violazione di contratto, redatta.
     #[must_use]
     pub fn contratto_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::Contract,
-            ErrorCategory::InvalidPlan,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::ContractViolation.error_with(message)
     }
 
     /// Una capacità non disponibile, redatta.
@@ -1094,40 +968,19 @@ impl PlenoraIoError {
     /// codice. Cambia solo chi ha scelto il testo.
     #[must_use]
     pub fn non_supportato_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::Unsupported,
-            ErrorCategory::Unsupported,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::UnsupportedOperation.error_with(message)
     }
 
     /// Uno schema non conforme, redatto.
     #[must_use]
     pub fn schema_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::Schema,
-            ErrorCategory::Schema,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::InvalidSchema.error_with(message)
     }
 
     /// Un CRS non conforme, redatto.
     #[must_use]
     pub fn crs_redatto(message: &PublicMessage) -> Self {
-        Self::redatto(
-            IoErrorCode::Crs,
-            ErrorCategory::Crs,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        )
+        crate::error_table::Situation::InvalidCrs.error_with(message)
     }
 
     /// Un difetto di formato attribuito a un driver, redatto.
@@ -1152,14 +1005,7 @@ impl PlenoraIoError {
         reason: CapabilityReason,
         message: &PublicMessage,
     ) -> Self {
-        let mut errore = Self::redatto(
-            IoErrorCode::Capability,
-            ErrorCategory::Unsupported,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        );
+        let mut errore = crate::error_table::Situation::MissingCapability.error_with(message);
         errore.driver = Some(driver.to_owned());
         errore.field = field.map(ToString::to_string);
         errore.capability_reason = Some(reason);
@@ -1174,12 +1020,7 @@ impl PlenoraIoError {
     /// ha gia'.
     #[must_use]
     pub fn crs_non_risolto_redatto(driver: &'static str, raw: &RawCrs) -> Self {
-        let mut errore = Self::redatto(
-            IoErrorCode::CrsUnresolved,
-            ErrorCategory::Crs,
-            ErrorPhase::Validate,
-            RemoteEffect::None,
-            RetryDisposition::Never,
+        let mut errore = crate::error_table::Situation::UnresolvedCrs.error_with(
             &PublicMessage::CuratedBetween(
                 "CRS dichiarato ma non risolto: authority_hint di",
                 NumeroStrutturale::Conteggio(
@@ -1193,21 +1034,10 @@ impl PlenoraIoError {
         errore
     }
 
-    /// La destinazione esiste già.
-    ///
-    /// Non prende messaggio: il costruttore storico ignorava il proprio
-    /// argomento e ne scriveva uno curato. Qui l'argomento inutile sparisce
-    /// invece di restare a suggerire un'influenza che non ha mai avuto.
+    /// La destinazione esiste già; il messaggio è fissato dalla tabella degli errori.
     #[must_use]
     pub fn destinazione_esistente() -> Self {
-        Self::redatto(
-            IoErrorCode::OutputExists,
-            ErrorCategory::Conflict,
-            ErrorPhase::Commit,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            &PublicMessage::Curated("destinazione già esistente"),
-        )
+        crate::error_table::Situation::OutputExists.error()
     }
 
     /// Attacca il contesto strutturato.
@@ -1255,51 +1085,31 @@ impl PlenoraIoError {
 
     #[must_use]
     pub fn reader_busy(driver: &'static str, layer: u32) -> Self {
-        let mut error = Self::new(
-            ErrorCategory::Conflict,
-            ErrorPhase::Prepare,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            format!("reader già attivo per il layer {layer}"),
-        );
+        let mut error =
+            crate::error_table::Situation::ReaderBusy.error_with(&PublicMessage::CuratedWith(
+                "reader già attivo per il layer",
+                NumeroStrutturale::Indice(u64::from(layer)),
+            ));
         error.driver = Some(driver.to_owned());
-        error.code = IoErrorCode::ReaderBusy;
         error
     }
 
     #[must_use]
     pub fn projection_unsupported(driver: &'static str) -> Self {
-        let mut error = Self::new(
-            ErrorCategory::Unsupported,
-            ErrorPhase::Prepare,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            "projection Required non supportata",
-        );
+        let mut error = crate::error_table::Situation::ProjectionUnsupported.error();
         error.driver = Some(driver.to_owned());
-        error.code = IoErrorCode::ProjectionUnsupported;
         error
     }
 
     #[must_use]
     pub fn cancelled(phase: ErrorPhase, deadline: bool) -> Self {
-        let mut error = Self::new(
-            if deadline {
-                ErrorCategory::Timeout
-            } else {
-                ErrorCategory::Cancelled
-            },
-            phase,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            if deadline {
-                "operazione interrotta per deadline"
-            } else {
-                "operazione annullata dal chiamante"
-            },
-        );
-        error.code = IoErrorCode::Cancelled;
-        error
+        (if deadline {
+            crate::error_table::Situation::DeadlineExceeded
+        } else {
+            crate::error_table::Situation::Cancelled
+        })
+        .error()
+        .during(phase)
     }
 
     #[allow(non_snake_case)]
@@ -1311,14 +1121,8 @@ impl PlenoraIoError {
         if error.kind() == std::io::ErrorKind::NotFound {
             return crate::error_table::Situation::MissingSource.error();
         }
-        let mut result = Self::new(
-            ErrorCategory::Io,
-            ErrorPhase::Read,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            format!("errore filesystem ({:?})", error.kind()),
-        );
-        result.code = IoErrorCode::Io;
+        let mut result = crate::error_table::Situation::FilesystemFailure.error();
+        result.message = format!("errore filesystem ({:?})", error.kind());
         result
     }
 
@@ -1328,18 +1132,12 @@ impl PlenoraIoError {
     // dell'identita' pubblica del bordo I/O.
     #[allow(clippy::needless_pass_by_value)]
     pub fn Json(error: serde_json::Error) -> Self {
-        let mut result = Self::new(
-            ErrorCategory::DataMapping,
-            ErrorPhase::Read,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            format!(
-                "documento JSON non valido alla riga {}, colonna {}",
-                error.line(),
-                error.column()
-            ),
+        let mut result = crate::error_table::Situation::InvalidJson.error();
+        result.message = format!(
+            "documento JSON non valido alla riga {}, colonna {}",
+            error.line(),
+            error.column()
         );
-        result.code = IoErrorCode::Json;
         result
     }
 }

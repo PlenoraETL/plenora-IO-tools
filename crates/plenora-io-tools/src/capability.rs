@@ -17,49 +17,12 @@ use plenora_io_model::PublicMessage;
 use crate::busta;
 use crate::{usage_err, COMPONENTE, FLAG_FORMATO, FORMATO_JSON};
 
-/// Che cosa questo binario espone, e che cosa non espone.
+/// Descrive le operazioni e le superfici realmente disponibili nell’artefatto, dichiarando
+/// unavailable con ragione le operazioni richieste ma assenti.
 ///
-/// # La regola che governa questo documento
-///
-/// Descrive **l'artefatto che sta rispondendo**, non il perimetro che il
-/// catalogo comune definisce. Un'operazione che il catalogo dichiara richiesta e
-/// che questo binario non serve va dichiarata `unavailable` con una ragione
-/// leggibile da una macchina, non omessa e tantomeno annunciata: un documento
-/// che promette cio' che non c'e' e' peggio di nessun documento, perche' un
-/// orchestratore lo crede.
-///
-/// # Perche' non elenca i formati
-///
-/// Il profilo lo dice per esteso: il risultato versionato di `io.catalog` e' la
-/// **sola** fonte normativa per gli identificatori di formato, le opzioni
-/// ammesse, la disponibilita' in lettura e scrittura, il comportamento dei
-/// layer, la geometria, il CRS e i vincoli di fedelta'; e gli `attributes` non
-/// devono duplicare quella matrice. Qui si dice che `io.catalog` esiste e come
-/// si invoca, e il resto lo dice lui.
-///
-/// Ne segue una cosa che sorprende: la build `base` e quella `gdal-backend`
-/// producono lo **stesso** documento. La feature non cambia quali operazioni
-/// esistono -- cambia quali formati `io.catalog` dichiara disponibili, e quella
-/// e' una domanda sua.
-///
-/// # Perche' i contratti dicono `-v2`
-///
-/// Il catalogo comune fissa `plenora-io-catalog-v2` e le altre undici forme; il
-/// binario emette `-v2`. Qui si dichiara cio' che **esce davvero**: un documento
-/// capability che nominasse i contratti del catalogo mentre il binario ne emette
-/// altri sarebbe falso proprio nel punto in cui un consumatore si fida. La
-/// divergenza e' una deviazione da registrare nel manifesto di adozione, non da
-/// nascondere qui.
-/// Un'operazione che questo binario serve davvero.
-///
-/// # Perche' due superfici e non una
-///
-/// Fino alla superficie Rust, `["cli"]` era vero: le operazioni vivevano dentro
-/// un binario e un binario non si importa. Ora `plenora_io_tools::operazioni`
-/// espone le stesse sei per nome, con lo stesso risultato e lo stesso errore --
-/// e' la proprieta' che `tests/equivalenza_superfici.rs` misura -- quindi un
-/// documento che ne dichiarasse una sola direbbe meno del vero a chi sceglie
-/// come invocarci.
+/// Formati, opzioni e capability dei
+/// driver appartengono esclusivamente a io.catalog, anche per le differenze fra build base e
+/// GDAL.
 fn operazione_esposta(
     id: &str,
     ingresso: &str,

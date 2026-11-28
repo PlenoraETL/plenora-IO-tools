@@ -37,7 +37,7 @@ use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::{
     Bbox, ProjectionMode, PruningComparison, PruningPredicate, PruningScalar, ReadRequest,
 };
-use plenora_io_core::{validate_write, with_write_validation, WritePlan};
+use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -50,53 +50,12 @@ use plenora_io_model::{
     ContractIdentifier, ErrorContext, NumeroStrutturale, PlenoraIoError, PublicMessage, Result,
 };
 
-/// Verifica lo schema Arrow incorporato nel footer Parquet (FZ-0).
+/// Prevalida lo schema Arrow opzionale nel footer prima della conversione, rifiutando footer,
+/// base64 e schemi illeggibili.
 ///
-/// Un `.parquet` puo' portare la chiave `ARROW:schema` fra i metadati del
-/// footer: e' un messaggio Arrow IPC in base64, deserializzato dalla stessa
-/// conversione infallibile che fa panicare `arrow-ipc` su un `.arrow` ostile.
-/// Il footer Thrift viene quindi letto **prima**, con l'API che non tocca
-/// arrow, e lo schema incorporato viene verificato prima che la libreria lo
-/// converta.
-///
-/// # Fail-closed
-///
-/// Un footer illeggibile, un base64 non decodificabile o uno schema non
-/// conforme fermano la lettura. Un file senza `ARROW:schema` passa: non c'e'
-/// niente da convertire, e la chiave e' opzionale nel formato.
-/// Tetto sulla dimensione non compressa **dichiarata dai metadati** di un
-/// chunk di colonna.
-///
-/// # Cosa limita, e cosa no
-///
-/// Limita il totale che il *footer* dichiara per il chunk. **Non** limita
-/// l'allocazione che la decompressione compie: `SerializedPageReader` alloca
-/// con `Vec::with_capacity(uncompressed_page_size)` (parquet 59.1.0,
-/// `file/serialized_reader.rs:447`) usando il valore dell'**header di
-/// pagina**, che e' un `i32` indipendente dal totale del chunk. Un file che
-/// dichiari un chunk piccolo e una pagina enorme supera questo tetto e fa
-/// comunque chiedere fino a circa 2 GiB per pagina.
-///
-/// Era il residuo di FZ-0.1: questo tetto, da solo, **non** e' protezione dagli
-/// header di pagina incoerenti — e' un filtro sui metadati che scarta il caso
-/// grossolano prima di aprire il lettore di pagine.
-///
-/// FZ-0.2 l'ha chiuso: `pagine::valida_chunk` verifica ogni header **prima**
-/// che il decoder allochi, e in particolare che nessuna pagina dichiari piu'
-/// byte non compressi del proprio chunk. Da quel momento questo tetto e' una
-/// garanzia effettiva sull'allocazione, perche' non esiste piu' una pagina che
-/// lo scavalchi. Le due cose vanno insieme: descriverlo come garanzia **senza**
-/// la prevalidazione di pagina sarebbe di nuovo falso.
-///
-/// L'API pubblica di `parquet` non basta a farlo — `PageMetadata` non porta le
-/// dimensioni e `PageHeader` e' `pub(crate)` — quindi l'header lo leggiamo noi,
-/// bounded, in `pagine`.
-///
-/// Il valore e' assoluto e volutamente largo: un chunk che ne dichiara di piu'
-/// non e' un chunk grande, e' una dichiarazione su cui rifiutiamo di agire. Un
-/// tetto sul **rapporto** di decompressione — come quello che il contenitore
-/// XLSX applica — rifiuterebbe anche file leciti molto comprimibili, e sarebbe
-/// un restringimento del contratto invece di una difesa.
+/// Il tetto assoluto sui byte non compressi del chunk va applicato
+/// insieme alla verifica degli header di pagina, senza imporre un rapporto di compressione ai file
+/// leciti.
 mod metadati;
 mod schema_ufficiale;
 use metadati::MetadatiGeo;
@@ -130,33 +89,11 @@ const MSG_CHUNK_OLTRE_TETTO: &str =
 /// trentadue bit li esauriscono. Non e' una regola nostra.
 const MAX_BIT_WIDTH_INDICI: u8 = 32;
 
-/// Impedisce il panico di `parquet` sul bit width degli indici (FZ-0.1).
+/// Verifica il bit width degli indici a dizionario nei soli chunk selezionati da proiezione e
+/// pruning, usando lo snapshot di metadati della lettura.
 ///
-/// `DictIndexDecoder::new` prende il bit width dal primo byte della sezione
-/// valori di una data page a dizionario e lo passa a `RleDecoder` senza
-/// controllarne l'intervallo (`arrow/decoder/dictionary_index.rs:46`). Un
-/// valore oltre trentadue arriva a `BitReader::get_batch::<i32>` e fa panicare
-/// la libreria: al `debug_assert!` sotto fuzzing, all'aritmetica non
-/// controllata nel profilo release che spediamo. La barriera lo converte in
-/// errore tipizzato, ma il panico e' avvenuto.
-///
-/// # Perimetro: solo cio' che verra' letto davvero
-///
-/// La verifica non scorre il file: guarda i soli chunk che **projection e
-/// pruning hanno gia' selezionato**, e fra quelli solo i dictionary-encoded.
-/// Un file senza dizionario non paga niente, perche' `encodings()` lo dice dai
-/// metadati senza toccare una pagina; un file con dizionario paga la lettura
-/// delle sole colonne proiettate nei soli row group sopravvissuti al pruning.
-///
-/// Lo snapshot dei metadati e' **quello della lettura**, passato dal
-/// chiamante: se ne rileggesse uno proprio, validazione e lettura potrebbero
-/// guardare due file diversi.
-///
-/// # Bounded
-///
-/// Le pagine sono lette una per volta dal `PageReader` della libreria e non
-/// vengono trattenute; la validazione guarda un byte per pagina. Nessuna
-/// allocazione proporzionale al file.
+/// Legge una pagina per volta senza
+/// trattenerla e rifiuta larghezze oltre 32 prima del decoder degli indici.
 fn valida_bit_width_dizionario(
     sorgente: &Arc<ParquetInput>,
     metadati: &parquet::file::metadata::ParquetMetaData,
@@ -255,18 +192,11 @@ fn valida_bit_width_dizionario(
     Ok(())
 }
 
-/// Verifica le dimensioni dichiarate dagli header di pagina, prima che il
-/// decoder ne allochi una (FZ-0.2).
+/// Verifica gli header di tutti i chunk selezionati prima del decoder e di
+/// `valida_bit_width_dizionario`, che decomprime le pagine.
 ///
-/// Cammina gli stessi chunk di `valida_bit_width_dizionario` — quelli che
-/// projection e pruning porteranno davvero al decoder — ma **tutti**, non solo
-/// quelli a dizionario: l'allocazione della decompressione non dipende dalla
-/// codifica.
-///
-/// Va eseguita **prima** di `valida_bit_width_dizionario`, che per leggere le
-/// pagine usa `get_next_page` e quindi e' esposta alla stessa allocazione che
-/// questa impedisce. La prevalidazione non e' al riparo per il fatto di essere
-/// prevalidazione: passa dallo stesso lettore.
+/// Restituisce `DataMapping` con messaggio
+/// statico se una pagina supera il tetto o i byte non compressi dichiarati dal chunk.
 ///
 /// # Errors
 ///
@@ -320,49 +250,17 @@ fn valida_dimensioni_pagine(
     Ok(())
 }
 
-/// Il tetto per una singola pagina non compressa (FZ-0.2.1).
+/// Limita ogni pagina non compressa a metà della capacità di memoria effettiva, minimo fra pipeline
+/// e pool.
 ///
-/// **Meta' della capacita' di memoria effettiva**, cioe' del minimo fra il
-/// limite della pipeline e quello del pool. Con i valori predefiniti sono 256
-/// MiB, meta' dei 512 MiB dichiarati.
-///
-/// Tre scelte, tutte deliberate.
-///
-/// *Memoria e non ingresso.* FZ-0.2 aveva usato `max_input_bytes`: funzionava,
-/// ma confondeva due quote che il modello tiene distinte apposta.
-/// `max_input_bytes` governa quanto e' grande la **sorgente**; una pagina
-/// decompressa e' **memoria temporanea**. Con quella quota, alzare il tetto sul
-/// file alzava anche quello sulla memoria — che non e' cio' che chi lo alza sta
-/// chiedendo.
-///
-/// *Capacita' effettiva e non `PipelineLimits::memory_bytes`.* Con un pool piu'
-/// stretto del limite locale, una soglia calcolata sul solo limite locale
-/// sarebbe irraggiungibile: e' la stessa ragione per cui il modello espone
-/// `effective_memory_capacity`, ed e' scritta li'.
-///
-/// *Meta' e non tutta.* La pagina decompressa non e' sola in memoria: accanto
-/// ci sono la pagina compressa da cui viene, i buffer del decoder e gli array
-/// Arrow che ne escono. Concedere l'intera capacita' a una sola allocazione
-/// significherebbe dichiararla l'unica, e non lo e'.
-///
-/// La libreria **non** misura la memoria reale del processo, e non promette di
-/// farlo: leggerla e' instabile e non portabile. Configurare quattro gigabyte
-/// su una macchina che ne ha mezzo resta un errore di deployment, che questa
-/// funzione non puo' vedere ne' correggere.
+/// La quota lascia spazio a pagina compressa, decoder e array Arrow; non misura la RAM
+/// fisica né dipende dal limite sui byte d’ingresso.
 fn tetto_pagina(context: &plenora_io_model::budget::PipelineContext) -> u64 {
     context.effective_memory_capacity() / 2
 }
 
-/// Le due prevalidazioni che precedono il decoder, **in ordine**.
-///
-/// L'ordine e' la sostanza: `valida_bit_width_dizionario` legge le pagine con
-/// `get_next_page`, che alloca quanto l'header dichiara, quindi e' esposta alla
-/// stessa cosa da cui difende. Prima si verificano le dimensioni degli header,
-/// poi si guarda dentro le pagine.
-///
-/// Entrambe guardano i chunk che projection e pruning hanno appena selezionato,
-/// sullo stesso snapshot di metadati della lettura: se ne leggessero uno
-/// proprio, validazione e lettura potrebbero guardare due file diversi.
+/// Verifica prima le dimensioni degli header, poi livelli e indici nelle pagine, sui chunk
+/// selezionati e sullo snapshot della lettura. Propaga il primo rifiuto con messaggio statico.
 ///
 /// # Errors
 ///
@@ -380,18 +278,11 @@ fn prevalida_cio_che_il_decoder_leggera(
     valida_bit_width_dizionario(sorgente, metadati, maschera, gruppi, tetto_pagina)
 }
 
-/// Il primo byte di un chunk di colonna.
+/// Restituisce l’offset della pagina di dizionario, se presente, altrimenti della prima pagina
+/// dati.
 ///
-/// **E' la regola del formato, non un default di ripiego**: un chunk comincia
-/// con la pagina di dizionario se c'e', altrimenti con la prima pagina dati.
-/// E' anche la regola di `parquet`: in 59.1.0 ogni consumatore — il lettore di
-/// pagine e quello arrow — passa da `ColumnChunkMetaData::byte_range`, che fa
-/// esattamente questa scelta. Non possiamo chiamarla perche' asserisce su
-/// offset negativi invece di restituirli.
-///
-/// Sta in una funzione sola perche' la usano tre prevalidazioni: ripeterla
-/// significherebbe tre occorrenze da giustificare nel registro dei fallback per
-/// una regola che e' una.
+/// Rifiuta un dizionario successivo ai dati senza usare le asserzioni di
+/// `ColumnChunkMetaData::byte_range`.
 ///
 /// # Errors
 ///
@@ -419,22 +310,8 @@ const fn e_a_dizionario(codifica: parquet::basic::Encoding) -> bool {
     )
 }
 
-/// Verifica una singola pagina: i livelli sempre, il bit width se e' a
-/// dizionario.
-///
-/// # Perche' le due cose stanno insieme
-///
-/// Perche' condividono l'attraversamento. Il bit width degli indici e' il primo
-/// byte **dopo** le sezioni dei livelli, quindi per trovarlo bisogna gia'
-/// averle percorse; e percorrerle e' esattamente cio' che serve a verificarle.
-/// Due funzioni farebbero due volte lo stesso lavoro sullo stesso buffer, con
-/// due copie della stessa aritmetica.
-///
-/// La verifica dei livelli **non** e' condizionata alla codifica a dizionario.
-/// La stesura precedente usciva subito su una pagina non a dizionario, ed era
-/// giusto finche' l'unica domanda era sul bit width degli indici: una pagina
-/// senza indici non ne ha. I livelli invece ci sono in ogni data page di una
-/// colonna annidata o nullable, qualunque sia la codifica dei valori.
+/// Verifica i livelli di ogni data page e, quando presente, il bit width del dizionario nello
+/// stesso attraversamento. Il controllo dei livelli vale anche per pagine senza dizionario.
 fn valida_pagina(pagina: &parquet::column::page::Page, max_rep: i16, max_def: i16) -> Result<()> {
     use parquet::column::page::Page;
 
@@ -495,33 +372,11 @@ fn valida_pagina(pagina: &parquet::column::page::Page, max_rep: i16, max_def: i1
     Ok(())
 }
 
-/// Dove cominciano i valori in una data page V1, **validando i livelli**.
+/// Calcola l’inizio dei valori V1 verificando le sezioni dei livelli: RLE con prefisso di
+/// lunghezza, `BIT_PACKED` dimensionato da `num_values` e livello massimo.
 ///
-/// Prima dei valori stanno le sezioni dei livelli, presenti solo se il livello
-/// massimo della colonna e' maggiore di zero. `RLE` porta un prefisso di
-/// quattro byte con la lunghezza; `BIT_PACKED` — deprecata ma ammessa dallo
-/// spec — non lo porta, e la sua dimensione si calcola da `num_values` e dai
-/// bit necessari al livello massimo.
-///
-/// Una codifica diversa da queste due ferma la lettura invece di far tirare a
-/// indovinare l'offset.
-///
-/// # Perche' calcola e verifica insieme
-///
-/// Perche' il posto in cui si calcola dove finisce una sezione e' lo stesso in
-/// cui si sa quanti byte quella sezione ha davvero. Separare le due cose vuol
-/// dire scrivere due volte lo stesso attraversamento, e due attraversamenti
-/// dello stesso formato divergono: uno avanza di quattro byte e l'altro no, uno
-/// tratta `BIT_PACKED` e l'altro l'ha dimenticata, e la divergenza non fa rosso
-/// da nessuna parte perche' ciascuno e' coerente con se'.
-///
-/// Due cose si verificano qui e non stavano prima:
-///
-/// * la sezione dichiarata sta **dentro** il buffer della pagina -- il prefisso
-///   di quattro byte poteva dichiarare piu' byte di quanti la pagina ne portasse,
-///   e l'unico controllo era l'assenza di overflow aritmetico;
-/// * il flusso ibrido **dentro** la sezione e' ben formato, che e' il difetto di
-///   questo lotto. Vedi [`livelli`].
+/// Rifiuta altre codifiche,
+/// sezioni fuori buffer e flussi ibridi malformati.
 #[allow(deprecated)]
 fn inizio_valori_v1(
     buffer: &[u8],
@@ -602,12 +457,8 @@ const fn bit_necessari(valore: u64) -> u32 {
     u64::BITS - valore.leading_zeros()
 }
 
-/// Il bit width con cui i livelli di una colonna sono codificati.
-///
-/// E' quello del **livello massimo dichiarato dallo schema**, non un valore
-/// letto dalla pagina: `parquet` codifica e decodifica i livelli con questa
-/// larghezza, e prenderla da altrove significherebbe verificare un flusso
-/// diverso da quello che il decoder leggera'.
+/// Ricava il bit width dei livelli dal massimo dichiarato nello schema. Rifiuta massimi negativi o
+/// non rappresentabili in `u8`.
 ///
 /// # Errors
 ///
@@ -881,19 +732,11 @@ fn valida_schema_arrow_incorporato(
     Ok(Arc::new(metadati.clone()))
 }
 
-/// Il `geo` del footer e quello dello schema incorporato dicono la stessa cosa.
+/// Confronta byte per byte il geo del footer e quello dello schema incorporato, incluse chiavi
+/// ripetute.
 ///
-/// Questo lettore legge il footer (`arrow-rs` vi fa vincere le sue chiavi);
-/// pyarrow, e geopandas con lui, rende i metadati dello schema incorporato. Un
-/// file che li porta diversi -- come quelli che IO scriveva fino a `777c5a1`,
-/// con il `geo` stantio della sorgente in `ARROW:schema` -- si legge in due
-/// modi, e il file non dice quale valga. Due dichiarazioni discordi si
-/// rifiutano, come due `GEODATA` DXF: con `crs` se discordano nel `crs` della
-/// colonna primaria (la classe CRS di REJ-001), con `schema` per ogni altra
-/// differenza, o per un `geo` che c'e' solo nello schema incorporato (la classe
-/// del vocabolario: per pyarrow il file e' `GeoParquet`, per il footer no). Il
-/// confronto e' byte per byte: documenti identici, o un `geo` solo nel footer,
-/// passano; una chiave ripetuta con valori diversi e' la stessa discordia.
+/// Rifiuta con `crs` differenze nel CRS primario e con `schema` le altre differenze o
+/// geo presente solo nello schema; ammette geo presente solo nel footer.
 fn geo_concordi(del_footer: &[Option<&str>], incorporati: &[String]) -> Result<()> {
     if del_footer.is_empty() && !incorporati.is_empty() {
         return Err(PlenoraIoError::schema_redatto(&PublicMessage::Curated(
@@ -1166,33 +1009,11 @@ impl FormatDriver for GeoParquetDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("GeoParquet: un solo layer per dataset nella v1"),
@@ -1310,15 +1131,11 @@ impl FormatDriver for GeoParquetDriver {
     }
 }
 
-/// Le chiavi di schema che appartengono a `GeoParquet` o al Parquet stesso.
+/// Chiavi native di schema GeoParquet/Parquet consumate in lettura e rimosse prima della
+/// scrittura.
 ///
-/// Il contratto sorgente puo' portarle -- un Arrow IPC con il `geo` di geopandas,
-/// un `GeoParquet` riletto -- e copiate nello schema di scrittura finivano in
-/// `ARROW:schema`, accanto al `geo` del footer che il writer scrive dal
-/// contratto: pyarrow (`read_schema`, `read_table`) rendeva il `geo` della
-/// sorgente, e un file `EPSG:32632` si leggeva `EPSG:4326` (rilettura 12). Il
-/// `geo` del footer e' l'unica verita'; in lettura la chiave e' consumata nel
-/// contratto e non lo attraversa.
+/// Il geo emesso è ricostruito dal contratto per non trasportare dichiarazioni della
+/// sorgente incoerenti col footer.
 const CHIAVI_DEL_FORMATO: [&str; 2] =
     [plenora_io_model::geometry::GEO_METADATA_KEY, "ARROW:schema"];
 
@@ -1334,15 +1151,11 @@ fn senza_chiavi_del_formato(metadati: &arrow_schema::Metadata) -> arrow_schema::
     metadati
 }
 
-/// Lo schema Arrow incorporato, con il `geo` del footer **identico**.
+/// Codifica lo schema Arrow incorporato con lo stesso geo del footer deciso alla chiusura sui
+/// tipi osservati.
 ///
-/// pyarrow, quando il footer porta `ARROW:schema`, rende i metadati dello schema
-/// incorporato e non quelli del footer, e geopandas cerca `geo` li': fino alla
-/// rilettura 12 un `GeoParquet` di IO li' non lo aveva (o aveva quello stantio
-/// della sorgente), e per geopandas non era un `GeoParquet`. Il `geo` si decide
-/// alla chiusura, con i tipi visti; `ArrowWriter` fissa lo schema
-/// all'apertura, quindi il writer salta il proprio e lo codifica qui, con la
-/// stessa funzione della libreria.
+/// La codifica esplicita permette ai lettori dello schema incorporato di vedere
+/// gli stessi metadati.
 fn completed_schema_with_geo(schema: &Schema, geo: &str) -> Result<Schema> {
     let mut metadati = schema.metadata().clone();
     metadati.insert(plenora_io_model::geometry::GEO_METADATA_KEY, geo);
@@ -1408,10 +1221,8 @@ fn schema_arrow_con_geo(schema: &Schema, geo: &str) -> Result<String> {
 /// La chiave nativa dell'epoca delle coordinate, `epoch` della colonna.
 const CHIAVE_EPOCA: &str = "geoparquet.epoch";
 
-/// Il campo geometria senza il CRS `GeoArrow` e senza le chiavi native
-/// `geoparquet.*` della sorgente: descrivono il suo `geo`, che il footer
-/// sostituisce. Copiate nello schema incorporato, pyarrow vi leggeva un'epoca o
-/// una colonna che il `geo` del file non dichiara (rilettura 13).
+/// Rimuove dal campo geometria CRS `GeoArrow` e chiavi native `geoparquet.*` della sorgente,
+/// sostituite dal geo del nuovo footer.
 fn senza_crs_geoarrow(campo: &Field) -> Field {
     let mut metadati = campo.metadata().clone();
     metadati.remove(CHIAVE_ESTENSIONE_GEOARROW);
@@ -1546,14 +1357,8 @@ fn epoca_da_scrivere(geometry: Option<&GeometryColumnContract>) -> Result<Option
     Ok(Some(testo.clone()))
 }
 
-/// Che cosa il writer mette nel campo `crs` della colonna.
-///
-/// Tre esiti, e nessun quarto silenzioso. La prima stesura ne aveva uno solo --
-/// `{"id": {...}}`, che **non e' un documento PROJJSON** -- e in piu' aveva un
-/// buco: se l'identificatore non aveva la forma `AUTH:CODE`, il campo non
-/// veniva scritto affatto, e un lettore lo avrebbe interpretato come «assente»,
-/// cioe' come CRS84. Un file in un altro sistema di riferimento si dichiarava
-/// WGS84 senza che nessuno lo avesse deciso.
+/// Determina il CRS scritto nella colonna: default CRS84, null esplicito oppure documento
+/// PROJJSON valido. Non omette il campo per identificatori non rappresentabili come CRS84.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CrsDaScrivere {
     /// CRS84: il campo si omette, ed e' la specifica a dire che assente vuol
@@ -1672,22 +1477,11 @@ fn crs_da_scrivere(
     }
 }
 
-/// Il documento PROJJSON che il writer incorpora, se il file lo rilegge com'e'.
+/// Incorpora il PROJJSON solo se il lettore ricostruisce lo stesso identificatore e un genere
+/// coerente.
 ///
-/// Il campo `crs` e' l'unico posto in cui `GeoParquet` porta l'identificatore,
-/// e il lettore lo ricava dal documento (`id`) con la regola dei lettori
-/// (`crs_kind_for`). Tre casi non si rileggono come il contratto li dichiara,
-/// e si rifiutano invece di scrivere un file che dice altro (rilettura 11):
-///
-/// * un documento senza `id`: il lettore lo rifiuta come CRS non risolto. Il
-///   contratto lo dichiarava risolto, e la conversione era `lossless`;
-/// * un `id` diverso, anche solo nella grafia, dall'identificatore del
-///   contratto: il file direbbe l'identificatore del documento;
-/// * un `id` che contraddice il genere del documento (`EPSG:4326` su un
-///   `EngineeringCRS`): il lettore lo rifiuta con `crs`.
-///
-/// Il documento si scrive poi **tale e quale** (`build_geo_metadata`): uno
-/// con spazi ai bordi non si incorpora senza toglierli, e si rifiuta anche lui.
+/// Rifiuta id assente o diverso e spazi ai bordi incompatibili con la conservazione
+/// del testo.
 fn documento_da_scrivere(
     testo: &str,
     documento: &serde_json::Value,
@@ -1781,18 +1575,8 @@ impl GeoParquetDataset {
         (Arc::new(self.aperto.sorgente()), self.aperto.builder())
     }
 
-    /// I row group che la lettura toccherà davvero, dopo entrambi i pruning.
-    ///
-    /// I due restituiscono la selezione invece di applicarla al builder: e' lo
-    /// stesso valore che alimenta la lettura e la prevalidazione, quindi le due
-    /// non possono guardare insiemi diversi.
-    ///
-    /// I due pruning si compongono per **intersezione**: un row group viene
-    /// letto solo se entrambi i criteri lo tengono. Fino a FZ-0.1 lo spaziale
-    /// sostituiva il numerico — `with_row_groups` veniva chiamato due volte e
-    /// la seconda vinceva — e con predicato e hint insieme il pruning numerico
-    /// andava perso. Non erano righe sbagliate, perche' l'over-return e'
-    /// dichiarato ammesso: era lavoro fatto per niente.
+    /// Interseca pruning numerico e spaziale. La stessa selezione di row group alimenta reader e
+    /// prevalidazione.
     fn gruppi_da_leggere(
         &self,
         builder: &ParquetRecordBatchReaderBuilder<ParquetInput>,
@@ -1827,13 +1611,20 @@ impl GeoParquetDataset {
 }
 
 impl OpenDatasetHandle for GeoParquetDataset {
-    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
-        self.layers.iter().find(|l| l.id == layer)?;
-        self.righe
-            .map(|rows| plenora_io_model::proposte::RigheStimate {
-                rows,
-                source: plenora_io_model::proposte::FonteRighe::Metadata,
-            })
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState {
+            estimated_rows: self
+                .layers
+                .iter()
+                .any(|l| l.id == layer)
+                .then_some(self.righe)
+                .flatten()
+                .map(|rows| plenora_io_model::proposte::RigheStimate {
+                    rows,
+                    source: plenora_io_model::proposte::FonteRighe::Metadata,
+                }),
+            ..Default::default()
+        }
     }
 
     fn layers(&self) -> &[LayerContract] {
@@ -1841,18 +1632,11 @@ impl OpenDatasetHandle for GeoParquetDataset {
     }
 
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
 
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
         // Prima di riaprire il file: il rifiuto viene prima di ogni effetto.
         rifiuta_le_altre_geometrie(&self.altre_geometrie, request.projected_fields.as_deref())?;
         let (sorgente, builder) = self.apri_verificato();
@@ -2516,15 +2300,8 @@ fn read_geo_meta(
     metadati::analizza(grezzo).map(Some)
 }
 
-/// Nome colonna geometria + CRS risolto dai metadati `geo`.
-///
-/// Senza metadato `geo` il file non e' `GeoParquet`, e la specifica non gli
-/// assegna un CRS: il default `OGC:CRS84` di `GeoParquet` 1.1 vale per una colonna
-/// **dichiarata** nel metadato senza la chiave `crs`, non per un Parquet
-/// qualunque con una colonna che si chiama `geometry`. Fino a qui il driver lo
-/// etichettava WGS84 lo stesso, cioe' affermava cio' che il file non dice. Ora
-/// il CRS e' `missing`, oppure quello che `--assume-crs` nomina, come per un
-/// CSV.
+/// Ricava geometria e CRS dai metadati geo. Senza geo il CRS è missing o assunto esplicitamente;
+/// il default CRS84 vale solo per colonne dichiarate senza chiave crs.
 fn resolve_geometry_and_crs(
     schema: &Schema,
     geo: Option<&MetadatiGeo>,
@@ -2613,15 +2390,7 @@ fn resolve_geometry_and_crs(
     Ok((primary, crs))
 }
 
-/// Il CRS della colonna primaria, nei tre stati che la specifica distingue.
-///
-/// * **assente** -- lo schema dice `OGC:CRS84`, ed e' l'unico caso in cui il
-///   driver puo' assumerlo;
-/// * **`null`** -- il file dichiara di **non** avere un CRS. Trasformarlo in
-///   CRS84, come faceva la prima stesura, e' mettere in bocca a chi ha scritto
-///   il file un'affermazione che non ha fatto: chi legge crederebbe di avere
-///   coordinate in WGS84 dove nessuno lo ha detto;
-/// * **documento** -- il PROJJSON dichiarato.
+/// Distingue il CRS primario assente (CRS84), null (nessun CRS dichiarato) e documento PROJJSON.
 fn crs_from(geo: &MetadatiGeo) -> Result<CrsResolution> {
     crs_della_colonna(&geo.primaria)
 }
@@ -2919,28 +2688,11 @@ const FORME_DEL_COVERING: [&[&str]; 2] = [
     &["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"],
 ];
 
-/// Il `covering` regge il confronto con lo schema fisico del file?
+/// Verifica che il covering fisico sia una struct alla radice con figli ordinati
+/// xmin/ymin/xmax/ymax, o xmin/ymin/zmin/xmax/ymax/zmax, omogenei FLOAT o DOUBLE.
 ///
-/// Qui si verifica cio' che lo schema JSON non puo' vedere. Lo schema conosce i
-/// **percorsi** dichiarati nel metadato; il file ha una struct vera, con dei
-/// figli veri, in un ordine vero, di un tipo vero, e con una ripetizione sua.
-/// La specifica 1.1 pretende (§ *Bounding Box Columns*):
-///
-/// * la colonna sta **alla radice**, e non dentro un altro gruppo;
-/// * i figli si chiamano `xmin, ymin, xmax, ymax`, **in quest'ordine**, oppure
-///   `xmin, ymin, zmin, xmax, ymax, zmax` se c'e' la terza dimensione: niente
-///   figli in piu', niente `zmin` da solo, niente ordine diverso;
-/// * i figli sono `FLOAT` **oppure** `DOUBLE`, e tutti dello stesso tipo;
-/// * la ripetizione della colonna e' **quella della geometria**: un riquadro
-///   se e solo se c'e' una geometria.
-///
-/// La prima stesura guardava solo che i percorsi esistessero, che avessero la
-/// stessa radice, che le foglie fossero `DOUBLE` e non ripetute. Cercare le
-/// foglie per percorso non dice niente sul loro ordine -- una struct ordinata
-/// `ymin, xmin, xmax, ymax` le contiene tutte -- `max_rep_level` esclude le
-/// liste ma lascia passare una geometria opzionale con un riquadro
-/// obbligatorio, e pretendere `DOUBLE` rifiutava come malformato un file che la
-/// specifica dichiara valido.
+/// La ripetizione
+/// deve coincidere con quella della geometria.
 fn covering_riconciliato(
     parquet: &parquet::schema::types::SchemaDescriptor,
     nome_geometria: &str,
@@ -3295,18 +3047,8 @@ fn build_bbox_columns(geom: &BinaryArray, geometria_nullable: bool) -> Result<Ve
     Ok(vec![Arc::new(struttura)])
 }
 
-/// Estrae dai metadati `geo.columns.<primary>.covering.bbox` la lista dei
-/// nomi delle colonne bbox del covering spaziale (finding #4 review
-/// 2026-08-15). Un file scritto dal writer post-fix dichiara esplicitamente
-/// il mapping; per i file legacy (anche quelli emessi dai nostri writer
-/// precedenti) il chiamante puo' fare fallback ai nomi convenzionali
-/// `BBOX_COLS`.
-/// I quattro **percorsi** del covering dichiarato, gia' validati da `metadati`.
-///
-/// Percorsi e non nomi: lo schema 1.1.0 pretende due segmenti per spigolo, cioe'
-/// una colonna struct. `metadati` restituisce `None` quando il covering non c'e'
-/// e quando sta in un documento 1.0.0, dove la specifica non gli attribuisce
-/// significato.
+/// Restituisce i quattro percorsi covering già validati, di due segmenti ciascuno nello schema
+/// 1.1.0. Restituisce `None` se assente o in 1.0.0, dove covering non ha significato.
 fn covering_bbox_paths(geo: Option<&MetadatiGeo>) -> Option<[Vec<String>; 4]> {
     geo.and_then(|g| g.primaria.covering.clone())
 }
@@ -3578,14 +3320,8 @@ fn build_geo_metadata(
     .to_string())
 }
 
-/// Il metadato `geo` con il documento PROJJSON **tale e quale**.
-///
-/// Fino alla rilettura 11 il documento passava da `serde_json::Value`: le
-/// chiavi uscivano riordinate e i numeri riscritti come `f64`
-/// (`0.99960000000000000000000001` diventava `0.9996`, `9E0` diventava `9.0`),
-/// e la definizione si dichiarava conservata. Ora il documento entra come
-/// valore grezzo (`RawValue`), che si serializza con i suoi byte; il resto del
-/// metadato si costruisce come prima, con le chiavi nello stesso ordine.
+/// Costruisce geo conservando il documento PROJJSON come `RawValue`, senza riordinare chiavi o
+/// riscrivere numeri. Il resto dei metadati usa l’ordine di serializzazione del writer.
 fn geo_con_documento(
     geom_name: &str,
     senza_crs: &serde_json::Value,

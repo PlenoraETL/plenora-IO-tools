@@ -1,12 +1,6 @@
 //! Modello budget unificato (`PRODUCT.md § Budget e limiti`,
 //! INV-1..INV-6, INV-9, INV-11..INV-13).
 //!
-//! Il modulo introduce il modello nuovo **accanto** a [`crate::limits`] e
-//! [`crate::resource`], che restano invariati: lo step M1/S1 non cambia il
-//! comportamento del core. Nessun tipo di questo modulo governa ancora un
-//! percorso di produzione; la migrazione dei driver e della CLI avviene in
-//! M3/S4 e la rimozione del modello legacy in M4/S7.
-//!
 //! Struttura: un [`PipelineContext`] condiviso porta le grandezze
 //! pipeline-wide (deadline, input osservato, memoria, spill, entry visitate,
 //! cancellazione, pool opzionale); gli [`OperationBudget`] figli portano i
@@ -109,16 +103,8 @@ use crate::error::{ErrorPhase, PlenoraIoError, PublicMessage, Result};
 /// riusato, un id no.
 static NEXT_PIPELINE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Alloca un'identita' di pipeline senza wrap.
-///
-/// `fetch_add` avvolge in silenzio: all'esaurimento dello spazio degli id
-/// due pipeline distinte riceverebbero lo stesso valore, e il permit
-/// dell'una diventerebbe spendibile sull'altra. E' il contrario esatto di
-/// cio' che l'identita' serve a garantire, quindi qui si fallisce chiuso.
-///
-/// L'ultimo id non viene mai consegnato: il contatore conserva il
-/// *prossimo* valore, e rifiutarsi di superarlo tiene l'invariante
-/// "contatore sempre incrementabile" senza casi limite.
+/// Alloca identità di pipeline monotone senza wrap per impedire il riuso fra permit. Rifiuta
+/// l’esaurimento e non consegna l’ultimo id, mantenendo il contatore incrementabile.
 fn allocate_pipeline_id(counter: &AtomicU64) -> Result<u64> {
     let mut current = counter.load(Ordering::Acquire);
     loop {
@@ -162,12 +148,7 @@ const PIPELINE_IDS_EXHAUSTED: &str = "spazio delle identita' di pipeline esaurit
 const SHRINK_ABOVE_RESERVATION: &str = "la riduzione supera la quota gia' prenotata";
 const SHRINK_TO_ZERO: &str = "un batch custodito non puo' occupare zero byte";
 
-/// Una quota superata.
-///
-/// Il parametro era gia' `&'static str` prima di S9 — nessuno di questi
-/// messaggi e' mai stato costruito a runtime — quindi la migrazione qui e' un
-/// cambio di costruttore e nient'altro: stesso testo, stesso wire, ma ora il
-/// tipo dice che non puo' essere altrimenti.
+/// Errore di configurazione delle quote con messaggio statico redatto.
 fn configuration_error(message: &'static str) -> PlenoraIoError {
     crate::error_table::Situation::InvalidQuota.error_with(&PublicMessage::Curated(message))
 }
@@ -213,24 +194,11 @@ impl EntryKind {
     }
 }
 
-/// Identita' di una entry osservata dal preflight.
+/// Entry osservata dal preflight con percorso lessicale codificato dal core.
 ///
-/// Il path arriva **gia' normalizzato** dal core: la normalizzazione dipende
-/// dal filesystem e dalla piattaforma, che il modello non conosce.
-///
-/// I due valori in byte sono distinti e non intercambiabili:
-///
-/// - `metadata_size` entra nel **digest**: e' cio' che rende rilevabile una
-///   mutazione in place;
-/// - `charged_input_bytes` conta verso **`max_input_bytes`**: e' cio' che il
-///   bordo si impegna a leggere davvero.
-///
-/// Per una directory il secondo e' zero — non c'e' contenuto da leggere — e
-/// anche il primo lo e': la dimensione riportata di una directory e' un
-/// artefatto del filesystem, e le sue voci sono gia' nel digest una per una,
-/// quindi includerla aggiungerebbe rumore senza aggiungere rilevazione. Le
-/// due costruzioni sono metodi distinti proprio perche' la regola resti
-/// strutturale invece che una convenzione del chiamante.
+/// `metadata_size`
+/// partecipa al digest e `charged_input_bytes` alla quota input; per le directory entrambi sono
+/// zero, mentre le entry figlie sono contate separatamente.
 #[derive(Clone, Copy, Debug)]
 pub struct SourceEntry<'a> {
     path_identity_bytes: &'a [u8],
@@ -271,23 +239,11 @@ impl<'a> SourceEntry<'a> {
         }
     }
 
-    /// Codifica **senza perdita** del percorso lessicale, cosi' come il
-    /// chiamante lo ha visto.
+    /// Codifica iniettiva e stabile del percorso lessicale visto dal chiamante, senza
+    /// canonicalizzazione o conversioni con perdita.
     ///
-    /// Non e' un percorso normalizzato e non e' un'identita' canonica del
-    /// filesystem: `a/../b` e `b` restano distinti, e due hard link allo
-    /// stesso inode pure. Lo dice il nome perche' il nome precedente,
-    /// `normalized_path`, prometteva una normalizzazione che nessuno faceva.
-    ///
-    /// La canonicalizzazione e' **deliberatamente esclusa**:
-    /// `std::fs::canonicalize` segue i symlink, e il preflight li rifiuta
-    /// invece di seguirli. Farla qui allargherebbe il contratto della
-    /// sorgente proprio nel punto in cui e' stato ristretto.
-    ///
-    /// Serve una sola proprieta': **iniettivita' e stabilita'**. Due corse
-    /// sulla stessa sorgente devono dare lo stesso digest, e due sorgenti
-    /// diverse no. Una conversione con perdita — `to_string_lossy` sostituisce
-    /// ogni sequenza non valida con U+FFFD — romperebbe la seconda meta'.
+    /// Percorsi lessicalmente diversi e hard link
+    /// restano distinti; il preflight rifiuta i symlink.
     #[must_use]
     pub const fn path_identity_bytes(&self) -> &'a [u8] {
         self.path_identity_bytes
@@ -340,16 +296,8 @@ impl<'a> SourceEntry<'a> {
     }
 }
 
-/// Accumulatore del digest: XOR dei valori per-entry.
-///
-/// Lo XOR e' **insensibile all'ordine**, e deve esserlo: l'ordine di
-/// enumerazione di una directory non e' stabile fra due scansioni ne' fra
-/// due filesystem, quindi un digest sensibile all'ordine segnalerebbe una
-/// mutazione che non c'e'. I path sono unici dentro una sorgente, quindi non
-/// esiste la coppia identica che lo XOR annullerebbe.
-///
-/// Non usa atomiche: vive dentro lo stato di osservazione, protetto dallo
-/// stesso mutex che rende conteggio, byte e digest un aggiornamento unico.
+/// Digest XOR delle entry, indipendente dall’ordine di enumerazione e protetto dal mutex dello
+/// stato di osservazione. I percorsi delle entry sono unici nella sorgente.
 #[derive(Clone, Copy, Debug, Default)]
 struct DigestAccumulator {
     high: u64,
@@ -479,17 +427,8 @@ impl Gauge {
         }
     }
 
-    /// Preleva `amount` rispettando **insieme** la capacita' residua e un
-    /// tetto derivato sul consumo cumulativo, in una sola osservazione
-    /// atomica.
-    ///
-    /// Calcolare il consumo proiettato con una `load` e poi prelevare con una
-    /// `compare_exchange` separata lascia una finestra fra le due: due
-    /// richieste concorrenti possono osservare lo stesso consumo, superare
-    /// entrambe il controllo del tetto e prelevare entrambe. Il tetto
-    /// verrebbe cosi' sforato senza che nessuna delle due lo veda. Qui
-    /// proiezione e prelievo avvengono sullo **stesso** valore osservato:
-    /// se il CAS fallisce, il tetto viene riproiettato sul valore nuovo.
+    /// Preleva `amount` verificando capacità residua e tetto cumulativo derivato sullo stesso
+    /// valore atomico. Un CAS fallito ripete anche il controllo del tetto sul nuovo valore.
     fn try_take_bounded(&self, amount: u64, ceiling: u64) -> TakeOutcome {
         let mut current = self.remaining.load(Ordering::Acquire);
         loop {
@@ -578,15 +517,8 @@ pub struct PipelineLimits {
 }
 
 impl Default for PipelineLimits {
-    /// I default delle risorse provengono dal catalogo delle quote.
-    ///
-    /// Dove divergevano — era il finding L0.2 — vince il valore **piu'
-    /// stretto**, cosi' l'unificazione non allenta in silenzio una quota
-    /// gia' applicata, eccetto il rapporto di uscita (R4c): `max_rows` `10_000_000` e `max_columns` `4_096` da
-    /// `Limits`, `max_output_bytes` 1 GiB da `Limits`.
-    ///
-    /// `max_input_entries` e' nuovo (INV-9) e vale `10_000`: una directory
-    /// di migliaia di file legittimi passa, uno scan illimitato no.
+    /// Default delle risorse dal catalogo delle quote, incluso `max_input_entries` per
+    /// delimitare l’enumerazione.
     fn default() -> Self {
         Self {
             max_input_bytes: Quota::InputBytes.rule().default,
@@ -647,13 +579,8 @@ impl PipelineLimits {
         decompression_ratio: u64, with_decompression_ratio;
     }
 
-    /// Tetto effettivo dei componenti di **una singola geometria**: il
-    /// minimo fra il limite per cella e il suo alias storico `max_vertices`.
-    ///
-    /// E' la stessa composizione di `Limits::effective_wkb()`, preservata
-    /// perche' `--max-vertices` e' un flag vivo della CLI: senza questo
-    /// metodo la migrazione al modello unificato allenterebbe in silenzio un
-    /// tetto che oggi un utente puo' stringere.
+    /// Tetto dei componenti per geometria: minimo fra limite per cella e alias CLI
+    /// `max_vertices`.
     #[must_use]
     pub fn effective_wkb_components(&self) -> usize {
         self.max_wkb_components.min(self.max_vertices)
@@ -820,19 +747,8 @@ pub enum ObservedInput {
     Bytes(u64),
 }
 
-/// Osservazione della sorgente come **state machine linearizzabile**.
-///
-/// Conteggio delle entry, byte addebitati e digest non sono tre contatori
-/// indipendenti: sono tre facce dello stesso fatto, "quali entry ho
-/// osservato". Tenerli in atomiche separate avrebbe reso osservabile uno
-/// stato intermedio — entry gia' contata e byte non ancora sommati, o
-/// viceversa — e avrebbe reso possibile un aggiornamento parziale in caso di
-/// errore. Sotto un mutex unico la transizione e' una sola assegnazione dopo
-/// tutti i controlli: o passa tutta o non passa niente.
-///
-/// La pubblicazione e' terminale: dopo `Published` nessuna entry nuova e'
-/// accettabile, perche' il footprint gia' consegnato dichiara un insieme che
-/// non puo' piu' cambiare.
+/// Stato linearizzabile dell’osservazione: entry, byte e digest cambiano insieme sotto un mutex,
+/// dopo tutti i controlli. `Published` è terminale e rifiuta nuove entry.
 #[derive(Debug)]
 enum SourceObservation {
     Collecting {
@@ -1076,18 +992,8 @@ impl PipelineContext {
             .checked_duration_since(self.inner.clock.now())
     }
 
-    /// Verifica che la pipeline sia ancora eseguibile.
-    ///
-    /// Le due condizioni non sono conflate: la cancellazione del chiamante
-    /// produce un errore `cancelled`, la deadline scaduta un errore
-    /// `timeout`. Un consumer distingue "l'utente ha chiesto stop" da "il
-    /// budget temporale e' finito".
-    ///
-    /// La deadline e' un `timeout` e non una quota (`resource_limit`):
-    /// PUBLIC-SURFACES-1.0 SURF-010 vuole la scadenza di una deadline
-    /// dichiarata osservabile come `timeout`, ed ERRORS-1.0 ERR-001 la
-    /// categoria piu' precisa. Fino alla 4.1.0 usciva `resource_limit` con
-    /// `LIMIT_EXCEEDED`.
+    /// Verifica che la pipeline sia attiva. Restituisce `cancelled` per cancellazione del chiamante
+    /// e `timeout` per scadenza del token o della durata della pipeline (SURF-010).
     ///
     /// # Errors
     ///
@@ -1215,39 +1121,13 @@ impl PipelineContext {
             .map_or(locale, |pool| locale.min(kind.pooled(pool).capacity()))
     }
 
-    /// Osserva l'input consumando il `permit` e pubblica il footprint.
-    ///
-    /// Unica fabbrica di [`SourceFootprint`] e unico canale di
-    /// registrazione (INV-13). One-shot per costruzione: il permit e' preso
-    /// per `move` e non e' `Clone`, quindi una seconda osservazione con lo
-    /// stesso permit non e' scrivibile.
-    ///
-    /// **Non ha parametri oltre al permit.** Byte, entry e digest sono tutti
-    /// accumulati dal context durante l'enumerazione via
-    /// [`Self::note_entry_visited`]: il footprint pubblicato descrive
-    /// esattamente cio' che il preflight ha osservato, e non c'e' alcun
-    /// valore che il chiamante possa dichiarare senza averlo misurato. Con i
-    /// byte come parametro sarebbe rimasta una seconda sorgente di verita'
-    /// per la grandezza che governa `output_expansion_ratio`.
-    ///
-    /// La pubblicazione e' **terminale**: dopo questa chiamata ogni nuova
-    /// entry viene rifiutata, perche' il footprint consegnato dichiara un
-    /// insieme che non puo' piu' cambiare.
+    /// Consuma il permit non clonabile e pubblica una sola volta il footprint accumulato da
+    /// `note_entry_visited`, senza accettare conteggi dichiarati dal chiamante.
     ///
     /// # Errors
-    ///
-    /// Restituisce [`PlenoraIoError::LimitExceeded`] se il permit appartiene
-    /// a un'altra pipeline o se l'input risulta gia' pubblicato, e l'errore
-    /// di [`Self::ensure_active`] se la pipeline non e' piu' attiva.
-    ///
-    /// **Un errore non modifica lo stato precedente.** Detto altrimenti: la
-    /// chiamata o pubblica, o non lascia traccia. Non equivale a dire che lo
-    /// stato resti `Collecting` — formulazione che questa doc portava fino a
-    /// S4.b.3 ed era falsa nel caso del secondo publish: li' lo stato
-    /// precedente e' `Published`, l'errore lo lascia `Published`, e
-    /// [`ObservedInput`] continua a riportare il footprint gia' registrato.
-    /// La pubblicazione e' terminale in entrambe le direzioni: non si
-    /// ripubblica, e non si torna indietro.
+    /// Rifiuta permit
+    /// estraneo, input già pubblicato o pipeline inattiva senza modificare lo stato precedente,
+    /// incluso `Published`.
     // Il passaggio per valore e' l'invariante, non una svista: il permit e'
     // one-shot e non `Clone`, quindi consumarlo qui e' cio' che rende
     // impossibile una seconda osservazione. Prenderlo per riferimento — o
@@ -1265,21 +1145,11 @@ impl PipelineContext {
         lock_recover(&self.inner.observation).publish()
     }
 
-    /// Registra una entry visitata durante l'enumerazione della sorgente.
+    /// Registra atomicamente entry, byte addebitati e digest, dopo tutti i controlli; una directory
+    /// conta come entry con zero byte.
     ///
-    /// E' l'unico punto in cui la sorgente viene osservata, e applica in un
-    /// solo atto le tre grandezze che descrivono l'insieme osservato:
-    /// `max_input_entries` (INV-9), `max_input_bytes` sui byte addebitati
-    /// dall'entry, e il digest dell'identita'. Sono tre facce dello stesso
-    /// fatto, non tre contatori indipendenti: separarle avrebbe reso
-    /// osservabile uno stato intermedio e possibile un aggiornamento
-    /// parziale.
-    ///
-    /// I controlli precedono ogni scrittura, quindi **un rifiuto non lascia
-    /// nulla di aggiornato**: ne' il conteggio, ne' i byte, ne' il digest.
-    ///
-    /// Una directory conta per il numero di entry ma addebita zero byte: e'
-    /// proprio la parte che `max_input_bytes` da solo non vedrebbe.
+    /// Rifiuta input già pubblicato, quote o overflow senza
+    /// aggiornamenti parziali.
     ///
     /// # Errors
     ///
@@ -1326,12 +1196,8 @@ impl PipelineContext {
         })
     }
 
-    /// Prenota uno slot di concorrenza.
-    ///
-    /// Senza [`ResourcePool`] non esiste alcuna quota di concorrenza: la
-    /// lease e' un no-op che non conta nulla (INV-12). "No-op" significa
-    /// "nessuna quota", non "non fallisce mai": il controllo di
-    /// cancellazione e deadline resta.
+    /// Prenota uno slot di concorrenza nel pool, o una lease no-op senza pool. Restituisce errore
+    /// per quota esaurita o pipeline inattiva, anche nel caso no-op.
     ///
     /// # Errors
     ///
@@ -1746,33 +1612,11 @@ impl InternalMemoryLease {
         self.bytes
     }
 
-    /// Riduce la prenotazione a `bytes`, restituendo solo l'eccedenza.
+    /// Riduce la lease a `bytes` restituendo solo l’eccedenza, senza un intervallo non
+    /// contabilizzato durante l’handoff per move.
     ///
-    /// E' l'handoff della memoria fra chi materializza un batch e chi lo
-    /// custodisce. Il materializzatore prenota largo — target del batch piu'
-    /// il tetto per cella — perche' prima di leggere non sa quanto occupera'
-    /// davvero; a batch costruito la grandezza e' nota, e la prenotazione va
-    /// portata a quella.
-    ///
-    /// Deve avvenire **senza restituire e riprendere**. Rilasciare la lease e
-    /// riacquistarne una piu' piccola lascerebbe un istante in cui il batch e'
-    /// in RAM e non lo conta nessuno: con un budget condiviso — cioe'
-    /// `convert` — un'altra operazione puo' infilarsi in quella finestra e
-    /// prenotare memoria che di fatto non c'e'. Qui la quota contabilizzata
-    /// scende da `self.bytes` a `bytes` e basta: non passa mai per zero.
-    ///
-    /// Dopo la riduzione la lease si sposta per `move` a chi custodisce il
-    /// batch. Un `move` non tocca il gauge, quindi il passaggio di proprieta'
-    /// e' gratuito e per costruzione senza finestra.
-    ///
-    /// **Ridurre a zero e' rifiutato.** Un batch custodito occupa sempre
-    /// almeno il proprio ingombro strutturale — l'elemento in coda, l'`Arc`
-    /// dello schema, i metadati Arrow — anche quando non ha righe ne'
-    /// colonne. Una lease da zero byte dichiarerebbe che un oggetto vivo non
-    /// occupa nulla, cioe' rimetterebbe in circolo la stessa finestra non
-    /// contabilizzata che `shrink_to` esiste per chiudere, solo scritta in un
-    /// altro modo. Chi vuole davvero smettere di contabilizzare il batch
-    /// rilascia la lease, e allora il batch non e' piu' custodito.
+    /// Rifiuta zero e aumenti con `LimitExceeded`: anche
+    /// un batch vuoto custodito occupa memoria strutturale.
     ///
     /// # Errors
     ///
@@ -1957,29 +1801,11 @@ impl ReadBudgetParts {
         self.expected.as_ref()
     }
 
-    /// Scompone le parti nei componenti trasportati, **per move**.
+    /// Scompone le parti per move, separando il permit esclusivamente per model e core.
     ///
-    /// # API workspace-internal
-    ///
-    /// Questo e' l'**unico** punto in cui il permit si separa dalle parti, ed
-    /// e' riservato a `plenora-io-model` e `plenora-io-core`. Fino a S4.b.3
-    /// esisteva accanto a questo un `take_input_permit()` pubblico: due vie
-    /// per la stessa separazione, di cui una contraddiceva la lettera di
-    /// INV-13. Ne resta una, marcata e sorvegliata dal gate
-    /// `scripts/check_permit_boundary.py`.
-    ///
-    /// Rust non sa esprimere "pubblico dentro il workspace": `pub(crate)` non
-    /// basta — il core e' un crate distinto — e non esiste un `pub(workspace)`.
-    /// Il confine e' quindi convenzionale, e regge su tre fatti verificabili
-    /// invece che su una promessa del linguaggio: entrambi i crate sono
-    /// `publish = false`, l'elemento e' `#[doc(hidden)]`, e il gate rifiuta
-    /// qualunque uso fuori dai due crate.
-    ///
-    /// Consumare le parti, invece di prestarne un riferimento, e' cio' che
-    /// rende esplicito che quello trasportato e' l'unico esemplare: clonare
-    /// il budget sarebbe innocuo per i contatori — condividono lo stesso
-    /// `PipelineContext` — ma renderebbe indistinguibile il passaggio dalla
-    /// rigenerazione, e il permit non e' clonabile affatto.
+    /// API
+    /// workspace-internal `doc(hidden)` in crate `publish = false`, sorvegliata da
+    /// `scripts/check_permit_boundary.py` perché Rust non offre visibilità di workspace.
     #[doc(hidden)]
     #[must_use]
     pub fn into_components(

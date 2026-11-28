@@ -1,44 +1,8 @@
-//! I metadati `geo` di `GeoParquet`, validati per intero.
+//! Valida integralmente i metadati geo per le versioni 1.0.0 e 1.1.0.
 //!
-//! # Che cosa c'era prima
-//!
-//! `serde_json::from_str(&raw).ok()`. Un metadato `geo` malformato diventava
-//! `None`, cioe' **indistinguibile da un file che `geo` non ce l'ha**: il
-//! driver passava a indovinare la colonna geometria fra `geometry`, `geom` e
-//! `wkb`, e la colonna indovinata poteva non essere quella che
-//! `primary_column` dichiarava. Un `GeoParquet` corrotto veniva letto come
-//! Parquet semplice, e nessuno lo sapeva.
-//!
-//! Dei campi del documento ne venivano consultati cinque -- `primary_column`,
-//! `columns`, `crs`, `geometry_types`, `covering.bbox`. `version`, `encoding`,
-//! `edges`, `orientation`, `epoch` e il `bbox` di colonna non venivano guardati
-//! affatto. Le due conseguenze che pesavano:
-//!
-//! * una colonna con `encoding` nativo `GeoArrow` -- valida in `GeoParquet` 1.1
-//!   -- veniva consegnata a valle etichettata `geoarrow.wkb`, cioe' **letta
-//!   come se fosse WKB**;
-//! * `edges: "spherical"` veniva trattato come planare, e i bordi sferici non
-//!   sono una nota di stile: cambiano il significato geometrico dei dati.
-//!
-//! # Le due famiglie di rifiuto
-//!
-//! Sono distinte, e la distinzione e' il contratto di questo modulo:
-//!
-//! * **non conforme** -- il documento non rispetta la specifica. Errore di
-//!   formato, `IoErrorCode::Format`.
-//! * **valida e non supportata** -- il documento e' corretto e chiede una
-//!   semantica che questa libreria non implementa. `IoErrorCode::Unsupported`.
-//!
-//! Confonderle manderebbe chi legge a correggere un file che non ha niente che
-//! non va, o ad aspettare da noi una funzione che non abbiamo.
-//!
-//! # Il perimetro dichiarato
-//!
-//! Si accettano **esattamente** `1.0.0` e `1.1.0`, i due valori che gli schemi
-//! ufficiali fissano; la correzione `v1.1.0+p1` tiene `1.1.0` nei metadati.
-//! Qualunque altra versione, `2.x` compresa, e' una versione non supportata --
-//! non un JSON malformato. Il supporto arriva fino a 1.1 e si ferma li', e lo
-//! dice invece di lasciarlo dedurre.
+//! Distingue documenti non
+//! conformi (`Format`) da versioni o semantiche valide non supportate (`Unsupported`), evitando di
+//! interpretare GeoArrow come WKB o bordi sferici come planari.
 
 use std::collections::BTreeMap;
 
@@ -77,19 +41,8 @@ const NOMI_DI_TIPO: [(&str, GeometryType); 7] = [
     ("GeometryCollection", GeometryType::GeometryCollection),
 ];
 
-/// I suffissi di dimensionalita' ammessi dallo schema ufficiale.
-///
-/// Sono due, e non quattro. Il pattern e'
-/// `^(GeometryCollection|(Multi)?(Point|LineString|Polygon))( Z)?$` in
-/// entrambi gli schemi, 1.0.0 e 1.1.0: **`" M"` e `" ZM"` non esistono** in
-/// `GeoParquet`.
-///
-/// La prima stesura li ammetteva, e la ragione che ci aveva scritto accanto --
-/// «il nostro writer li emette, rifiutarli renderebbe illeggibili i file che
-/// abbiamo scritto noi» -- era il ragionamento sbagliato: il writer emetteva
-/// metadati non conformi, e la conclusione giusta era correggere il writer, non
-/// allargare il lettore. Ora il writer rifiuta di scrivere geometrie XYM e
-/// XYZM, e il lettore rifiuta le loro etichette.
+/// Ammette solo dimensionalità XY e Z per i tipi geometrici degli schemi ufficiali 1.0.0 e
+/// 1.1.0. Le etichette M e ZM sono rifiutate sia in lettura sia in scrittura.
 const SUFFISSI: [(&str, CoordinateDimensions); 2] = [
     (" Z", CoordinateDimensions::Xyz),
     ("", CoordinateDimensions::Xy),
@@ -121,26 +74,15 @@ pub enum Orientamento {
     Antiorario,
 }
 
-/// Il sistema di riferimento dichiarato da una colonna.
-///
-/// Sono **tre** stati, e la specifica li distingue: il campo assente vuol dire
-/// `OGC:CRS84`, il campo `null` vuol dire che il CRS non c'e' -- mancante o
-/// sconosciuto -- e un documento PROJJSON vuol dire quel CRS.
-///
-/// La prima stesura ne aveva due: assente e `null` finivano tutt'e due in
-/// `None`, e il driver li trasformava tutt'e due in CRS84. Un file che dichiara
-/// esplicitamente di **non sapere** il proprio CRS veniva letto come se avesse
-/// dichiarato di essere in WGS84, che e' un'affermazione che nessuno aveva
-/// fatto.
+/// CRS della colonna: assente significa CRS84, null significa mancante o sconosciuto, un
+/// documento PROJJSON indica il CRS dichiarato.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Crs {
     /// Il campo non c'e': la specifica dice `OGC:CRS84`.
     Assente,
     /// Il campo c'e' e vale `null`: il CRS non e' dichiarato.
     Nullo,
-    /// Un documento PROJJSON: il valore, per leggerlo, e il **testo** com'e'
-    /// nel file, per conservarlo. Fino alla rilettura 11 c'era solo il valore,
-    /// e la definizione che il driver consegnava era la sua riscrittura.
+    /// Documento PROJJSON con valore per la lettura e testo originale per la conservazione.
     Documento {
         valore: serde_json::Value,
         testo: String,
@@ -166,12 +108,8 @@ pub struct MetadatiGeo {
 /// I metadati di una colonna geometrica, validati.
 #[derive(Clone, Debug)]
 pub struct ColonnaGeo {
-    /// Il documento JSON della colonna, conservato per `geoparquet.column`.
-    ///
-    /// E' una superficie di contratto gia' pubblicata: la validazione la
-    /// verifica, non la riscrive. E' il testo del file: fino alla rilettura 13
-    /// passava da `serde_json::Value`, con le chiavi riordinate e i numeri
-    /// riscritti da `f64`.
+    /// Documento JSON originale della colonna per `geoparquet.column`, validato senza riscrivere
+    /// chiavi o numeri.
     pub grezza: String,
     /// I tipi dichiarati. Puo' essere vuoto: la specifica lo ammette, e vuol
     /// dire «non vincolato», non «nessuna geometria».
@@ -183,19 +121,8 @@ pub struct ColonnaGeo {
     pub bbox: Option<Vec<f64>>,
     /// Il numero, com'era scritto nel documento.
     pub epoch: Option<String>,
-    /// I quattro **percorsi di colonna** del `covering.bbox`, in ordine
-    /// `xmin, ymin, xmax, ymax`.
-    ///
-    /// Percorsi, non nomi: lo schema 1.1.0 pretende esattamente due segmenti
-    /// per spigolo, il secondo uguale al nome dello spigolo -- `["bbox",
-    /// "xmin"]` -- cioe' una colonna struct con quattro figli. La prima stesura
-    /// leggeva e scriveva un solo segmento, e quei documenti **non erano
-    /// `GeoParquet` 1.1 validi**.
-    ///
-    /// Vale `None` quando il covering non c'e', e quando c'e' in un documento
-    /// **1.0.0**: li' la specifica non gli attribuisce alcun significato, e
-    /// darglielo lo darebbe noi. Restare senza pruning e' il verso in cui
-    /// questo driver sbaglia per contratto.
+    /// Percorsi covering xmin/ymin/xmax/ymax: due segmenti per spigolo, il secondo uguale al suo
+    /// nome. `None` se assente o in un documento 1.0.0.
     pub covering: Option<[Vec<String>; 4]>,
 }
 
@@ -309,9 +236,7 @@ fn leggi(
 struct TestiGrezzi {
     colonna: String,
     crs: Option<String>,
-    /// Il numero dell'epoca, byte per byte: da `f64` un decimale oltre la sua
-    /// precisione usciva riscritto (rilettura 13), come i numeri del PROJJSON
-    /// fino alla rilettura 11.
+    /// Numero dell’epoca conservato byte per byte, senza conversione in `f64`.
     epoch: Option<String>,
 }
 
@@ -679,30 +604,11 @@ fn epoch(
         })
 }
 
-/// Il `covering.bbox`, come lo schema 1.1.0 lo definisce.
+/// In `GeoParquet` 1.1.0 ogni spigolo del covering è un percorso di due segmenti, con il nome dello
+/// spigolo al secondo posto.
 ///
-/// # Due segmenti, non uno
-///
-/// Ogni spigolo e' un percorso di **esattamente due** segmenti, il secondo
-/// uguale al nome dello spigolo: `["bbox", "xmin"]`. E' la forma di una colonna
-/// **struct** con quattro figli, ed e' l'unica che lo schema ammette --
-/// `minItems: 2, maxItems: 2`, con `{"const": "xmin"}` in seconda posizione.
-///
-/// La prima stesura accettava un solo segmento e lo chiamava «utilizzabile»,
-/// trattando quello a due segmenti come «valido e inutilizzabile»: esattamente
-/// al contrario. E il writer emetteva la forma piatta, cioe' scriveva documenti
-/// che `GeoParquet` 1.1 non ammette.
-///
-/// # E solo in 1.1.0
-///
-/// `covering` non esiste nello schema 1.0.0. Un documento 1.0.0 che lo porta
-/// resta **valido** -- l'oggetto-colonna non ha `additionalProperties: false`
-/// in nessuna delle due versioni, quindi le chiavi in piu' sono ammesse -- e
-/// quel campo non ha significato: attribuirglielo lo attribuiremmo noi. Viene
-/// percio' ignorato, e nemmeno validato nella forma, perche' non c'e' una forma
-/// che quella versione gli imponga.
-///
-/// Le colonne senza covering dichiarato restano dati utente.
+/// In 1.0.0 `covering` è una proprietà aggiuntiva senza significato,
+/// ignorata senza validazione; le colonne senza covering restano dati utente.
 fn covering(
     oggetto: &serde_json::Map<String, serde_json::Value>,
     versione: &'static str,

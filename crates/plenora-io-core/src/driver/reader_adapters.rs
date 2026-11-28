@@ -28,31 +28,11 @@ use crate::request::{effective_batch_rows, incremental_batch_memory_size, BatchT
 use super::{limite_o_scadenza, saturating_usize, LayerReader, OpenDatasetHandle};
 use crate::driver::spool::StagedSpool;
 
-/// Collega a un dataset il budget dell'operazione.
+/// Collega budget, quote condivise e verifica del CRS assunto ai reader del dataset, propagando
+/// errori strutturali e di budget.
 ///
-/// Ogni reader consuma colonne, righe, byte e una quota di concorrenza dagli
-/// stessi contatori, anche quando il budget attraversa più componenti della
-/// pipeline.
-///
-/// Prende le **opzioni**, non un budget gia' estratto: la scelta di quale
-/// modello governi i contatori appartiene al core, non ai tredici driver.
-/// Prima di S4.c ogni driver scriveva da se'
-/// il proprio accesso ai contatori, cioe' tredici copie della stessa
-/// decisione. Concentrarla qui e' cio' che ha reso possibile capovolgerla in
-/// un atto solo.
-///
-/// E' anche il punto in cui `--assume-crs` incontra il CRS che ogni driver ha
-/// letto: tutti i driver passano di qui con il dataset aperto, e qui ogni
-/// colonna geometrica si confronta con l'opzione
-/// ([`plenora_io_model::crs::verifica_crs_assunto`]). Prima l'opzione la
-/// leggevano soltanto i driver che la usano, e gli altri la ignoravano in
-/// silenzio; un controllo per driver sarebbe stato dieci copie della stessa
-/// regola, con il rischio che l'undicesimo driver la dimentichi.
-///
-/// # Errori per oggetto
-///
-/// Un oggetto rifiutato resta enumerato anche se nessun oggetto e' leggibile.
-/// Il reader restituisce il suo errore; layers e inspect pubblicano lo stato.
+/// Gli oggetti rifiutati restano enumerabili da layers e inspect,
+/// mentre il loro reader restituisce il rifiuto.
 ///
 /// # Errors
 ///
@@ -228,34 +208,12 @@ impl OpenDatasetHandle for BudgetedDataset {
     }
 }
 
-/// Adapter di lettura *operation-atomic*, non streaming.
+/// Consegna operation-atomic: il primo `next_batch` drena e verifica tutto lo scope nello
+/// `StagedSpool`, senza esporre prefissi prima di un errore.
 ///
-/// Nonostante l'API `LayerReader::next_batch` suggerisca un modello streaming
-/// (batch per batch, con backpressure), questo adapter esegue
-/// `drain_operation` durante la *prima* chiamata di `next_batch`: itera la
-/// sorgente fino a EOF e verifica il contratto su tutti i batch. Solo dopo
-/// aver drenato l'intera sorgente restituisce il primo batch al chiamante.
-///
-/// La ragione e' l'**atomicita' operativa**, dichiarata da `ENGINEERING.md
-/// § Pipeline di lettura`: se una violazione emerge in un qualsiasi punto
-/// della sorgente, il chiamante
-/// non deve aver mai visto un prefisso accepted; l'intera operazione viene
-/// rigettata come un blocco unico. Il pattern semplifica il rollback lato
-/// consumatore (writer, aggregazioni) al costo della latenza al primo batch,
-/// pari alla lettura completa della sorgente.
-///
-/// **La memoria non e' piu' il prezzo di quella garanzia.** I batch verificati
-/// vivono in uno [`StagedSpool`]: restano in RAM sotto una soglia adattiva,
-/// poi migrano su un file temporaneo in Arrow IPC e non tornano indietro. Il
-/// picco e' `soglia + batch corrente`, indipendente dalla dimensione totale
-/// dell'input, e la quota di memoria di ogni batch e' una prenotazione viva
-/// che torna quando il batch lascia la RAM — non un consumo definitivo.
-///
-/// Lo streaming reale, con errore terminale *dopo* batch gia' consegnati,
-/// resta `DeliverySemantics::Streaming`: dichiarabile e non implementata,
-/// perche' cambia il contratto pubblico — servono una categoria d'errore
-/// nuova e un bump di protocollo, non ratificati — e richiede coordinamento
-/// cross-component.
+/// I batch passano dalla RAM al file IPC
+/// oltre soglia, con lease vive e picco soglia più batch corrente; la consegna Streaming resta non
+/// implementata.
 struct BudgetedReader {
     inner: Box<dyn LayerReader>,
     vista: Option<Arc<crate::archivio::Vista>>,
@@ -719,18 +677,8 @@ const fn bounded(residuo: u64, batch_cap: u64) -> u64 {
     }
 }
 
-/// Quota di output ancora prelevabile, sotto **entrambi** i vincoli.
-///
-/// `remaining(OutputBytes)` riporta il solo contatore cumulativo, mentre
-/// `try_lease` applica anche il tetto derivato dall'input osservato
-/// (`output_expansion_ratio`). Prenotare sulla base del solo contatore
-/// significherebbe chiedere una quota che la lease rifiuta: un round-trip di
-/// pochi byte fallirebbe perche' l'adapter ha chiesto il target del batch
-/// invece di cio' che il tetto derivato concede.
-///
-/// Nel modello legacy la differenza non si vedeva perche' l'osservazione
-/// dell'input restringeva direttamente il contatore; qui il tetto e' una
-/// proiezione calcolata a ogni lease, e va composta esplicitamente.
+/// Quota di output prelevabile sotto il contatore cumulativo e il tetto derivato
+/// `output_expansion_ratio`. Compone entrambi prima di chiedere una lease.
 fn output_disponibile(budget: &OperationBudget) -> u64 {
     let capacita = budget.context().limits().max_output_bytes();
     let residuo = budget.remaining(OperationCounter::OutputBytes);
@@ -797,20 +745,11 @@ impl LayerReader for BudgetedReader {
         }
     }
 
-    /// Il totale e' un fatto **solo** dopo un drenaggio concluso senza errore
-    /// terminale.
+    /// Restituisce il totale accettato solo dopo un drenaggio completo senza errore terminale,
+    /// inclusi i batch già consegnati.
     ///
-    /// `rows_scanned` e le righe consegnate coincidono per costruzione: quando
-    /// l'accumulatore delle violazioni resta vuoto ogni batch contato entra
-    /// nello spool, e lo spool consegna esattamente cio' che ha ricevuto.
-    /// Quando invece una violazione emerge, il drenaggio finisce in `Err` e
-    /// `terminal_error` e' impostato: qui si torna a `None`, perche' un totale
-    /// che sopravvive all'errore che lo invalida e' peggio di nessun totale.
-    ///
-    /// Vale anche per una sorgente vuota, dove il drenaggio e' concluso e il
-    /// totale e' `Some(0)`: distinguere "zero righe" da "non lo so" e'
-    /// precisamente cio' che serve a chi deve dichiarare la cardinalita' prima
-    /// di scrivere.
+    /// Una sorgente vuota rende `Some(0)`; prima del completamento
+    /// o dopo un errore rende `None`.
     fn accepted_total(&self) -> Option<u64> {
         (self.drained && self.terminal_error.is_none()).then_some(self.rows_scanned)
     }
@@ -1433,10 +1372,10 @@ fn column_geometry_components(
             inspect_wkb(bytes, &limits)
                 .map_err(|error| {
                     if error.category == ErrorCategory::ResourceLimit
-                        && error.message
-                            == plenora_io_model::quota::Quota::WkbComponents
-                                .exceeded(ErrorPhase::Read)
-                                .message
+                        && error.situazione
+                            == Some(plenora_io_model::error_table::Situation::QuotaExceeded(
+                                plenora_io_model::quota::Quota::WkbComponents,
+                            ))
                         && budget.remaining(OperationCounter::GeometryComponents)
                             < u64::try_from(context_limits.effective_wkb_components())
                                 .unwrap_or(u64::MAX)

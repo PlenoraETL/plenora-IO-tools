@@ -48,19 +48,11 @@ pub mod operazioni;
 /// La superficie runtime: Runtime Binding 1.0 per le sei operazioni.
 pub mod runtime;
 
-/// Il content type che `io.read` ha **prodotto**, non quello che di solito
-/// produce.
+/// Content type della serializzazione IPC effettivamente prodotta da `io.read`, ricavato dalla
+/// stessa opzione del driver.
 ///
-/// Arrow IPC ha due serializzazioni registrate, e `ARROW-INTERCHANGE-1.0 §1`
-/// pretende che il descrittore dichiari quelle accettate e prodotte. Dichiararne
-/// una sola quando se ne producono due direbbe il falso proprio al consumatore
-/// che sceglie il lettore sul content type -- e sbagliare lettore, fra le due,
-/// e' un errore di apertura, non una degradazione.
-///
-/// L'opzione la legge il driver; qui si legge la stessa chiave per **riferire**
-/// che cosa e' uscito. Le due letture non possono divergere senza che una prova
-/// se ne accorga: `il_content_type_segue_la_serializzazione` confronta questo
-/// campo con i byte del file consegnato.
+/// La prova `il_content_type_segue_la_serializzazione` lo confronta con
+/// i byte consegnati.
 fn content_type_consegnato(opzioni: &BTreeMap<String, String>) -> &'static str {
     if opzioni.get("serialization").map(String::as_str) == Some("stream") {
         driver_ipc::Serializzazione::Flusso.content_type()
@@ -326,49 +318,7 @@ pub(crate) fn usage_err(message: &PublicMessage) -> (i32, Value) {
 // imposta dai punti di chiamata.
 #[allow(clippy::needless_pass_by_value)]
 fn map_err(e: plenora_io_model::PlenoraIoError) -> (i32, Value) {
-    use plenora_io_model::IoErrorCode;
-    // Il `code` resta il nostro, e resta agganciato a `IoErrorCode`: e' un
-    // dettaglio strutturato accanto ai quattro assi, e il contratto lo ammette.
-    // Cio' che non doveva essere agganciato al codice interno e' il **codice
-    // d'uscita**, e ora non lo e' piu'.
-    let code = match e.code {
-        IoErrorCode::OutputExists => "OUTPUT_EXISTS",
-        IoErrorCode::Unsupported | IoErrorCode::Capability => "UNSUPPORTED",
-        // L-IO3: `CRS_REQUIRED` dice che il CRS **manca** e il chiamante puo'
-        // fornirlo; fino alla 10.0.0 lo diceva per ogni errore `crs`, anche
-        // per un `.prj` malformato o un'autorita' in conflitto, dove fornire
-        // un CRS non e' la risposta. Quelli sono ora `CRS_INVALID`.
-        IoErrorCode::CrsRequired => "CRS_REQUIRED",
-        IoErrorCode::Crs => "CRS_INVALID",
-        IoErrorCode::Contract | IoErrorCode::Schema => "CONTRACT",
-        IoErrorCode::LimitExceeded => "LIMIT_EXCEEDED",
-        IoErrorCode::ReaderBusy => "READER_BUSY",
-        IoErrorCode::ProjectionUnsupported => "PROJECTION_UNSUPPORTED",
-        IoErrorCode::CrsUnresolved => "CRS_UNRESOLVED",
-        _ => "FORMAT_ERROR",
-    };
-    // Una scadenza e' un `timeout` con codice proprio: cadeva nel ramo
-    // generico e usciva `FORMAT_ERROR`, che a chi legge diceva un file
-    // malformato.
-    let code = match (e.category, e.code) {
-        (ErrorCategory::InvalidConfiguration, _) => "CLI_USAGE",
-        (ErrorCategory::Crs, IoErrorCode::Generic) => "CRS_CONFLICT",
-        (ErrorCategory::NotFound, IoErrorCode::Io) => "SOURCE_NOT_FOUND",
-        (ErrorCategory::NotFound, _) => "NO_LAYER",
-        (ErrorCategory::Cancelled, _) => "CANCELLED",
-        (ErrorCategory::Timeout, IoErrorCode::Cancelled) => "DEADLINE_EXCEEDED",
-        _ => code,
-    };
-    let encoding = plenora_io_model::error_table::Situation::DbfEncodingUndecidable.rule();
-    let code = if e.code == encoding.code
-        && e.category == encoding.category
-        && e.phase == encoding.phase
-        && e.message == encoding.message
-    {
-        encoding.wire_code
-    } else {
-        code
-    };
+    let code = plenora_io_model::error_table::wire_code(&e);
     let document = err_doc(code, &e);
     // La diagnostica interna non conforme e' sostituita da un errore
     // `internal`, e il suo codice d'uscita segue quella categoria come ogni
@@ -520,17 +470,8 @@ fn read_pipeline(cli: &Cli) -> Result<ReadOptions, PlenoraIoError> {
     Ok(opts)
 }
 
-/// Costruisce i due rami di una conversione dallo **stesso** context.
-///
-/// Fino a S4.d la CLI costruiva due `ResourceBudget` scollegati: risolveva il
-/// finding #3 — una riga non deve consumare due volte la stessa quota — ma al
-/// prezzo di due pipeline che non sapevano l'una dell'altra. Memoria e spill
-/// erano contati due volte, e il writer non poteva vedere l'input osservato
-/// dal reader, che e' cio' da cui `output_expansion_ratio` deriva il proprio
-/// tetto (INV-6).
-///
-/// `ConvertBudgetParts` risolve entrambe le cose: contatori cumulativi
-/// indipendenti fra i due rami, `PipelineContext` condiviso.
+/// Costruisce i rami convert con contesto condiviso e contatori cumulativi indipendenti. Rifiuta
+/// flag fuori intervallo e limiti incoerenti.
 ///
 /// # Errors
 ///
@@ -891,21 +832,8 @@ fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
     Ok(())
 }
 
-/// Il driver di un formato **nominato**, non dedotto.
-///
-/// # Perche' non basta `driver_for_path`
-///
-/// Quella funzione guarda l'estensione della destinazione, ed e' la cosa che il
-/// profilo io-tools vieta per le operazioni che richiedono un formato
-/// esplicito. Non e' una finezza formale: un'estensione e' una convenzione del
-/// filesystem che non appartiene a nessun vocabolario -- `.json` e' `GeoJSON` qui
-/// e mille altre cose altrove -- mentre l'identificatore di formato e' una voce
-/// del catalogo versionato, cioe' una cosa di cui il componente risponde.
-///
-/// I nomi sono gli `id` che `io.catalog` rende.
-/// `ogni_formato_del_catalogo_ha_un_driver` li confronta nei due versi: un
-/// formato annunciato e non scrivibile sarebbe una capacita' falsa, e un driver
-/// che il catalogo non nomina sarebbe una capacita' nascosta.
+/// Risolve il formato esplicitamente nominato fra gli id del catalogo. Non deduce il formato
+/// dall’estensione del percorso per le operazioni che richiedono un formato esplicito.
 fn driver_per_formato(id: &str) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
     let driver: Box<dyn FormatDriver> = match id {
         "geoparquet" => Box::new(driver_geoparquet::GeoParquetDriver),
@@ -993,54 +921,43 @@ fn piano_di_scrittura(
     plenora_io_core::ewkb::PreparedWrite::new(&original, sink, limiti)
 }
 
-/// `io.write`: pubblica un dataset Arrow in un formato **nominato**.
+/// `io.write` pubblica un dataset Arrow nel formato nominato, con fedeltà di ingresso e scrittura
+/// distinte e giudizio combinato.
 ///
-/// # Che cosa la distingue da `convert`
+/// Restituisce la busta d’errore comune per formato assente o fuori
+/// catalogo e rifiuti del sink.
 ///
-/// L'ingresso non e' una sorgente qualsiasi: e' un dataset Arrow, cioe' la
-/// forma in cui `io.read` consegna. Le due operazioni sono l'una l'inversa
-/// dell'altra, e questo e' il motivo per cui condividono il contratto
-/// d'interscambio: cio' che esce da `read --output` deve poter entrare qui.
-///
-/// `convert` prende due sorgenti esterne e le collega; `write` prende il
-/// dataset che il chiamante **ha gia' in mano** e lo pubblica. Un orchestratore
-/// che leggesse, trasformasse e riscrivesse non potrebbe usare `convert`: fra i
-/// due passi ci sono i suoi dati, non un file di cui ci occupiamo noi.
-///
-/// # Le fedelta' sono due, e la distinzione non e' cosmetica
-///
-/// `input_fidelity` e' quel che la lettura del file Arrow ha potuto conservare
-/// -- normalmente tutto, perche' Arrow e' la rappresentazione e non una
-/// traduzione -- mentre `write_fidelity` e' quel che il formato di
-/// destinazione puo' esprimere. Attribuire al sink una perdita dell'ingresso,
-/// o viceversa, direbbe a chi legge di cambiare la cosa sbagliata. `fidelity`
-/// e' il giudizio combinato, che e' quello dell'operazione.
 /// # Errors
 ///
 /// La busta d'errore del contratto comune. Fra i casi propri: `CLI_USAGE`
 /// per un `--to` fuori dal catalogo, l'errore d'uso senza `--to`, e i rifiuti
 /// di capacita' del formato di destinazione.
 pub fn cmd_write(cli: &Cli) -> CliResult {
-    cmd_write_inner(cli).map_err(|(code, mut document)| {
+    cmd_write_inner(cli)
+}
+
+fn map_write_err(cli: &Cli, error: plenora_io_model::PlenoraIoError) -> (i32, Value) {
+    let output_read = error.category == ErrorCategory::ResourceLimit
+        && error.phase == plenora_io_model::ErrorPhase::Read
+        && error.situazione
+            == Some(plenora_io_model::error_table::Situation::QuotaExceeded(
+                plenora_io_model::quota::Quota::OutputBytes,
+            ));
+    let (code, mut document) = crate::map_err(error);
+    if output_read {
         let error = &mut document["error"];
-        if error["category"] == "resource_limit"
-            && error["phase"] == "read"
-            && error["message"]
-                .as_str()
-                .is_some_and(|message| message.starts_with("max_output_bytes "))
-        {
-            error["phase"] = json!("write");
-            if error.get("details").is_none() {
-                error["details"] = json!({});
-            }
-            error["details"]["quota"] = json!("max_output_bytes");
-            error["details"]["limit"] = json!(cli.limits.max_output_bytes());
+        error["phase"] = json!("write");
+        if error.get("details").is_none() {
+            error["details"] = json!({});
         }
-        (code, document)
-    })
+        error["details"]["quota"] = json!("max_output_bytes");
+        error["details"]["limit"] = json!(cli.limits.max_output_bytes());
+    }
+    (code, document)
 }
 
 fn cmd_write_inner(cli: &Cli) -> CliResult {
+    let map_err = |error| map_write_err(cli, error);
     if cli.positionals.len() < 2 {
         return Err(usage_err(&PublicMessage::Curated(
             "write richiede <ingresso.arrow> <destinazione> --to <formato>",
@@ -1152,28 +1069,12 @@ fn cmd_write_inner(cli: &Cli) -> CliResult {
     }))
 }
 
-/// `io.read`: legge un layer e, quando glielo si chiede, lo **consegna**.
+/// `io.read` legge, conta e riporta la fedeltà; con `--output` consegna anche il dataset Arrow e ne
+/// descrive content type, byte e percorso in `delivered`.
 ///
-/// # Che cosa e' cambiato, e perche' era un difetto
+/// Restituisce la busta comune, inclusi
+/// `LIMIT_WITH_DELIVERY`, `SINK_OPTIONS_WITHOUT_SINK` e rifiuti del sink Arrow.
 ///
-/// Fino alla 3.0.0 questo comando apriva il lettore, drenava i batch contandoli
-/// e li **scartava**. Rendeva righe, batch e fedelta': informazione vera e
-/// utile, ma non i dati. Il catalogo comune definisce `io.read` come la lettura
-/// di un layer «as an Arrow dataset plus structured fidelity evidence», e
-/// dichiara per la sua uscita i content type Arrow: un'operazione che non
-/// consegna non e' quell'operazione, ed e' la ragione per cui il documento
-/// capability la dichiarava non disponibile.
-///
-/// # Le due forme, e perche' restano due
-///
-/// Senza `--output` il comportamento e' quello di prima: si legge, si conta, si
-/// riporta la fedelta'. Serve a chi vuole **sapere** senza materializzare, ed e'
-/// il modo in cui si validano sorgenti grandi. Con `--output` si consegna.
-///
-/// Le due forme si distinguono nel risultato: `delivered` porta il content type
-/// prodotto, i byte e il percorso quando c'e' una consegna, ed e' assente
-/// quando non c'e'. Un consumatore non deve dedurre dall'assenza di un campo se
-/// i dati esistano: glielo dice `delivered`.
 /// # Errors
 ///
 /// La busta d'errore del contratto comune. Fra i casi propri di questa
@@ -1335,39 +1236,10 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
     }))
 }
 
-/// Trasferisce un layer dal reader al writer **in streaming**, trattenendo al
-/// massimo un batch per volta.
-///
-/// # Perché non basta leggere tutto e poi scrivere
-///
-/// Fino a questa revisione la CLI accumulava in un `Vec` tutti i batch del
-/// layer prima del primo write, e lo faceva per una ragione vera:
-/// `declare_input_total` esige la cardinalità **prima** del primo write del
-/// layer (`plenora-io-core/src/driver.rs`), e per conoscerla sembrava servisse
-/// aver già letto tutto. Il costo era `O(dataset)` di memoria, e cadeva
-/// esattamente dove la libreria aveva speso più fatica per non pagarlo: sotto
-/// la CLI, l'adapter operation-atomic tiene già i batch verificati in uno
-/// `StagedSpool` che migra su disco oltre soglia, con picco indipendente dalla
-/// dimensione dell'input. La CLI riportava in RAM ciò che lo spool aveva appena
-/// tolto — e con esso il `--memory-bytes` che l'operatore aveva scelto.
-///
-/// # La sequenza
-///
-/// 1. il **primo** `next_batch` conclude l'esame bounded dell'intero scope: è
-///    lì che l'atomicità operativa viene pagata, ed è lì che il totale diventa
-///    un fatto;
-/// 2. `accepted_total` restituisce quel totale. Se non lo restituisce si
-///    **fallisce chiuso**: nessun ripiego che riaccumuli il layer, perché un
-///    ripiego silenzioso rimetterebbe il difetto dove era, visibile solo a chi
-///    misura la memoria;
-/// 3. `declare_input_total` riceve il totale prima di qualunque write;
-/// 4. da lì si alternano write e letture, un batch per volta, e il batch
-///    corrente viene rilasciato **prima** di chiedere il successivo.
-///
-/// L'alternanza del punto 4 è la proprietà che rende bounded il consumo, e non
-/// si deduce dalla memoria misurata: una lettura che precede la scrittura del
-/// batch corrente consuma il doppio senza che nessun contatore lo dica. È per
-/// questo che la sonda la osserva direttamente.
+/// Trasferisce un layer custodendo un solo batch: il primo `next_batch` completa la verifica
+/// operation-atomic, poi `accepted_total` alimenta `declare_input_total` prima di ogni write.
+/// Rilascia il batch scritto prima della lettura successiva e fallisce per totale assente, overflow
+/// o errore del reader/writer senza riaccumulare il layer.
 ///
 /// # Errors
 ///

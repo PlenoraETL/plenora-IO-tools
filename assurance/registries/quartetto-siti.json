@@ -644,14 +644,6 @@
       "Schema/Validate/Schema/Never"
     ]
   },
-  "crates/plenora-io-model/src/quota.rs": {
-    "exceeded": [
-      "esplicito/esplicito/LimitExceeded/esplicito"
-    ],
-    "exceeded_measured": [
-      "esplicito/esplicito/LimitExceeded/esplicito"
-    ]
-  },
   "crates/plenora-io-model/src/vocabolario.rs": {
     "crs": [
       "Crs/Validate/Crs/Never",

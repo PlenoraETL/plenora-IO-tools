@@ -100,13 +100,8 @@ fn errore(messaggio: &'static str) -> PlenoraIoError {
     )
 }
 
-/// Dove sta un booleano Thrift compatto.
-///
-/// La differenza non e' teorica: dentro una struct il valore **e'** il tipo del
-/// field header (`1` vero, `2` falso) e non c'e' niente da consumare; dentro un
-/// elenco o una mappa ogni elemento e' un byte a se'. Trattarli allo stesso
-/// modo — come faceva la prima stesura — legge un elenco di booleani senza
-/// avanzare, e da li' in poi ogni offset e' sbagliato.
+/// Distingue la posizione di un booleano Thrift compatto. Nelle struct il valore è nel tipo
+/// dell’header (1/2), negli elenchi e nelle mappe ogni valore consuma un byte.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Posizione {
     Campo,
@@ -317,36 +312,11 @@ pub fn leggi_intestazione(dati: &[u8]) -> Result<Intestazione> {
     }
 }
 
-/// Verifica le dimensioni dichiarate da ogni pagina di un chunk.
+/// Verifica gli header senza decomprimere: ogni pagina deve rispettare il totale non compresso del
+/// chunk e il tetto di memoria passato dal chiamante.
 ///
-/// Cammina la catena delle pagine — la successiva comincia dove finisce
-/// l'header della precedente, piu' i suoi byte compressi — e per ognuna
-/// controlla, **prima** che il decoder la veda:
-///
-/// * `uncompressed_page_size` non maggiore di quanto il chunk dichiari in
-///   tutto. E' l'invariante del formato, non una quota nostra: la somma delle
-///   pagine non compresse **e'** il totale del chunk, quindi una sola pagina
-///   non puo' superarlo;
-/// * `uncompressed_page_size` dentro il tetto per pagina, che il chiamante
-///   calcola dalla **memoria** dichiarata e passa qui.
-///
-/// Il secondo non e' un numero scelto qui, ed e' il controllo che conta. Una
-/// pagina puo' essere coerente col proprio chunk e comunque troppo grande per
-/// il processo che la legge: un chunk da 800 MiB con una pagina da 700 MiB
-/// soddisfa il primo controllo e aborta lo stesso sotto mezzo gigabyte di
-/// memoria.
-///
-/// La quota giusta e' quella della **memoria**, non quella dell'ingresso.
-/// `max_input_bytes` governa la dimensione della sorgente; una pagina
-/// decompressa e' memoria temporanea, e usare la prima per la seconda
-/// confonderebbe due quote che il modello tiene distinte apposta — con
-/// l'effetto pratico che alzare il tetto sul file alzerebbe anche quello sulla
-/// memoria, che non e' cio' che chi lo alza sta chiedendo.
-///
-/// La catena deve finire **esattamente** sulla fine del chunk. Fermarsi a
-/// «l'abbiamo superata» lascerebbe passare un'ultima pagina che sborda: i byte
-/// oltre il chunk sono di un'altra colonna, e una pagina che li rivendica non
-/// e' una pagina lunga, e' un chunk che mente.
+/// La catena deve terminare esattamente alla
+/// fine del chunk; incoerenze producono `DataMapping` con messaggio statico.
 ///
 /// # Errors
 ///

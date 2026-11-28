@@ -19,19 +19,8 @@ use crate::descriptor::{ArrowTypeClass, Fidelity};
 pub const MAX_LOSS_EXAMPLES: usize = 64;
 /// Anche le motivazioni della valutazione restano bounded.
 pub const MAX_FIDELITY_REASONS: usize = 64;
-/// Quante ragioni distinte si trattengono, oltre le `MAX_FIDELITY_REASONS`
-/// che il v2 pubblica.
-///
-/// Trattenerne esattamente 64 renderebbe il taglio dipendente dall'inserimento:
-/// la sessantacinquesima veniva scartata **prima** che l'adattatore ordinasse,
-/// quindi l'insieme conservato dipendeva da quali adattatori fossero stati
-/// composti e in che ordine. Trattenendone di piu' e ordinandole per chiave
-/// canonica, cio' che si pubblica non dipende piu' da come e' arrivato.
-///
-/// Quattro volte il tetto sul filo, e non di piu', perche' e' la memoria a
-/// governare la scelta: un file con mille colonne produce migliaia di ragioni
-/// distinte e satura qualunque soglia ragionevole, quindi alzarla comprerebbe
-/// esattezza solo per file gia' patologici pagandola su tutti gli altri.
+/// Trattiene fino a quattro volte `MAX_FIDELITY_REASONS` ragioni distinte prima dell’ordinamento
+/// canonico e del taglio sul filo. Il tetto limita la memoria impiegata dalle ragioni diagnostiche.
 pub const MAX_RAGIONI_TRATTENUTE: usize = 4 * MAX_FIDELITY_REASONS;
 /// Quanti esempi distinti si trattengono, oltre i `MAX_LOSS_EXAMPLES` che il
 /// v2 pubblica. Stessa ragione di `MAX_RAGIONI_TRATTENUTE`.
@@ -55,18 +44,8 @@ pub const MAX_BYTE_DETTAGLIO: usize = 512;
 /// Categoria stabile per R4.3.1/R4.6.1, leggibile dagli harness di conformità.
 pub const INCONSISTENT_CRS_REPRESENTATIONS: &str = "inconsistent_crs_representations";
 
-/// Un esempio diagnostico, nella forma che il v2 pubblica.
-///
-/// L'ordine canonico e' la tupla che `chiave()` compone -- `category`, poi
-/// `posizione`, poi `context` -- e `Ord` ci delega, come per `FidelityReason`.
-///
-/// Veniva dal `derive`, cioe' dall'**ordine di dichiarazione dei campi**: un
-/// fatto vero, ma di natura diversa da quello delle ragioni, e un gate che
-/// volesse confrontare l'ordine col contratto avrebbe dovuto leggerlo in un
-/// altro posto e dichiarare il caso particolare. Un meccanismo solo per i due
-/// tipi lo toglie: l'ordine si legge dove e' scritto, e spostare i campi non lo
-/// cambia piu' di nascosto.
-///
+/// Esempio diagnostico v2 con ordine canonico `(category, posizione, context)` definito da
+/// `chiave()`. `Ord` delega a quella chiave indipendentemente dall’ordine dei campi.
 #[derive(Clone, Debug, Serialize)]
 pub struct LossExample {
     pub category: String,
@@ -146,17 +125,8 @@ pub enum FidelityReasonCode {
     LossReported,
 }
 
-/// Dove si e' persa una cosa, senza dire come si chiama.
-///
-/// Indici e non nomi, e nemmeno un hash dei nomi: un hash resta un
-/// identificatore che chi fornisce il file controlla, e correlarlo e' banale.
-///
-/// `u64` e non `u32` perche' nessun tetto lo giustificherebbe: `max_columns` e'
-/// `u64` nel modello ed e' configurabile, e sui layer non esiste alcun limite.
-/// Entrambi gli indici sono **zero-based**; `field_index` indicizza
-/// `layer.contract.schema.fields()` e conta **anche** la colonna geometrica,
-/// perche' quella e' la sequenza che il ciclo attraversa e un indice che salta
-/// un elemento non e' l'indice di quella sequenza.
+/// Posizione della perdita con indici `u64` zero-based, senza nomi né hash controllati dal payload.
+/// `field_index` indicizza tutti i campi di `layer.contract.schema`, inclusa la geometria.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Posizione {
     #[serde(skip_serializing_if = "Option::is_none")]

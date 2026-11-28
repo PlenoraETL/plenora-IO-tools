@@ -1,37 +1,8 @@
-//! EWKB in ingresso verso un sink che scrive solo WKB ISO.
+//! Converte EWKB in WKB ISO little-endian tramite AST lossless, conservando bit per bit i valori
+//! delle coordinate.
 //!
-//! # Perche' esiste
-//!
-//! `ARROW-VOCABULARY-1.0` ammette per `plenora.geometry.encoding` sia `wkb` sia
-//! `ewkb`, e `ewkb` e' l'unica forma che plenora-database-tools emette in
-//! lettura (`PostGIS`, `ST_AsEWKB`). Fino alla 4.1.1 ogni sink di questo
-//! componente tranne Arrow IPC dichiarava il solo `wkb`, e una catena
-//! database -> IO si fermava su un rifiuto di capacita' (`encoding: ewkb`) per
-//! un dato che il contratto dichiara valido.
-//!
-//! # Che cosa fa, ed e' esatto per costruzione
-//!
-//! EWKB e WKB ISO differiscono nella parola di tipo -- i flag Z, M e SRID di
-//! `PostGIS` contro gli scarti 1000/2000/3000 -- e nei quattro byte del SRID
-//! che EWKB porta dopo di essa. La conversione decodifica l'AST lossless di
-//! `plenora-io-model` e lo ricodifica ISO: i **valori** delle coordinate sono
-//! gli stessi `f64` bit per bit (passano da `from_*_bytes` a `to_le_bytes`
-//! senza aritmetica, -0.0, subnormali e NaN compresi).
-//!
-//! L'uscita e' sempre WKB ISO **little-endian**. Da un EWKB little-endian
-//! cambiano solo la parola di tipo e lo SRID; da un EWKB big-endian cambia
-//! anche l'ordine dei byte di ogni intero e di ogni ordinata: il valore e'
-//! conservato, i byte no. E' la scelta del WKB che il componente scrive
-//! ovunque, e i sink lo rileggono indipendentemente dall'ordine.
-//!
-//! Il SRID non sparisce in silenzio. Il contratto WKB non ha dove metterlo, e
-//! la conversione e' ammessa solo se il CRS del contratto lo rappresenta gia':
-//!
-//! * un SRID dichiarato deve coincidere con l'autorita' del CRS (`crs_id` o la
-//!   definizione); se non coincide, o se il CRS non ne porta una, e' un errore
-//!   esplicito, perche' scartarlo cambierebbe il significato delle coordinate;
-//! * ogni geometria del payload deve portare **quel** SRID, o nessuno; uno
-//!   diverso e' un errore, mai una scelta.
+//! Ammette lo SRID solo se rappresentato dal CRS del contratto e coerente in
+//! ogni geometria figlia; ogni discordanza è un rifiuto esplicito.
 
 use std::sync::Arc;
 

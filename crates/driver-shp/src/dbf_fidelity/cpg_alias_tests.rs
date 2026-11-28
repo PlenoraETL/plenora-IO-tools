@@ -16,3 +16,19 @@ fn explicit_aliases_decode_cp1252_and_system_never_guesses() {
         assert!(super::e_errore_di_codifica(&error), "{error:?}");
     }
 }
+
+#[test]
+fn encoding_identity_is_independent_of_message_text() {
+    let mut error = super::codepage_error();
+    error.message = "messaggio alternativo".to_owned();
+    assert!(super::e_errore_di_codifica(&error));
+    let impostor = plenora_io_model::PlenoraIoError::formato_redatto(
+        "shp",
+        &plenora_io_model::PublicMessage::Curated(
+            plenora_io_model::error_table::Situation::DbfEncodingUndecidable
+                .rule()
+                .message,
+        ),
+    );
+    assert!(!super::e_errore_di_codifica(&impostor));
+}

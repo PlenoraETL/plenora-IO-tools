@@ -84,35 +84,11 @@ impl Source {
         let Self::Path(path) = self;
         path
     }
-    /// Preflight della sorgente: enumera, addebita e pubblica il footprint.
+    /// Enumera la sorgente addebitando ogni entry alla scoperta con `note_entry_visited`, quindi
+    /// consuma il permit e pubblica il footprint con `observe_input`.
     ///
-    /// # La forma
-    ///
-    /// L'enumerazione chiama [`PipelineContext::note_entry_visited`] una
-    /// volta per voce **scoperta**, e quella singola chiamata applica insieme
-    /// le tre grandezze che descrivono l'insieme osservato:
-    /// `max_input_entries`, i byte addebitati contro `max_input_bytes`, e il
-    /// digest dell'identita'. Erano tre controlli separati scritti qui;
-    /// separarli rendeva osservabile uno stato intermedio e possibile un
-    /// aggiornamento parziale.
-    ///
-    /// Il conteggio avviene alla scoperta e non al prelievo: contando in coda
-    /// al pop, una directory con milioni di voci avrebbe gia' allocato
-    /// milioni di `PathBuf` prima che il tetto potesse intervenire. Cosi'
-    /// `pending` non supera mai `max_input_entries`.
-    ///
-    /// A enumerazione conclusa il permit viene speso in
-    /// [`PipelineContext::observe_input`], che pubblica il footprint
-    /// accumulato. Il permit e' preso per `move` e non e' `Clone`: una
-    /// seconda osservazione non e' scrivibile.
-    ///
-    /// # I controlli legacy sono spariti qui dentro
-    ///
-    /// Non sono stati spostati: sono stati **rimossi nello stesso atto** in
-    /// cui `note_entry_visited` ha iniziato ad applicarli. Lasciarli avrebbe
-    /// applicato due volte le stesse quote — la seconda contro contatori che
-    /// la prima aveva gia' consumato — e un input al limite sarebbe stato
-    /// rifiutato per una quota che in realta' bastava.
+    /// Propaga permit già speso,
+    /// quote, cancellazione, deadline, I/O e rifiuto dei symlink senza duplicare i contatori.
     ///
     /// # Errors
     ///
@@ -202,35 +178,11 @@ fn permit_gia_speso() -> PlenoraIoError {
     ))
 }
 
-/// Codifica senza perdita del percorso **lessicale**.
+/// Codifica in modo iniettivo e stabile il percorso lessicale senza canonicalizzare né seguire
+/// symlink.
 ///
-/// # Non e' una normalizzazione
-///
-/// Il nome precedente, `byte_identita_percorso`, prometteva cio' che questa
-/// funzione non fa: `a/../b` e `b` restano distinti, e due hard link allo
-/// stesso inode pure. Produce una codifica **iniettiva e stabile** del
-/// percorso cosi' come il chiamante lo ha scritto, nient'altro.
-///
-/// La canonicalizzazione e' deliberatamente esclusa: `fs::canonicalize` segue
-/// i symlink, e il preflight li **rifiuta** invece di seguirli. Farla qui
-/// allargherebbe il contratto della sorgente nel punto in cui e' stato
-/// ristretto — e introdurrebbe una lettura del filesystem in piu' per ogni
-/// voce, prima ancora di sapere se la voce e' ammissibile.
-///
-/// # Perche' senza perdita
-///
-/// `to_string_lossy` sostituisce ogni sequenza non valida con U+FFFD: su Unix
-/// due percorsi diversi ma entrambi non-UTF-8 possono cosi' collassare sulla
-/// **stessa** stringa, e quindi sullo stesso digest. Il footprint direbbe che
-/// due sorgenti distinte sono la stessa, ed e' esattamente cio' che il digest
-/// esiste per escludere.
-///
-/// Su Unix si usano i byte nativi dell'`OsStr`. Su Windows le unita' UTF-16
-/// vengono serializzate little-endian: non e' una stringa leggibile, ma non
-/// deve esserlo — deve solo essere **iniettiva e stabile**, cosi' che due
-/// corse sulla stessa sorgente producano lo stesso digest e due sorgenti
-/// diverse no. Il prefisso distingue le due codifiche, perche' un digest non
-/// deve dipendere dalla piattaforma senza dichiararlo.
+/// Usa byte nativi Unix o unità UTF-16 little-endian Windows, con prefisso di piattaforma
+/// e senza conversioni con perdita.
 #[cfg(unix)]
 fn byte_identita_percorso(percorso: &std::path::Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
@@ -260,17 +212,8 @@ fn byte_identita_percorso(percorso: &std::path::Path) -> Vec<u8> {
     byte
 }
 
-/// Registra una voce appena scoperta e dice se va esplorata.
-///
-/// Fa quattro cose in quest'ordine, e l'ordine conta: verifica che
-/// l'operazione sia viva **prima** di toccare il filesystem, rifiuta i
-/// symlink prima di addebitare, addebita alla scoperta, e solo dopo dichiara
-/// se la voce e' una directory da mettere in coda.
-///
-/// Il controllo di liveness sta qui e non solo prima di ogni directory: una
-/// singola directory con molte voci comporta altrettante `symlink_metadata`,
-/// e senza il controllo per voce una cancellazione non avrebbe effetto fino
-/// alla fine di quella directory.
+/// Verifica la liveness, legge i metadati, rifiuta i symlink e addebita la voce alla scoperta prima
+/// di metterla in coda. Propaga cancellazione, deadline, I/O e quote sulle entry e sui byte.
 ///
 /// # Errors
 ///
@@ -303,11 +246,7 @@ pub enum Sink {
     Path(PathBuf),
 }
 
-/// Quote che il writer comune applica, senza il tipo legacy.
-///
-/// Le struct del writer conservano questi valori e non un `Limits` intero:
-/// sono gli unici che consultano, e portarsi dietro il tipo vecchio per tre
-/// campi lo terrebbe in vita ben oltre la migrazione.
+/// Quote scalari applicate dal writer comune.
 #[derive(Clone, Copy, Debug)]
 pub struct WriteLimitsView {
     pub max_columns: usize,
@@ -345,14 +284,8 @@ pub enum Curve {
     Rifiuta,
 }
 
-/// Opzioni di lettura.
-///
-/// Non hanno `Default`, e non e' una dimenticanza: le opzioni portano un
-/// [`OperationBudget`], che nasce da un `PipelineBudget::builder().build()`
-/// e puo' **fallire** — limiti incoerenti, deadline gia' scaduta. Un
-/// `Default` avrebbe dovuto scegliere fra il panico e quote inventate, e
-/// fino a S4.d la seconda strada era quella presa: costruiva un ramo legacy
-/// con i valori storici, che nessun chiamante aveva chiesto.
+/// Opzioni di lettura con budget costruito fallibilmente da `PipelineBudget::builder().build()`.
+/// Non implementano Default: limiti incoerenti e deadline scadute devono produrre errore.
 pub struct ReadOptions {
     /// Politica per le curve native.
     pub curve: Curve,
@@ -527,14 +460,8 @@ impl WriteOptions {
         self.property_plans.get(index)
     }
 
-    /// Costruisce le opzioni dalle parti di scrittura.
-    ///
-    /// In una conversione le parti write e read escono dallo stesso
-    /// `ConvertBudgetParts`, quindi condividono il `PipelineContext`: memoria,
-    /// spill e deadline sono gli stessi, mentre i contatori cumulativi restano
-    /// indipendenti. E' cio' che il finding #3 richiedeva — una riga non deve
-    /// consumare due volte la stessa quota — senza pero' tornare a due budget
-    /// scollegati, che e' quello che la CLI faceva fino a S4.d.
+    /// Costruisce le opzioni dalle parti write. In convert i due rami condividono contesto,
+    /// memoria, spill e deadline e mantengono contatori cumulativi indipendenti.
     #[must_use]
     pub fn from_write_parts(parts: WriteBudgetParts) -> Self {
         Self {
@@ -617,19 +544,8 @@ pub fn check_cancelled(token: &CancellationToken, phase: ErrorPhase) -> Result<(
     }
 }
 
-/// Una quota che si esaurisce **dopo** la scadenza e' una scadenza.
-///
-/// Dentro `next_batch()` o `write()` del driver il tempo passa: se la deadline
-/// scade li' e il batch supera la prenotazione, entrambe le condizioni sono
-/// vere, e la scadenza viene prima. Riportarla come `resource_limit` diceva al
-/// chiamante di alzare una quota quando era il tempo a mancare (SURF-010).
-///
-/// Solo una quota cede il posto: un errore di formato o di contratto resta
-/// quello che e', anche se nel frattempo il tempo e' finito.
-///
-/// Vale anche per la finalizzazione: il controllo dimensionale dell'output
-/// arriva dopo flush e chiusura del backend, e una scadenza passata li' viene
-/// prima di una quota superata.
+/// Una scadenza osservata dopo una chiamata del driver o la finalizzazione prevale sull’errore di
+/// quota. Gli errori di formato o contratto conservano invece la propria classificazione.
 #[must_use]
 pub fn limite_o_scadenza(
     contesto: &plenora_io_model::budget::PipelineContext,
@@ -691,45 +607,11 @@ pub fn check_cancelled_periodically(
     Ok(())
 }
 
-/// Esegue una lettura Arrow convertendo in errore un panico della libreria.
+/// Propaga gli errori di lettura Arrow e converte i panici della libreria in errori di formato
+/// redatti, scartando lo stato locale parziale.
 ///
-/// `arrow-ipc` va in panico dentro `convert::fb_to_schema` su schemi che il
-/// decoder `FlatBuffer` accetta: `fields` e' opzionale e viene scartato con
-/// `unwrap()` (convert.rs:198), e la conversione dei tipi ha una ventina fra
-/// `panic!` e `unimplemented!` sui valori di enum che non riconosce. Ogni
-/// reader chiama quella funzione, e le API che la avvolgono si chiamano
-/// `try_*` ma sono fallibili solo sul parsing esterno: appena ottengono lo
-/// schema fanno `.map(fb_to_schema)`.
-///
-/// Non esiste quindi un percorso per leggere Arrow IPC — o un Parquet il cui
-/// footer porti la chiave `ARROW:schema` — che non possa abortire il processo
-/// su un file ostile. Questo componente legge file esterni non fidati per
-/// mestiere e promette una busta d'errore a quattro assi: la barriera
-/// ripristina il contratto, non lo aggira.
-///
-/// Segnalato a monte: apache/arrow-rs#10575. Con arrow 60.0.0 i lettori
-/// convertono lo schema con `try_fb_to_schema`, che e' fallibile, e i metadati
-/// incompleti del footer sono un errore: quella parte del difetto e' chiusa.
-/// La barriera resta, perche' non copre solo lo schema: il decoder del corpo
-/// affetta il body con `Buffer::slice_with_length`, che in 60.0.0 **asserisce**
-/// ancora i limiti (`arrow-buffer/src/buffer/immutable.rs:299`), e i decoder di
-/// `parquet` passano dallo stesso bordo. Si toglie quando nessuno dei percorsi
-/// che avvolge puo' piu' panicare su un input, non quando ne guarisce uno.
-///
-/// # Correttezza dell'unwind safety
-///
-/// L'operazione costruisce stato locale che viene interamente scartato se il
-/// panico avviene, perche' il chiamante riceve `Err` e non vede nulla di
-/// parzialmente costruito. Nessun invariante osservabile puo' restare rotto.
-///
-/// # Nota per chi legge un fuzz target rosso
-///
-/// I target che esercitano questo percorso restano rossi **anche a barriera
-/// funzionante**: `libfuzzer-sys` installa un hook che chiama
-/// `std::process::abort()` prima che l'unwinding cominci (0.4.10,
-/// `src/lib.rs:92-95`), apposta perche' un `catch_unwind` nel codice sotto
-/// test non possa nascondere difetti al fuzzer. La copertura di questa
-/// barriera sono i test unitari dei driver, non il fuzzing.
+/// La barriera copre anche corpo IPC e decoder Parquet
+/// e non impedisce l’abort del panic hook del fuzzer.
 ///
 /// # Errors
 ///
@@ -759,22 +641,89 @@ pub fn leggendo_arrow<T>(
 pub(crate) const MESSAGGIO_PANICO_ARROW: &str =
     "arrow e' andata in panico decodificando un input non conforme";
 
+/// Trova il layer e verifica rifiuto e proiezione nell'ordine dichiarato dal driver.
+/// # Errors
+/// Layer assente, rifiuto enumerato o proiezione non supportata.
+pub fn prepare_layer(
+    dataset: &dyn OpenDatasetHandle,
+    descriptor: &FormatDescriptor,
+    request: &ReadRequest,
+    projection_first: bool,
+) -> Result<usize> {
+    let index = dataset
+        .layers()
+        .iter()
+        .position(|l| l.id == request.layer)
+        .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+    if projection_first {
+        crate::validate_read_projection(descriptor, request)?;
+    }
+    if let Some(error) = dataset.rifiuto_del_layer(request.layer) {
+        return Err(error);
+    }
+    if !projection_first {
+        crate::validate_read_projection(descriptor, request)?;
+    }
+    Ok(index)
+}
+
+/// Prepara il contratto effettivo dei reader con proiezione Arrow ordinaria.
+/// # Errors
+/// Gli errori di preparazione e di risoluzione dei campi proiettati.
+pub fn prepare_projected_layer(
+    dataset: &dyn OpenDatasetHandle,
+    descriptor: &FormatDescriptor,
+    request: &ReadRequest,
+) -> Result<(Vec<usize>, LayerContract)> {
+    let index = prepare_layer(dataset, descriptor, request, false)?;
+    crate::project_layer_contract(&dataset.layers()[index], request)
+}
+
+/// Vista comune dello stato descrittivo di un layer, senza riaprire la sorgente.
+#[derive(Default)]
+pub struct LayerReadState<'a> {
+    pub refusal: Option<&'a PlenoraIoError>,
+    pub proposals: Option<&'a plenora_io_model::proposte::Proposte>,
+    pub estimated_rows: Option<plenora_io_model::proposte::RigheStimate>,
+}
+impl LayerReadState<'_> {
+    #[must_use]
+    pub fn single(layers: &[LayerContract], layer: LayerId, state: Self) -> Self {
+        if layers.iter().any(|l| l.id == layer) {
+            state
+        } else {
+            Self::default()
+        }
+    }
+}
+
 pub trait FormatDriver: Send + Sync {
+    /// Verifica il piano con le opzioni e le quote del writer.
+    /// # Errors
+    /// Gli errori della validazione statica delle capability.
+    fn validate_plan(&self, plan: &WritePlan, opts: &WriteOptions) -> Result<()> {
+        crate::validate_write(
+            self.descriptor(),
+            plan,
+            opts.max_columns(),
+            &opts.format_options,
+        )
+    }
+    /// Verifica l'assenza del dataset di destinazione, senza vincoli sul suffisso.
+    /// # Errors
+    /// Destinazione o companion già presenti, oppure errore del filesystem.
+    fn prepare_sink(&self, sink: Sink) -> Result<std::path::PathBuf> {
+        let Sink::Path(path) = sink;
+        self.descriptor().files().ensure_absent(&path)?;
+        Ok(path)
+    }
+
     fn descriptor(&self) -> &FormatDescriptor;
-    /// Statico: header/schema/CRS, nessuna riga.
+    /// Apre header, schema e CRS consumando le opzioni per valore affinché il preflight possa
+    /// muovere il permit non clonabile.
     ///
-    /// Consuma le opzioni **per valore**. Non e' una preferenza stilistica:
-    /// le opzioni trasportano l'`InputPermit`, che il preflight deve
-    /// estrarre per `move` — e da un `&ReadOptions` non si estrae nulla.
-    /// Le alternative che conservano il riferimento condiviso
-    /// (`Mutex<Option<InputPermit>>`, o un permit clonato) reintrodurrebbero
-    /// proprio cio' che il permit esiste per escludere: uno stato mutabile
-    /// nascosto dietro una firma immutabile, e la possibilita' di osservare
-    /// due volte lo stesso input.
-    ///
-    /// L'implementazione dichiara `mut opts` quando chiama il preflight, e
-    /// continua a usare `opts` dopo: consumare il permit non consuma le
-    /// opzioni.
+    /// Restituisce errore per sorgente inaccessibile, formato
+    /// inatteso o limiti superati.
     ///
     /// # Errors
     ///
@@ -869,8 +818,11 @@ pub trait OpenDatasetHandle: Send + Sync {
     /// Un layer rifiutato non rende illeggibili gli altri: `open_layer_reader`
     /// su di lui restituisce questo errore. L'enumerazione conserva l'oggetto
     /// e pubblica il rifiuto come stato, senza interpretare il contratto vuoto.
-    fn rifiuto_del_layer(&self, _layer: LayerId) -> Option<PlenoraIoError> {
-        None
+    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
+        self.layer_state(layer).refusal.cloned()
+    }
+    fn layer_state(&self, _layer: LayerId) -> LayerReadState<'_> {
+        LayerReadState::default()
     }
     /// Le proposte di `io.inspect` per un layer: CRS candidati per una
     /// geometria senza CRS, codifiche candidate per un DBF che non si decide,
@@ -879,14 +831,17 @@ pub trait OpenDatasetHandle: Send + Sync {
     /// Vuote per default: un driver che non ha nulla da proporre non deve
     /// dirlo. Un driver che ne ha le calcola all'apertura e le conserva: la
     /// chiamata non riapre il file.
-    fn proposte(&self, _layer: LayerId) -> plenora_io_model::proposte::Proposte {
-        plenora_io_model::proposte::Proposte::default()
+    fn proposte(&self, layer: LayerId) -> plenora_io_model::proposte::Proposte {
+        self.layer_state(layer)
+            .proposals
+            .cloned()
+            .unwrap_or_default()
     }
     /// Le righe che il formato dichiara per un layer, prima di leggerle, con
     /// la fonte del numero. `None` per un formato che non le dichiara (CSV,
     /// `GeoJSON`) o per un layer rifiutato.
-    fn righe_stimate(&self, _layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
-        None
+    fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
+        self.layer_state(layer).estimated_rows
     }
 }
 
@@ -901,28 +856,12 @@ pub trait LayerReader {
     /// Restituisce un errore se il flusso sorgente è malformato, se un limite
     /// viene superato o se l'operazione viene annullata.
     fn next_batch(&mut self) -> Result<Option<RecordBatch>>;
-    /// Cardinalità **già accettata e ancora da consegnare più quella già
-    /// consegnata**: il numero esatto di righe che questo reader ha ammesso
-    /// per l'intero scope della richiesta.
+    /// Numero esatto di righe accettate nell’intero scope, incluse quelle già consegnate,
+    /// disponibile solo dopo un esame completo senza violazioni.
     ///
-    /// Contratto, in tre clausole che stanno insieme:
-    ///
-    /// 1. `Some(n)` solo dopo che il reader ha **completato** l'esame dello
-    ///    scope senza violazioni: `n` è allora la somma delle righe di tutti i
-    ///    batch che `next_batch` consegnerà, contando anche quelli già
-    ///    consegnati. Non è una stima e non è un limite superiore.
-    /// 2. `None` finché quel numero non è un fatto: prima che l'esame sia
-    ///    concluso, e per ogni reader che consegna in streaming vero e non
-    ///    può conoscere il totale senza aver letto tutto.
-    /// 3. Dopo un errore terminale è di nuovo `None`: un totale sopravvissuto
-    ///    all'errore che lo invalida sarebbe la peggiore delle due risposte.
-    ///
-    /// Il default è `None`, che è la risposta onesta di un reader che non sa.
-    /// Chi ha bisogno del totale **prima** di scrivere — `declare_input_total`
-    /// lo esige prima del primo write del layer — lo ottiene chiamando
-    /// `next_batch` una volta: l'adapter operation-atomic conclude lì l'esame
-    /// dello scope, e da quel momento il totale è noto senza che il chiamante
-    /// abbia dovuto trattenere in memoria più di un batch.
+    /// Rende `None` prima del
+    /// completamento e dopo un errore terminale; l’adapter operation-atomic determina il totale al
+    /// primo `next_batch`, prima di `declare_input_total` e del primo write.
     fn accepted_total(&self) -> Option<u64> {
         None
     }
@@ -1006,14 +945,8 @@ pub trait FormatWriter {
     fn finish(self: Box<Self>) -> Result<Published>;
 }
 
-/// Preflight della sorgente per il percorso di lettura.
-///
-/// Punto unico per tutti i driver. Prima di S4.c ognuno ripeteva le quattro
-/// righe di `Source::into_path_checked`, con l'estrazione del budget legacy
-/// scritta a mano: tredici copie di una decisione che S4.d deve cambiare **in
-/// un atto solo**, perche' il nuovo preflight enumera la sorgente attraverso
-/// `note_entry_visited` e i controlli qui devono sparire nello stesso
-/// istante, altrimenti le stesse quote si applicano due volte.
+/// Preflight unico: valida le opzioni di formato, enumera la sorgente e consuma il permit. Propaga
+/// quote, cancellazione, deadline, symlink, errori di enumerazione e permit già speso.
 ///
 /// # Errors
 ///

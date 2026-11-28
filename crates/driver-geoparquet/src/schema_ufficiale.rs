@@ -1,45 +1,9 @@
-//! Gli schemi ufficiali di `GeoParquet`, collegati al runtime.
+//! Valida geo e CRS contro gli schemi ufficiali fissati in `assurance/schemi/` e nel lock
+//! `GeoParquet`, incorporati nel binario con risoluzione dei riferimenti solo in memoria.
 //!
-//! # Perche' esiste
-//!
-//! Il modulo `metadati` scrive a mano le regole che la specifica gia' scrive:
-//! quali campi sono obbligatori, quali valori sono ammessi, che forma ha il
-//! `covering`. Regole scritte due volte divergono, e la prima stesura di questo
-//! lotto lo ha dimostrato tre volte -- ammetteva `" M"` e `" ZM"` che lo schema
-//! non ha, deduplicava dove lo schema dice `uniqueItems`, e chiamava
-//! «utilizzabile» la forma di `covering` che lo schema rifiuta.
-//!
-//! Qui la specifica entra nel runtime come **documento**, non come parafrasi:
-//! il metadato `geo` viene validato contro lo schema ufficiale della versione
-//! che dichiara, e il suo `crs` contro il PROJJSON che quello schema
-//! referenzia.
-//!
-//! # I quattro schemi, e da dove vengono
-//!
-//! Sono fissati in `assurance/schemi/`, con impronta dei byte e canonica in
-//! `assurance/registries/geoparquet-schemi-lock.json`, e sono **incorporati nel
-//! binario**: `include_str!` li mette dentro l'eseguibile, quindi non c'e' un
-//! file da leggere a runtime ne' un percorso che possa mancare.
-//!
-//! # Nessuna rete, nessun filesystem
-//!
-//! La dipendenza e' compilata con `default-features = false`, che toglie i
-//! resolver HTTP e filesystem. I `$ref` verso PROJJSON si risolvono
-//! **soltanto** dal registro in memoria costruito qui sotto: uno schema che si
-//! scarica quando serve non e' fissato, e' sperato.
-//!
-//! # Fallire chiusi, senza panico e senza dire troppo
-//!
-//! Gli schemi sono costanti, quindi un errore di caricamento sarebbe un difetto
-//! nostro e non un dato ostile -- ma un difetto nostro non e' una buona ragione
-//! per far cadere il processo di chi ci usa. La compilazione avviene una volta
-//! sola, in un `OnceLock`, e il suo esito e' un `Result` conservato: se fallisce
-//! ogni validazione fallisce chiusa.
-//!
-//! I messaggi pubblici non portano **niente** del documento validato: il
-//! percorso dell'errore, il valore che non andava bene, il nome della colonna
-//! resterebbero appiccicati a un messaggio che finisce nei log di qualcun
-//! altro. Si dice quale schema ha rifiutato, e basta.
+//! La
+//! compilazione in `OnceLock` conserva anche gli errori e fallisce chiusa; i messaggi pubblici
+//! identificano lo schema senza esporre valori o percorsi del documento.
 
 use std::sync::OnceLock;
 

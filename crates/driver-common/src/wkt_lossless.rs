@@ -46,27 +46,11 @@ fn validate_finite_coordinate(x: f64, y: f64, z: Option<f64>, m: Option<f64>) ->
     Ok(())
 }
 
-/// Analizza WKT 2D/3D/M/ZM applicando i tetti **durante** il parse.
+/// Analizza WKT 2D/3D/M/ZM applicando durante il parse i tetti espliciti su byte, componenti e
+/// profondità.
 ///
-/// Non esiste una variante senza tetti. C'e' stata -- `parse_wkt`, che
-/// chiamava questa con i default -- e il gate dei default l'ha rifiutata: una
-/// comodita' pubblica che sceglie da sola le quote riporta indietro cio' che
-/// S5 ha portato fino all'inferenza. Chi analizza WKT dichiara con quali
-/// limiti, anche quando sono quelli predefiniti.
-///
-/// Finding #6 review 2026-08-15: il parser `wkt` costruiva l'AST intero
-/// prima che qualsiasi budget vedesse il risultato, e una cella CSV/XLSX
-/// ostile poteva superare i limiti dichiarati dal chiamante senza che il
-/// driver se ne accorgesse. Il cap in byte era l'unica difesa: esatto e
-/// grossolano, perche' dice quanto puo' essere lungo l'input e non quanto
-/// puo' costare.
-///
-/// Il lotto S12 ha chiuso il rinvio. Tutti e tre i tetti si applicano ora
-/// **durante** il parse -- byte sul testo, componenti e profondita' mentre
-/// si consuma -- perche' l'analisi e' progressiva: `wkt_progressivo`
-/// costruisce la geometria mentre legge e addebita ogni coordinata e ogni
-/// figlio nel momento in cui li legge. Cio' che non e' stato letto non e'
-/// stato allocato.
+/// Rifiuta sintassi, dimensionalità incoerente e coordinate non finite; un tetto
+/// superato produce `LimitExceeded`.
 ///
 /// # Errors
 ///
@@ -297,31 +281,11 @@ pub fn format_wkt_into(geometry: &WkbGeometry, output: &mut String) -> Result<()
     Ok(())
 }
 
-/// Rifiuta le geometrie che il WKT non sa esprimere fedelmente.
+/// Rifiuta sequenze di coordinate vuote annidate in contenitori che WKT non può rappresentare
+/// fedelmente.
 ///
-/// Il modulo si chiama `wkt_lossless` e i driver dichiarano
-/// [`Fidelity::Lossless`](plenora_io_core::descriptor::Fidelity): una
-/// conversione che cambia la geometria senza dirlo e' peggio di una che
-/// fallisce. I codec WKB sono piu' permissivi della grammatica WKT, e sulla
-/// differenza c'erano quattro forme che uscivano male:
-///
-/// | geometria | prodotto prima | |
-/// |---|---|---|
-/// | `Polygon` con un anello vuoto | `POLYGON EMPTY` | rileggeva un poligono senza anelli |
-/// | `Polygon` valido con un interno vuoto | `POLYGON((…),())` | non rileggibile |
-/// | `MultiPolygon` con un membro dall'anello vuoto | `MULTIPOLYGON((()))` | non rileggibile |
-/// | `MultiLineString` con un membro vuoto | `MULTILINESTRING(())` | non rileggibile |
-///
-/// Le ultime tre scrivevano in una cella CSV o XLSX del testo che il nostro
-/// stesso parser rifiuta.
-///
-/// Il confine e' netto: **una sequenza di coordinate annidata in un
-/// contenitore non puo' essere vuota**. Restano rappresentabili sia le
-/// geometrie vuote di primo livello (`POLYGON EMPTY`, `LINESTRING EMPTY`,
-/// `MULTIPOLYGON(EMPTY)`) sia gli anelli degeneri ma non vuoti: `POLYGON((0 0))`
-/// con una sola coordinata fa round-trip corretto, quindi non lo rifiutiamo —
-/// il controllo riguarda la fedelta' della conversione, non la validita' OGC
-/// della geometria, che e' un'altra decisione e non e' presa qui.
+/// Ammette geometrie vuote di primo livello, membri `MULTIPOLYGON(EMPTY)` e anelli
+/// degeneri non vuoti: verifica la rappresentabilità, non la validità OGC.
 pub(crate) fn verifica_esprimibile(geometry: &WkbGeometry) -> Result<()> {
     match &geometry.value {
         WkbValue::Polygon(anelli) => {
@@ -352,28 +316,8 @@ pub(crate) fn verifica_esprimibile(geometry: &WkbGeometry) -> Result<()> {
     Ok(())
 }
 
-/// Serializza una geometria delegando alla crate `wkt`, tranne dove quella non
-/// sa farlo.
-///
-/// `write_multi_polygon` (`wkt` 0.14.0, `to_wkt/geo_trait_impl.rs:240`) scrive
-/// `((` e poi fa `.unwrap()` sull'anello esterno del primo poligono: apre le
-/// parentesi prima di sapere se quel poligono ne ha uno. Un `MULTIPOLYGON` con
-/// un membro vuoto la fa quindi panicare, e non e' solo l'`unwrap`: cosi'
-/// com'e' scritta non potrebbe comunque emettere `MULTIPOLYGON(EMPTY)`.
-///
-/// Non e' un caso di laboratorio. Un poligono senza anelli e' rappresentabile
-/// in WKB — diciotto byte per il caso minimo — e i nostri codec lo accettano in
-/// entrambi i versi, quindi la geometria arriva qui dai reader, non solo dal
-/// testo. I chiamanti sono i writer CSV e XLSX: prima di questa correzione
-/// scrivere un dataset che la contenesse abbatteva il processo.
-///
-/// Trovato dallo smoke di fuzzing su `main` con l'input `MULtIpolygon(\nemPTy)`.
-/// Segnalato a monte a `georust/wkt`.
-///
-/// Le geometrie che gia' funzionavano continuano a passare dalla crate: la
-/// deviazione riguarda solo le forme che la crate non sa scrivere, e i membri
-/// non vuoti sono comunque serializzati da lei, cosi' la formattazione
-/// numerica resta identica byte per byte nel resto dell'output.
+/// Serializza con `wkt`, gestendo esplicitamente i membri vuoti dei multipoligoni che la libreria
+/// non sa scrivere. I membri non vuoti usano la stessa formattazione numerica della libreria.
 fn scrivi_geometria(geometry: &WkbGeometry, output: &mut String) -> Result<()> {
     use std::fmt::Write as _;
 

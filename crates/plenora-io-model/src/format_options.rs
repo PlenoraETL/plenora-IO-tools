@@ -1,28 +1,8 @@
-//! Schema dichiarativo delle `format_options` (L0.7, S6).
+//! Schema dichiarativo delle opzioni di formato, validato nei passaggi obbligati di lettura e
+//! scrittura.
 //!
-//! `format_options` e' una mappa da stringa a stringa che ogni driver
-//! interrogava per conto proprio. Ne seguivano due difetti, entrambi
-//! silenziosi:
-//!
-//! * **una chiave sconosciuta non esisteva.** Nessuno la leggeva, nessuno la
-//!   rifiutava: `wkt_colunm=geom` — con il refuso — produceva una lettura senza
-//!   geometria, non un errore;
-//! * **un valore invalido degradava al default.** `compression=zstdd` scriveva
-//!   un file snappy senza dirlo a nessuno, e chi lo aveva chiesto credeva di
-//!   avere zstd finche' non misurava.
-//!
-//! Lo schema rende dichiarativo cio' che era sparso: ogni driver elenca le
-//! proprie opzioni accanto al proprio descrittore, e la validazione avviene una
-//! volta sola nel passaggio obbligato di lettura e di scrittura.
-//!
-//! # La grammatica e' fissata, non dedotta
-//!
-//! I valori ammessi sono pochi e rigidi di proposito. Accettare `ZSTD` accanto
-//! a `zstd` significherebbe decidere caso per caso quali varianti tollerare, e
-//! la prima volta che se ne dimenticasse una il messaggio d'errore direbbe che
-//! il valore non esiste mentre il vicino identico funziona. Un solo modo di
-//! scriverlo e' piu' facile da spiegare di sette modi che quasi sempre
-//! funzionano.
+//! Chiavi, fasi e valori fuori dal vocabolario dichiarato producono errore senza
+//! degradare ai default.
 
 use std::collections::BTreeMap;
 

@@ -1,29 +1,8 @@
-//! Proposte di `io.inspect`: cio' che il driver **sa suggerire** quando la
-//! sorgente non basta a leggerla, e la stima delle righe che il formato porta.
+//! Proposte di inspect e righe stimate, disponibili anche per layer non leggibili con codici
+//! stabili `CRS_REQUIRED` o `DBF_ENCODING_REQUIRED`.
 //!
-//! # Perche' esistono
-//!
-//! Fino alla 10.0.0 uno Shapefile senza `.prj`, un DBF con codepage ignota o
-//! un CSV con geometria e senza `--assume-crs` fermavano `io.inspect` con lo
-//! stesso errore che fermava `io.read`. Chi doveva chiedere all'utente «quale
-//! CRS?», «quale codifica?», «quale colonna e' la geometria?» non aveva nulla
-//! su cui costruire la domanda: ne' lo schema, ne' i candidati.
-//!
-//! Ora `io.inspect` descrive comunque il layer, lo dichiara non leggibile con
-//! un codice stabile ([`crate::IoErrorCode::CrsRequired`], o
-//! `DBF_ENCODING_REQUIRED`) e accanto mette **proposte**: candidati che il
-//! driver ha verificato contro i byte del file, mai indovinati dal nome del
-//! formato.
-//!
-//! # Che cosa una proposta **non** e'
-//!
-//! Non e' una decisione. Nessuna proposta viene applicata: il chiamante la
-//! legge, la mostra, e la ripassa come opzione (`--assume-crs`, `--opt
-//! encoding=`, `--opt wkt_column=`). Una lettura che scegliesse da sola
-//! metterebbe in bocca al file un'affermazione che il file non fa.
-//!
-//! Ogni proposta porta la **ragione**, come vocabolario chiuso: chi
-//! automatizza legge la ragione, chi legge a schermo legge il candidato.
+//! I candidati sono verificati sui byte e motivati
+//! da un vocabolario chiuso; nessuna proposta viene applicata senza un’opzione del chiamante.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

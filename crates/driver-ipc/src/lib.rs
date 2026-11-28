@@ -24,7 +24,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, TransportDirection};
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
-use plenora_io_core::{validate_write, with_write_validation, WritePlan};
+use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     DataContract, FieldId, GeometryColumnContract, LayerContract, LayerId,
 };
@@ -82,6 +82,17 @@ pub enum Serializzazione {
 }
 
 impl Serializzazione {
+    fn validate(self, source: &SourceData, row_limit: Option<u64>) -> Result<()> {
+        match self {
+            Self::File => {
+                driver_common::prevalida_arrow::valida_file_ipc_prefix("arrow", source, row_limit)
+            }
+            Self::Flusso => {
+                driver_common::prevalida_arrow::valida_flusso_ipc_prefix("arrow", source, row_limit)
+            }
+        }
+    }
+
     /// Il content type registrato da `ARROW-INTERCHANGE-1.0 §1`.
     ///
     /// Sta qui e non nella CLI perche' il nome deve avere un posto solo: il
@@ -108,22 +119,7 @@ impl FormatDriver for IpcDriver {
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         let path = source
             .into_data_observed(self.descriptor(), &mut opts, |path, options| {
-                match serializzazione_del_file(path)? {
-                    Serializzazione::File => {
-                        driver_common::prevalida_arrow::valida_file_ipc_prefix(
-                            "arrow",
-                            path,
-                            options.row_limit,
-                        )
-                    }
-                    Serializzazione::Flusso => {
-                        driver_common::prevalida_arrow::valida_flusso_ipc_prefix(
-                            "arrow",
-                            path,
-                            options.row_limit,
-                        )
-                    }
-                }
+                serializzazione_del_file(path)?.validate(path, options.row_limit)
             })
             .map_err(|error| driver_common::structure::con_formato_atteso("ipc", error))?;
         // FZ-0: schema e buffer dichiarati vengono verificati **prima** che
@@ -205,33 +201,11 @@ impl FormatDriver for IpcDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("Arrow IPC: un solo layer per file"),
@@ -311,23 +285,11 @@ impl OpenDatasetHandle for IpcDataset {
         &self.layers
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        if request.layer != self.layers[0].id {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        let source_layer = &self.layers[0];
-        let (indices, layer) = plenora_io_core::project_layer_contract(source_layer, request)?;
+        let (indices, layer) =
+            plenora_io_core::driver::prepare_projected_layer(self, &DESCRIPTOR, request)?;
         let projection = request.projected_fields.as_ref().map(|_| indices);
         let path = self.path.clone();
         // Il file viene riaperto qui, quindi viene riverificato qui: fra
@@ -335,28 +297,7 @@ impl OpenDatasetHandle for IpcDataset {
         // e una verifica fatta una volta sola varrebbe per un file che non e'
         // piu' quello.
         let serializzazione = serializzazione_del_file(&path)?;
-        match serializzazione {
-            Serializzazione::File => {
-                driver_common::prevalida_arrow::valida_file_ipc_prefix(
-                    "arrow",
-                    &path,
-                    match request.scope {
-                        plenora_io_core::ReadScope::Complete => None,
-                        plenora_io_core::ReadScope::AcceptedRows(n) => Some(n),
-                    },
-                )?;
-            }
-            Serializzazione::Flusso => {
-                driver_common::prevalida_arrow::valida_flusso_ipc_prefix(
-                    "arrow",
-                    &path,
-                    match request.scope {
-                        plenora_io_core::ReadScope::Complete => None,
-                        plenora_io_core::ReadScope::AcceptedRows(n) => Some(n),
-                    },
-                )?;
-            }
-        }
+        serializzazione.validate(&path, request.scope.row_limit())?;
         let reader = plenora_io_core::driver::leggendo_arrow("arrow", move || {
             match serializzazione {
                 Serializzazione::File => FileReader::try_new(path.open()?, None)
@@ -392,12 +333,7 @@ impl OpenDatasetHandle for IpcDataset {
                 Box::new(IpcReader {
                     reader,
                     layer,
-                    remaining: match request.scope {
-                        plenora_io_core::ReadScope::Complete => usize::MAX,
-                        plenora_io_core::ReadScope::AcceptedRows(limit) => {
-                            usize::try_from(limit).unwrap_or(usize::MAX)
-                        }
-                    },
+                    remaining: request.scope.remaining_rows(),
                 }),
                 read_metadata_changes(&self.received_schema, &self.layers[0].contract.schema),
             ),

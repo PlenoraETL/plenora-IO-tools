@@ -1,47 +1,8 @@
-//! Il flusso ibrido RLE/bit-packed dei livelli, verificato prima del decoder.
+//! Verifica che ogni run ibrido RLE/bit-packed dei livelli resti nei propri byte e che il flusso
+//! copra i valori dichiarati, prima del decoder.
 //!
-//! # Che cosa panica, e perche' la prevalidazione precedente non bastava
-//!
-//! I livelli di definizione e ripetizione di una data page sono un flusso
-//! **ibrido**: una sequenza di run, ciascuno introdotto da un varint. Bit zero
-//! acceso significa bit-packed -- il resto del varint conta i gruppi da otto
-//! valori -- e spento significa RLE, con il resto che conta le ripetizioni di un
-//! valore scritto subito dopo.
-//!
-//! Con `max_def_level` uguale a uno, `parquet` non passa da un decoder generico:
-//! usa `PackedDecoder`, che per un run bit-packed prende una fetta dei byte
-//! rimanenti e la consegna a `BooleanBufferBuilder::append_packed_range`. Il
-//! numero di bit lo dichiara l'header del run; i byte disponibili li ha il
-//! buffer. Quando il primo e' piu' grande dei secondi, l'intervallo esce dal
-//! buffer e arrow abbatte il processo -- `offset + len out of bounds`,
-//! `arrow-buffer 59.1.0`, `util/bit_chunk_iterator.rs:224` (invariato in 60.0.0,
-//! `:235`).
-//!
-//! La prevalidazione che c'era guardava le **dimensioni** delle pagine e il bit
-//! width degli indici di dizionario. Erano due difese vere e restavano fuori da
-//! questa: una pagina puo' avere dimensioni coerenti in ogni campo del proprio
-//! header, non essere a dizionario, e portare dentro la sezione dei livelli un
-//! run che dichiara piu' valori di quanti byte la sezione contenga. Nessuna
-//! delle due domande precedenti riguarda cio' che sta **dentro** la sezione.
-//!
-//! # Perche' non ci si affida alla barriera
-//!
-//! Un `catch_unwind` c'e' e trasforma il panico in errore tipizzato. Non e'
-//! sufficiente per la stessa ragione gia' scritta per FZ-0.1: il panico e'
-//! avvenuto. Nel profilo che spediamo l'unwinding attraversa codice di terzi che
-//! non e' scritto per essere interrotto a meta', e sotto il fuzzer il panic hook
-//! chiama `abort()` prima ancora di srotolare. Una difesa che dipende
-//! dall'ordine in cui il panico viene intercettato e' una difesa che si spegne
-//! quando cambia quell'ordine.
-//!
-//! # Che cosa questo modulo **non** afferma
-//!
-//! Che i livelli siano semanticamente corretti. Un flusso ben formato puo'
-//! dichiarare livelli maggiori del massimo della colonna, e quello resta un
-//! problema del decoder: qui si verifica soltanto che ogni run stia dentro i
-//! propri byte e che l'insieme copra i valori dichiarati. E' il confine giusto,
-//! perche' e' esattamente cio' che decide se il decoder legge dentro o fuori il
-//! buffer.
+//! La correttezza semantica dei livelli resta al
+//! decoder; la barriera di unwind non impedisce abort né accessi fuori buffer.
 
 use plenora_io_model::{PlenoraIoError, PublicMessage};
 
@@ -56,7 +17,9 @@ pub const MSG_RUN_OLTRE_LA_SEZIONE: &str =
     "flusso dei livelli Parquet con un run oltre la fine della propria sezione";
 pub const MSG_RUN_VUOTO: &str = "flusso dei livelli Parquet con un run che non copre valori";
 pub const MSG_VARINT_NON_TERMINATO: &str =
-    "flusso dei livelli Parquet con un varint che non termina";
+    plenora_io_model::error_table::Situation::ParquetUnterminatedVarint
+        .rule()
+        .message;
 pub const MSG_LIVELLI_INSUFFICIENTI: &str =
     "flusso dei livelli Parquet piu' corto dei valori dichiarati dalla pagina";
 pub const MSG_LIVELLI_NON_RAPPRESENTABILI: &str =
@@ -80,16 +43,20 @@ fn errore(messaggio: &'static str) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("geoparquet", &PublicMessage::Curated(messaggio))
 }
 
+fn errore_varint() -> PlenoraIoError {
+    let mut error = plenora_io_model::error_table::Situation::ParquetUnterminatedVarint
+        .error_with(&PublicMessage::Curated(MSG_VARINT_NON_TERMINATO));
+    error.driver = Some("geoparquet".to_owned());
+    error
+}
+
 /// Legge un varint ULEB128 che deve stare in `u32`.
-///
 /// Restituisce il valore e quanti byte ha consumato.
 fn varint(dati: &[u8], da: usize) -> Result<(u32, usize)> {
     let mut valore: u64 = 0;
     let mut spostamento: u32 = 0;
     for consumati in 0..MAX_BYTE_VARINT {
-        let byte = *dati
-            .get(da + consumati)
-            .ok_or_else(|| errore(MSG_VARINT_NON_TERMINATO))?;
+        let byte = *dati.get(da + consumati).ok_or_else(errore_varint)?;
         valore |= u64::from(byte & 0x7F) << spostamento;
         if byte & 0x80 == 0 {
             let valore =
@@ -98,7 +65,7 @@ fn varint(dati: &[u8], da: usize) -> Result<(u32, usize)> {
         }
         spostamento += 7;
     }
-    Err(errore(MSG_VARINT_NON_TERMINATO))
+    Err(errore_varint())
 }
 
 /// Verifica che il flusso ibrido copra `valori_attesi` senza uscire da `dati`.
@@ -205,7 +172,12 @@ pub fn valida_sezione(dati: &[u8], bit_width: u8, valori_attesi: u32) -> Result<
     match valida_flusso(dati, bit_width, valori_attesi) {
         // `valida_flusso` chiede un varint oltre la fine quando i run finiscono
         // prima dei valori: la sezione e' integra, e' corta.
-        Err(e) if e.message == MSG_VARINT_NON_TERMINATO => Err(errore(MSG_LIVELLI_INSUFFICIENTI)),
+        Err(e)
+            if e.situazione
+                == Some(plenora_io_model::error_table::Situation::ParquetUnterminatedVarint) =>
+        {
+            Err(errore(MSG_LIVELLI_INSUFFICIENTI))
+        }
         altro => altro,
     }
 }

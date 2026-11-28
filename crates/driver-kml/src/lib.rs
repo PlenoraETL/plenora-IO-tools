@@ -34,8 +34,8 @@ use plenora_io_core::loss_table::{
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
-    check_cancelled, check_cancelled_periodically, read_row_error, validate_write,
-    with_write_validation, write_row_rejection, SingleReaderGate, WritePlan,
+    check_cancelled, check_cancelled_periodically, read_row_error, with_write_validation,
+    write_row_rejection, SingleReaderGate, WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 
@@ -79,26 +79,11 @@ fn valid_xml_name(name: &[u8]) -> bool {
     valid_part(first) && parts.next().is_none_or(valid_part) && parts.next().is_none()
 }
 
-/// Applica al lettore la codifica che il documento dichiara.
+/// Applica la codifica della dichiarazione XML al lettore, oltre al riconoscimento del BOM.
 ///
-/// # Perche' sta scritto a mano
-///
-/// Fino a `quick-xml 0.41` la decodifica era dentro il lettore: bastava la
-/// feature `encoding` e la dichiarazione `<?xml encoding="..."?>` veniva
-/// onorata da sola. La `0.42` sposta la transcodifica in `DecodingReader`, che
-/// rileva **dal BOM** e non dalla dichiarazione: quest'ultima resta al
-/// chiamante, ed e' questa funzione.
-///
-/// Senza, un KML che dichiara `ISO-8859-1` -- che leggiamo, e i cui valori
-/// conserviamo -- verrebbe rifiutato come XML non valido. E' il caso che
-/// `le_codifiche_accettate_restano_quelle` tiene fermo.
-///
-/// # Che cosa fa quando non sa
-///
-/// Se la dichiarazione nomina una codifica che `encoding_rs` non conosce,
-/// `encoder()` restituisce `None` e qui non si tocca niente: il lettore resta
-/// su UTF-8, che e' cio' che faceva la `0.41` nello stesso caso. Un nome
-/// sconosciuto non e' un motivo di rifiuto, e non lo diventa adesso.
+/// Se
+/// `encoding_rs` non riconosce il nome, conserva UTF-8 senza rifiutare la sola dichiarazione
+/// sconosciuta.
 fn applica_codifica_dichiarata<R>(
     reader: &mut XmlReader<DecodingReader<R>>,
     dichiarazione: &quick_xml::events::BytesDecl<'_>,
@@ -425,33 +410,11 @@ impl FormatDriver for KmlDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("KML: un solo layer per file"),
@@ -516,13 +479,17 @@ struct KmlDataset {
 }
 
 impl OpenDatasetHandle for KmlDataset {
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState {
+            refusal: self.rifiuti.get(&layer.0),
+            ..Default::default()
+        }
+    }
+
     fn default_layer(&self) -> Option<LayerId> {
         Some(LayerId(0))
     }
 
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.rifiuti.get(&layer.0).cloned()
-    }
     fn preserves_unreadable_objects(&self) -> bool {
         true
     }
@@ -530,25 +497,10 @@ impl OpenDatasetHandle for KmlDataset {
         &self.layers
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        if let Some(error) = self.rifiuto_del_layer(request.layer) {
-            return Err(error);
-        }
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        let index = self
-            .layers
-            .iter()
-            .position(|layer| layer.id == request.layer)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+        let index = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
         let reader = self.reader_gate.open(request.layer, || {
             let mut input = BufReader::with_capacity(KML_IO_BUFFER_BYTES, self.spool.reopen()?);
             for _ in 0..self.ranges[index].0 {
@@ -562,10 +514,7 @@ impl OpenDatasetHandle for KmlDataset {
                 loss: self.losses[index].clone(),
                 remaining_rows: self.ranges[index].1,
                 layer: self.layers[index].clone(),
-                batch_sizer: plenora_io_core::AdaptiveBatchSizer::new(
-                    self.layers[index].contract.schema.as_ref(),
-                    request.batch_target,
-                ),
+                batch_sizer: request.batch_sizer(self.layers[index].contract.schema.as_ref()),
                 cancellation: request.cancellation.clone(),
             }))
         })?;

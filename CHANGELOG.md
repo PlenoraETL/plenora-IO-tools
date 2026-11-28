@@ -2,6 +2,26 @@
 
 ## 10.1.0 - non rilasciata
 
+### Identità degli errori Rust (10.1.0)
+
+- `PlenoraIoError` aggiunge il campo pubblico `situazione: Option<Situation>`, non serializzato: `Situation::error/error_with` lo impostano, i costruttori espliciti e la deserializzazione lo lasciano a `None`. I consumatori Rust che costruiscono la struct con un letterale devono aggiungere il campo (normalmente `situazione: None`); chi usa i costruttori non cambia chiamata. Le buste serializzate e i codici interni restano invariati.
+- La tabella degli errori classifica anche i costruttori redatti e proietta il codice di filo. Il riconoscimento di codifica DBF, quota, sorgente directory e varint Parquet usa l'identità della situazione, senza confrontare messaggi. La normalizzazione della quota di uscita di `io.write` viene scelta dal valore tipizzato prima di costruire la busta.
+- Snapshot del quartetto rigenerato con `scripts/check_quartetto_sito.py --aggiorna`: i due siti `Quota::exceeded/exceeded_measured` delegano ora al costruttore in `error_table.rs`; nessun quartetto cambia. Le prove enumerano tutte le quote e le fasi ammesse e confrontano la serializzazione con la costruzione esplicita precedente.
+
+### Semplificazione 3: contratti nei sorgenti
+
+- La documentazione di prodotto descrive il comportamento corrente; esempi eseguibili e contratti di errore restano conservati.
+- Arrow/Parquet: la conversione fallibile dello schema non valida tutti i layout e buffer; la prevalidazione precede le allocazioni e resta necessaria anche con la barriera di unwind, che il panic hook del fuzzer puo' interrompere.
+- Le pagine Parquet usano meta' della capacita' di memoria effettiva, indipendente dalla quota input, per lasciare spazio a pagina compressa, decoder e array; proiezione e pruning condividono lo snapshot della lettura.
+- WKT e GeoJSON addebitano coordinate e figli durante il parse: il solo limite sui byte non impediva allocazioni dell'intero AST; i residui WKT non-whitespace sono errori di sintassi.
+- GeoPackage empty scende nei figli senza materializzare l'AST e conserva il comportamento non-vuoto per tipi estesi non dimensionabili; componenti e precedenze coincidono col parser condiviso.
+- Le radici native Windows richiedono config option GDAL e OSRSetPROJSearchPaths: l'ambiente Rust non aggiorna quello del runtime C; libxml2 resta limitata dall'assenza del percorso di build.
+- Le quote input sono osservate insieme alla scoperta delle entry; footprint terminale, CAS sul tetto derivato e handoff delle lease senza rilascio intermedio impediscono stati parziali o memoria non contabilizzata.
+- Spool e CLI mantengono consegna operation-atomic con memoria bounded; la quota di spill precede ogni scrittura fisica e viene restituita dopo la chiusura del file.
+- CRS: lettura stretta della radice, preservazione del testo e rilettura per piano evitano identificatori dedotti da sottostringhe, metadati riscritti o derivazioni dichiarate senza prova.
+- La diagnostica riserva anche il massimo spazio dei contatori e misura il JSON serializzato; il tetto del messaggio resta invece sui byte UTF-8 decodificati.
+- Il gestore segnali fallito produce una busta tipizzata unica; la decisione atomica primo/secondo segnale e' separata dall'uscita di processo per prove deterministiche.
+
 ### Semplificazione 1: Shapefile aperto e validato
 
 - Il preflight consegna al driver gli header e gli handle: una sola apertura

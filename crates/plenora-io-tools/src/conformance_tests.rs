@@ -2336,6 +2336,21 @@ fn internal_layer_constructors_reference_the_unique_missing_layer_situation() {
                 .segments
                 .iter()
                 .any(|part| part.ident == "MissingLayer");
+            if let Some(name) = path.segments.last().map(|part| part.ident.to_string()) {
+                if matches!(name.as_str(), "prepare_layer" | "prepare_projected_layer") {
+                    let source = include_str!("../../plenora-io-core/src/driver.rs");
+                    let source = syn::parse_file(source).unwrap();
+                    let helper = source
+                        .items
+                        .iter()
+                        .find_map(|item| match item {
+                            syn::Item::Fn(function) if function.sig.ident == name => Some(function),
+                            _ => None,
+                        })
+                        .expect("shared reader preparation must exist");
+                    syn::visit::visit_block(self, &helper.block);
+                }
+            }
             syn::visit::visit_path(self, path);
         }
     }

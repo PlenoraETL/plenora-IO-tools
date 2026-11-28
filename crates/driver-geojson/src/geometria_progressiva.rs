@@ -1,68 +1,9 @@
-//! Deserializzazione `GeoJSON` **limitata durante il parse** (lotto S12).
+//! Deserializza `GeoJSON` nell’AST WKB con cap iniziale sui byte e addebito progressivo di posizioni,
+//! figli e profondità, anche nell’albero intermedio necessario quando `coordinates` precede `type`.
 //!
-//! # Perche' il cap in byte non basta
-//!
-//! La geometria di una feature viene gia' intercettata come `RawValue`, e la
-//! sua lunghezza confrontata con il tetto per cella: e' la difesa che S5 ha
-//! portato fino qui, ed e' esatta finche' la domanda e' «quanto e' lungo».
-//!
-//! Non e' la domanda che conta. Un megabyte di `[[1,2],[1,2],...]` sta sotto
-//! qualunque cap ragionevole e produce cinquantamila `Vec` annidati, perche'
-//! `serde_json::from_str::<geojson::Geometry>` costruisce **l'albero intero**
-//! prima che un solo contatore lo veda. Il commento che stava qui lo diceva, e
-//! rinviava a S12.
-//!
-//! # Che cosa fa questo modulo
-//!
-//! Deserializza direttamente nel nostro AST WKB, senza passare da
-//! `geojson::Value`, e addebita ogni **posizione** e ogni **geometria figlia**
-//! nel momento in cui serde gliela consegna. Il rifiuto arriva alla posizione
-//! che supera il tetto: cio' che non e' stato letto non e' stato allocato.
-//!
-//! L'unita' di conteggio e' quella del bordo -- una coordinata o una geometria
-//! figlia, come conta `inspect_geometry` -- la stessa del WKT progressivo e la
-//! stessa lezione del lotto S11.
-//!
-//! # L'albero delle coordinate, e perche' esiste
-//!
-//! In JSON le chiavi non hanno ordine: `coordinates` puo' arrivare prima di
-//! `type`, e allora non si sa ancora se quella lista sia una posizione, una
-//! linea o un multipoligono. L'albero intermedio risolve l'ordine senza
-//! rinunciare al confine: e' **anch'esso** limitato mentre si costruisce --
-//! ogni posizione addebitata, ogni annidamento contato -- quindi un input
-//! ostile paga il tetto prima di ottenere memoria.
-//!
-//! Una posizione e' una lista di soli numeri, ed e' li' che si addebita: e' la
-//! stessa unita' che `position` in `geometry.rs` riconosce.
-//!
-//! # I tre rifiuti, e come si distinguono
-//!
-//! * **sintassi** -- JSON malformato, `type` assente o sconosciuto,
-//!   dimensionalita' non uniforme: `DataMapping` con il codice del formato;
-//! * **tetto** -- posizioni, figli o annidamento oltre la quota configurata:
-//!   `ResourceLimit/LimitExceeded`;
-//! * **cap in byte** -- invariato, applicato prima di leggere un byte.
-//!
-//! # Il limite effettivo sull'annidamento non e' solo il nostro
-//!
-//! `serde_json` ha un tetto di ricorsione suo -- 128 livelli JSON -- e ogni
-//! livello `GeoJSON` ne costa due: l'oggetto e la sua lista. Il limite che un
-//! input incontra davvero e' quindi il **minimo** fra `max_depth` e circa
-//! sessantadue, e i due rifiuti non sono lo stesso rifiuto: il nostro porta
-//! `ResourceLimit/LimitExceeded`, quello di serde arriva dal canale laterale
-//! vuoto e diventa «geometria `GeoJSON` non valida», cioe' un errore di
-//! formato.
-//!
-//! Attribuire al nostro tetto un rifiuto prodotto da serde sarebbe falso, e la
-//! differenza si vede: con `max_depth` a 64 -- il valore di produzione fino
-//! alla 5.x -- era serde a rifiutare per primo, e il nostro non mordeva mai.
-//! Dalla 6.0 il valore di produzione e' 32, la profondita' di GEO-011, la
-//! stessa che il punto d'ingresso del fuzzing dichiarava gia': morde per primo
-//! **il nostro**. Una sonda misura la soglia di serde e non la deduce.
-//!
-//! Sono tre cose diverse e portano tre codici diversi: dire «limite superato» a
-//! chi ha scritto `"type": "Punto"` lo manderebbe ad allargare una quota che
-//! non c'entra.
+//! Sintassi e limite ricorsivo serde producono errori di formato; il superamento dei tetti
+//! configurati produce `ResourceLimit/LimitExceeded` (la profondità effettiva è limitata anche dai
+//! 128 livelli JSON di serde).
 
 use std::cell::{Cell, RefCell};
 use std::fmt;

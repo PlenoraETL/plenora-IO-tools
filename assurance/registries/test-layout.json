@@ -2,7 +2,7 @@
   "schema_version": 1,
   "descrizione": "Gli `#[cfg(test)]` che restano dentro i file di prodotto, e perche' restano.",
   "attributi_su_singoli_elementi": {
-    "quanti": 84,
+    "quanti": 86,
     "perche_non_sono_vietati": "sono su **singoli elementi** -- un aiutante, una fixture, un costruttore che serve solo alle prove -- e non formano un modulo. Spostarli in un file di prove vorrebbe dire renderli visibili al crate per poterli importare: si allargherebbe una superficie interna per far contento un gate, che e' il contrario di quello che il gate vuole ottenere. Restano dove sono, contati: crescono solo per decisione.",
     "crescite": [
       {
@@ -42,6 +42,11 @@
         "da": 81,
         "a": 84,
         "ragione": "Passo 2: adattatori delle firme storiche SQLite e XLSX solo per le prove invariate."
+      },
+      {
+        "da": 84,
+        "a": 86,
+        "ragione": "Semplificazione 3 B: adattatore finish_batch SHP e import ArrayRef CSV cfg(test), per conservare invariata la suite dopo l'estrazione comune."
       }
     ]
   }

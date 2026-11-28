@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
-use arrow_array::{Array, ArrayRef, BinaryArray, RecordBatch, RecordBatchOptions};
+use arrow_array::{Array, BinaryArray, RecordBatch};
 #[cfg(test)]
 use arrow_schema::DataType;
 use arrow_schema::{Field, Schema, SchemaRef};
@@ -51,7 +51,7 @@ use plenora_io_core::publish::{
     create_staged_dir, publish_dir_atomic, publish_files_ordered_limited,
 };
 use plenora_io_core::request::{BatchTarget, ProjectionMode, ReadRequest, ReadScope};
-use plenora_io_core::{validate_write, with_write_validation, write_row_rejection, WritePlan};
+use plenora_io_core::{with_write_validation, write_row_rejection, WritePlan};
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -661,14 +661,8 @@ impl FormatDriver for ShpDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(dest) = sink;
-        self.descriptor().files().ensure_absent(&dest)?;
+        self.validate_plan(plan, opts)?;
+        let dest = self.prepare_sink(sink)?;
         let publish_mode = publish_mode(&dest, opts)?;
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
@@ -823,29 +817,20 @@ fn proposta_crs_dal_riquadro(intestazione: &[u8; SHP_HEADER_SIZE]) -> Vec<Propos
 }
 
 impl OpenDatasetHandle for ShpDataset {
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState::single(
+            &self.layers,
+            layer,
+            plenora_io_core::driver::LayerReadState {
+                refusal: self.rifiuto.as_ref(),
+                proposals: Some(&self.proposte),
+                estimated_rows: self.righe,
+            },
+        )
+    }
+
     fn layers(&self) -> &[LayerContract] {
         &self.layers
-    }
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.layers
-            .iter()
-            .any(|candidato| candidato.id == layer)
-            .then(|| self.rifiuto.clone())
-            .flatten()
-    }
-    fn proposte(&self, layer: LayerId) -> Proposte {
-        if self.layers.iter().any(|candidato| candidato.id == layer) {
-            self.proposte.clone()
-        } else {
-            Proposte::default()
-        }
-    }
-    fn righe_stimate(&self, layer: LayerId) -> Option<RigheStimate> {
-        self.layers
-            .iter()
-            .any(|candidato| candidato.id == layer)
-            .then_some(self.righe)
-            .flatten()
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         let vuoto = LossReport::default();
@@ -853,11 +838,7 @@ impl OpenDatasetHandle for ShpDataset {
             .contenuto
             .as_ref()
             .map_or(&vuoto, |contenuto| &contenuto.loss);
-        let mut assessment = plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
-        .with_loss_report(loss);
+        let mut assessment = DESCRIPTOR.fidelity_assessment().with_loss_report(loss);
         assessment.add_reason(
             plenora_io_core::loss::FidelityReasonCode::FormatConstraint,
             "DBF in fase read: la codepage dichiarata e' applicata; l'appartenenza del companion CPG al dataset non e' attestabile dai byte",
@@ -865,17 +846,14 @@ impl OpenDatasetHandle for ShpDataset {
         assessment
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
-            return Err(rifiuto);
+        if let Some(error) = self.rifiuto_del_layer(request.layer) {
+            return Err(error);
         }
         let Some(contenuto) = self.contenuto.as_ref() else {
             return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
         };
 
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
         let (indices, layer) = plenora_io_core::project_layer_contract(&self.layers[0], request)?;
         let include_geometry = indices.binary_search(&0).is_ok();
         let cols = indices
@@ -887,10 +865,7 @@ impl OpenDatasetHandle for ShpDataset {
                     .cloned()
             })
             .collect();
-        let batch_sizer = plenora_io_core::AdaptiveBatchSizer::new(
-            layer.contract.schema.as_ref(),
-            request.batch_target,
-        );
+        let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let reader = spawn_parser_aperto(ParserAperto {
             aperto: contenuto.aperto.per_scope(request.scope)?,
             schema: layer.contract.schema.clone(),
@@ -3377,7 +3352,13 @@ fn spawn_parser_aperto(input: ParserAperto) -> Result<Box<dyn LayerReader>> {
             }
             n += 1;
             if n >= batch_sizer.rows() {
-                let batch = finish_batch(&schema, &mut geom, &mut builders, n)?;
+                let batch = driver_common::finish_geometry_batch(
+                    err,
+                    &schema,
+                    &mut geom,
+                    &mut builders.iter_mut().map(InferredColumnBuilder::finish),
+                    n,
+                )?;
                 plenora_io_core::driver::validate_external_batch(
                     &batch,
                     plenora_io_model::ErrorPhase::Read,
@@ -3415,7 +3396,13 @@ fn spawn_parser_aperto(input: ParserAperto) -> Result<Box<dyn LayerReader>> {
             .with_row_diagnostics(diagnostics.into_report()));
         }
         if n > 0 {
-            let batch = finish_batch(&schema, &mut geom, &mut builders, n)?;
+            let batch = driver_common::finish_geometry_batch(
+                err,
+                &schema,
+                &mut geom,
+                &mut builders.iter_mut().map(InferredColumnBuilder::finish),
+                n,
+            )?;
             if !emitter.send_cancellable(
                 batch,
                 &cancellation,
@@ -3451,28 +3438,6 @@ impl LayerReader for ShpLossReader {
         loss.merge(&self.loss);
         loss
     }
-}
-
-fn finish_batch(
-    schema: &SchemaRef,
-    geom: &mut Option<BinaryBuilder>,
-    builders: &mut [InferredColumnBuilder],
-    row_count: usize,
-) -> Result<RecordBatch> {
-    let mut arrays: Vec<ArrayRef> =
-        Vec::with_capacity(usize::from(geom.is_some()) + builders.len());
-    if let Some(builder) = geom {
-        arrays.push(Arc::new(builder.finish()));
-    }
-    for b in builders.iter_mut() {
-        arrays.push(b.finish());
-    }
-    let options = RecordBatchOptions::new().with_row_count(Some(row_count));
-    RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "costruzione del RecordBatch fallita",
-        ))
-    })
 }
 
 fn fv_i64(v: &FieldValue) -> Option<i64> {
@@ -3688,3 +3653,19 @@ mod tests;
 mod adattatori_test;
 #[cfg(test)]
 use adattatori_test::*;
+
+#[cfg(test)]
+fn finish_batch(
+    schema: &SchemaRef,
+    geom: &mut Option<BinaryBuilder>,
+    builders: &mut [InferredColumnBuilder],
+    row_count: usize,
+) -> Result<RecordBatch> {
+    driver_common::finish_geometry_batch(
+        err,
+        schema,
+        geom,
+        &mut builders.iter_mut().map(InferredColumnBuilder::finish),
+        row_count,
+    )
+}

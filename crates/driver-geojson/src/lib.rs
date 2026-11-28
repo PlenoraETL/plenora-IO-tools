@@ -31,8 +31,7 @@ use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
 use arrow_array::{
-    Array, ArrayRef, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch,
-    RecordBatchOptions, StringArray,
+    Array, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
 };
 use arrow_schema::{Field, Schema, SchemaRef};
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
@@ -56,7 +55,7 @@ use plenora_io_core::loss_table::{
 };
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
-use plenora_io_core::{read_row_error, validate_write, with_write_validation, WritePlan};
+use plenora_io_core::{read_row_error, with_write_validation, WritePlan};
 use plenora_io_model::contract::{
     DataContract, FieldId, GeometryColumnContract, GeometryType, LayerContract, LayerId,
 };
@@ -151,33 +150,11 @@ impl FormatDriver for GeoJsonDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("GeoJSON: un solo layer per file nella v1"),
@@ -227,18 +204,11 @@ impl OpenDatasetHandle for GeoJsonDataset {
         &self.layers
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        let (indices, layer) = plenora_io_core::project_layer_contract(&self.layers[0], request)?;
+        let (indices, layer) =
+            plenora_io_core::driver::prepare_projected_layer(self, &DESCRIPTOR, request)?;
         let include_geometry = indices.binary_search(&0).is_ok();
         let property_names = self.cols.iter().map(|(name, _)| name.clone()).collect();
         let cols = indices
@@ -250,10 +220,7 @@ impl OpenDatasetHandle for GeoJsonDataset {
                     .cloned()
             })
             .collect();
-        let batch_sizer = plenora_io_core::AdaptiveBatchSizer::new(
-            layer.contract.schema.as_ref(),
-            request.batch_target,
-        );
+        let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let mut quote = self.quote;
         if let plenora_io_core::ReadScope::AcceptedRows(n) = request.scope {
             quote.row_limit = Some(quote.row_limit.map_or(n, |old| old.min(n)));
@@ -1028,7 +995,13 @@ fn spawn_parser(
             });
         }
         if sink.n > 0 {
-            let batch = finish_batch(&sink.schema, &mut sink.geom, &mut sink.builders, sink.n)?;
+            let batch = driver_common::finish_geometry_batch(
+                err,
+                &sink.schema,
+                &mut sink.geom,
+                &mut sink.builders.iter_mut().map(InferredColumnBuilder::finish),
+                sink.n,
+            )?;
             if !sink.output.send(batch) {
                 return Ok(());
             }
@@ -1326,10 +1299,15 @@ impl<'de> Visitor<'de> for FeatureSink<'_> {
         }
         self.sink.n += 1;
         if self.sink.n >= self.sink.batch_sizer.rows() {
-            match finish_batch(
+            match driver_common::finish_geometry_batch(
+                err,
                 &self.sink.schema,
                 &mut self.sink.geom,
-                &mut self.sink.builders,
+                &mut self
+                    .sink
+                    .builders
+                    .iter_mut()
+                    .map(InferredColumnBuilder::finish),
                 self.sink.n,
             ) {
                 Ok(batch) => {
@@ -1687,28 +1665,6 @@ impl<'de> Visitor<'de> for ValueSink<'_> {
     }
 }
 
-fn finish_batch(
-    schema: &SchemaRef,
-    geom: &mut Option<BinaryBuilder>,
-    builders: &mut [InferredColumnBuilder],
-    row_count: usize,
-) -> Result<RecordBatch> {
-    let mut arrays: Vec<ArrayRef> =
-        Vec::with_capacity(usize::from(geom.is_some()) + builders.len());
-    if let Some(builder) = geom {
-        arrays.push(Arc::new(builder.finish()));
-    }
-    for b in builders.iter_mut() {
-        arrays.push(b.finish());
-    }
-    let options = RecordBatchOptions::new().with_row_count(Some(row_count));
-    RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "costruzione del RecordBatch fallita",
-        ))
-    })
-}
-
 /// Entry point per il fuzzer (NON API stabile): esegue pass-1 + pass-2 in modo
 /// **sincrono** su `bytes`, con un unico batch finale. JSON invalido o colonne
 /// disallineate producono `Err`, senza panic.
@@ -1796,8 +1752,14 @@ pub fn __fuzz_read_geojson(bytes: &[u8]) -> std::result::Result<usize, String> {
         // L'entry point del fuzzer parla `String` per comodita' del
         // fuzzer, non del bordo: qui la conversione e' verso l'esterno,
         // non verso un errore pubblico.
-        let batch = finish_batch(&schema, &mut sink.geom, &mut sink.builders, sink.n)
-            .map_err(|errore| errore.to_string())?;
+        let batch = driver_common::finish_geometry_batch(
+            err,
+            &schema,
+            &mut sink.geom,
+            &mut sink.builders.iter_mut().map(InferredColumnBuilder::finish),
+            sink.n,
+        )
+        .map_err(|errore| errore.to_string())?;
         return Ok(batch.num_rows());
     }
     Ok(0)

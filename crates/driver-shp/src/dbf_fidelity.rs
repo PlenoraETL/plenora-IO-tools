@@ -197,15 +197,9 @@ fn codepage_error() -> PlenoraIoError {
     errore
 }
 
-/// Vero se `errore` e' [`codepage_error`]: stessa riga della tabella, tutti
-/// gli assi uguali. E' un confronto con la regola, non con un testo scritto
-/// altrove: la regola e' una sola e vive qui accanto.
+/// Riconosce la situazione di codifica DBF indipendentemente dal testo del messaggio.
 pub fn e_errore_di_codifica(errore: &PlenoraIoError) -> bool {
-    let regola = Situation::DbfEncodingUndecidable.rule();
-    errore.code == regola.code
-        && errore.category == regola.category
-        && errore.phase == regola.phase
-        && errore.message == regola.message
+    errore.situazione == Some(Situation::DbfEncodingUndecidable)
 }
 
 /// Le codifiche di [`CODIFICHE_SCELTA`] che decodificano **esattamente** i

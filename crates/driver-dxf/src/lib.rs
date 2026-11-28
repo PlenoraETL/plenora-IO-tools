@@ -43,8 +43,8 @@ use plenora_io_core::loss_table::{
 use plenora_io_core::publish::{create_staged_file, publish_file_atomic_limited};
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
-    check_cancelled, check_cancelled_periodically, read_row_error, validate_write,
-    with_write_validation, write_row_rejection, SingleReaderGate, WritePlan,
+    check_cancelled, check_cancelled_periodically, read_row_error, with_write_validation,
+    write_row_rejection, SingleReaderGate, WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 use plenora_io_model::contract::{
@@ -73,18 +73,8 @@ fn err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("dxf", reason)
 }
 
-/// Il codice di una definizione che **e'** un identificatore EPSG: tutto il
-/// testo, a meno degli spazi ai bordi, e' `EPSG:<cifre>` oppure
-/// `URN:OGC:DEF:CRS:EPSG:<versione>:<cifre>` (gia' in maiuscolo).
-///
-/// Fino a qui si prendeva ogni `EPSG:` seguito da cifre **ovunque** nel testo:
-/// il nome di un WKT (`PROJCS["Locale basato su EPSG:4326",...]`), la
-/// descrizione di un XML, un commento. Un proiettato senza `AUTHORITY` di
-/// radice usciva EPSG:4326, geografico, senza alcun segnale. Il testo libero
-/// di una definizione non dichiara un identificatore.
-///
-/// Il codice esce nella grafia del file, anche non canonica (`032632`): se
-/// risolverlo lo decide [`resolve_dxf_crs_testuale`], con la regola del WKT.
+/// Estrae EPSG da un identificatore completo `EPSG:<cifre>` o URN OGC, ignorando solo gli spazi
+/// ai bordi. Conserva la grafia del codice; la risoluzione spetta a `resolve_dxf_crs_testuale`.
 fn epsg_che_e_la_definizione(upper: &str) -> Option<String> {
     let testo = upper.trim();
     let codice = if let Some(codice) = testo.strip_prefix("EPSG:") {
@@ -99,16 +89,8 @@ fn epsg_che_e_la_definizione(upper: &str) -> Option<String> {
         .then(|| codice.to_owned())
 }
 
-/// Gli attributi del tag d'apertura di un `<Alias>`, a partire dal primo byte
-/// dopo il nome dell'elemento: `nome = "valore"` o `nome='valore'`, con spazi
-/// facoltativi attorno a `=`, fino a `>` o `/>`.
-///
-/// Fino al 24/10 il tipo si cercava come sottostringa `TYPE="..."`: con uno
-/// spazio attorno a `=` (`type = "Datum"`) l'alias di un datum sembrava senza
-/// tipo, e contava come quello del sistema di coordinate (`EPSG:6326`, un
-/// datum, risolto come CRS). Ora gli attributi si leggono tutti; un tag che non
-/// si legge cosi', o che ripete un attributo, e' `None`: che cosa dichiari non
-/// e' decidibile.
+/// Legge tutti gli attributi Alias con apici singoli o doppi e spazi facoltativi attorno a `=`.
+/// Restituisce `None` per tag illeggibili o attributi duplicati.
 fn attributi_alias(tag: &str) -> Option<BTreeMap<&str, &str>> {
     let mut attributi = BTreeMap::new();
     let mut resto = tag;
@@ -141,27 +123,11 @@ fn attributi_alias(tag: &str) -> Option<BTreeMap<&str, &str>> {
     }
 }
 
-/// Il codice EPSG che una definizione del `GEODATA` **non WKT** dichiara.
+/// Raccoglie gli EPSG dichiarati da identificatori completi o alias XML Autodesk `CoordinateSystem`
+/// con `id` numerico, escludendo datum, ellissoidi e alias senza tipo.
 ///
-/// Le forme sono due: una definizione che **e'** l'identificatore
-/// (`EPSG:<codice>` o il suo URN OGC) e gli `<Alias>` EPSG di una definizione
-/// XML Autodesk. Fino a qui vinceva la **prima** occorrenza della prima forma
-/// trovata: un testo con due `EPSG:` diversi, o un XML con due alias, dava il
-/// primo codice e l'altro spariva. Ora si raccolgono tutte, e codici discordi
-/// sono un conflitto: la definizione non dice quale valga.
-///
-/// Una definizione WKT non passa di qui: la decide la regola unica del modello
-/// ([`plenora_io_model::crs_definizione::identificatore_wkt`]), la stessa del
-/// `.prj` di uno Shapefile. Un testo che non comincia come un WKT non e' mai un
-/// WKT ben formato, quindi la lettura della radice che c'era qui non vi trovava
-/// nulla.
-///
-/// Degli alias conta solo quello del sistema di coordinate: attributo `type`
-/// uguale a `CoordinateSystem` (ASCII case-insensitive), letto con
-/// [`attributi_alias`]. L'alias di un datum o di un ellissoide nomina una parte
-/// del CRS, come l'`AUTHORITY` annidato di un WKT, non il CRS; un alias senza
-/// `type` non dice che cosa nomina, e non conta (fino al 24/10 contava). Il
-/// codice e' l'attributo `id`, solo se e' fatto di cifre.
+/// Rifiuta codici discordi e
+/// tag illeggibili; il WKT usa invece la regola del modello.
 ///
 /// # Errors
 ///
@@ -211,25 +177,8 @@ fn epsg_from_definition(definition: &str) -> Result<Option<String>> {
     Ok(codici.into_iter().next().map(|code| format!("EPSG:{code}")))
 }
 
-/// La definizione del CRS che i `GEODATA` del disegno dichiarano.
-///
-/// Un disegno ne porta di solito uno. Con piu' `GEODATA` vinceva il primo, e un
-/// secondo con una definizione diversa spariva: sono due dichiarazioni dello
-/// stesso CRS, e il file non dice quale valga. Definizioni uguali non sono un
-/// conflitto.
-///
-/// Il confronto e' sulle definizioni **senza il BOM iniziale**, che non ne fa
-/// parte: fino alla rilettura 10 si confrontavano prima di toglierlo, e due
-/// `GEODATA` con la stessa definizione, uno con il BOM e uno senza, erano un
-/// conflitto. La definizione che esce e' gia' senza BOM (uno solo, come
-/// [`plenora_io_model::crs_definizione::senza_bom`]): un secondo resta, e la
-/// definizione resta malformata.
-///
-/// Gli spazi ai bordi non contano nel confronto ma **restano** nel testo: il
-/// writer la scrive tale e quale (il fork codifica gli a capo come `^M^J`)
-/// e la capability la dichiara conservata. Fino alla rilettura 12 il lettore la
-/// rifilava, e un `.prj` chiuso da CRLF usciva dal DXF diverso senza che la
-/// conversione lo dichiarasse.
+/// Raccoglie le definizioni dei GEODATA, togliendo un solo BOM e confrontandole senza spazi ai
+/// bordi. Conserva gli spazi nel testo restituito e rifiuta con `Crs` definizioni discordi.
 ///
 /// # Errors
 ///
@@ -316,22 +265,11 @@ fn resolve_dxf_crs(drawing: &Drawing, options: &ReadOptions) -> Result<ResolvedC
     Ok(ResolvedCrs::new(Some(id), kind, Some(definition)).stored_east_first())
 }
 
-/// Il CRS di un `GEODATA` la cui definizione non comincia come un WKT.
+/// Riconosce EPSG, URN OGC, OGC:CRS84 completi e XML Autodesk con alias EPSG del sistema di
+/// coordinate, senza presentarli come definizioni WKT/PROJJSON.
 ///
-/// Le forme riconosciute sono quattro, e nessuna e' una definizione WKT o
-/// PROJJSON: `EPSG:<cifre>`, `urn:ogc:def:crs:EPSG:<versione>:<cifre>`,
-/// `OGC:CRS84` (tutto il testo, a meno degli spazi) e un XML (testo che comincia
-/// con `<`) con un `<Alias>` EPSG del sistema di coordinate. Danno
-/// l'identificatore e **nessuna** definizione: la chiave `crs_definition` porta
-/// solo WKT, WKT 2 o PROJJSON (ARROW-VOCABULARY-1.0), e un nome o un XML
-/// etichettato `wkt` sono malformati per GEO-005.
-///
-/// Ogni altro testo -- un WKT preceduto da U+200B o fra virgolette, un `1`
-/// davanti a `GEOGCS[`, un XML senza alias -- non dichiara nulla che il bordo
-/// sappia leggere: senza opzione resta non risolto, con l'opzione e' `crs`.
-/// Fino al 24/10 l'opzione nominava qualunque testo, e il testo usciva come
-/// definizione `wkt`: un `GEODATA` cosi' convertito in `GeoParquet` diventava
-/// `OGC:CRS84` su dati UTM.
+/// Testi non riconosciuti restano
+/// non risolti senza opzione e producono `crs` con l’opzione.
 fn resolve_dxf_crs_testuale(definition: &str, assunta: Option<&str>) -> Result<ResolvedCrs> {
     let dichiarato = epsg_from_definition(definition)?.or_else(|| {
         definition
@@ -605,33 +543,11 @@ impl FormatDriver for DxfDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
-        // Nessun controllo sul suffisso della destinazione.
-        //
-        // Ce n'era uno, e rifiutava una destinazione il cui nome non portasse
-        // l'estensione attesa. Non era un requisito del formato: dopo il
-        // controllo l'estensione non veniva usata per **niente** -- ne' per
-        // derivare un nome, ne' per scegliere un comportamento -- ed era una
-        // convenzione travestita da vincolo. Il costo era che il formato
-        // esplicito non bastava a scegliere la destinazione: chi pubblicava su
-        // un percorso di staging, o su un nome generato, veniva rifiutato per
-        // il nome invece che per i dati.
-        //
-        // Il suffisso resta rilevante per chi **rilegge** senza dichiarare il
-        // formato, e quella parte e' dichiarata e non taciuta:
-        // `recognised_suffixes` del descrittore la rende, e `io.catalog` la
-        // pubblica. Scrivere e riconoscere sono due cose, e ora si vedono
-        // entrambe.
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("DXF: un solo layer per file"),
@@ -1629,35 +1545,24 @@ struct DxfDataset {
 }
 
 impl OpenDatasetHandle for DxfDataset {
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState {
+            refusal: self.rifiuti.get(&layer.0),
+            ..Default::default()
+        }
+    }
+
     fn preserves_unreadable_objects(&self) -> bool {
         true
-    }
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.rifiuti.get(&layer.0).cloned()
     }
     fn layers(&self) -> &[LayerContract] {
         &self.layers
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        if let Some(error) = self.rifiuto_del_layer(request.layer) {
-            return Err(error);
-        }
-        let index = self
-            .layers
-            .iter()
-            .position(|layer| layer.id == request.layer)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+        let index = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, true)?;
         let (spool, rows, loss) = self.objects[index]
             .as_ref()
             .ok_or_else(|| err(&PublicMessage::Curated("blocco DXF non leggibile")))?;
@@ -1668,10 +1573,7 @@ impl OpenDatasetHandle for DxfDataset {
                 wkb_limits: self.wkb_limits,
                 layer: self.layers[index].clone(),
                 loss: loss.clone(),
-                batch_sizer: plenora_io_core::AdaptiveBatchSizer::new(
-                    self.layers[index].contract.schema.as_ref(),
-                    request.batch_target,
-                ),
+                batch_sizer: request.batch_sizer(self.layers[index].contract.schema.as_ref()),
                 cancellation: request.cancellation.clone(),
             }))
         })?;
@@ -1821,9 +1723,7 @@ struct Walker {
 }
 
 impl Walker {
-    /// Prende i due scalari che consulta invece di un `Limits`: e' la forma
-    /// che sopravvive alla migrazione, perche' nel modello unificato quel
-    /// tipo non esiste.
+    /// Consulta i due limiti scalari ricevuti dal chiamante.
     fn new(drawing: &Drawing, quote: DxfQuote, cancellation: &CancellationToken) -> Result<Self> {
         let mut blocks = HashMap::new();
         let mut blocchi_con_entita_non_supportate = HashSet::new();
@@ -2642,11 +2542,7 @@ fn batch_from_walker(
     })
 }
 
-/// Quote consultate dal percorso non streaming del driver.
-///
-/// Sono tre scalari e non un `Limits`: nel modello unificato quel tipo non
-/// esiste, e portarselo dietro per tre campi lo terrebbe in vita oltre la
-/// migrazione.
+/// Tre quote scalari per il percorso non streaming del driver.
 #[derive(Clone, Copy)]
 struct DxfQuote {
     row_limit: Option<u64>,
@@ -2656,15 +2552,8 @@ struct DxfQuote {
 }
 
 impl DxfQuote {
-    /// Quote per i percorsi che non ricevono opzioni: il fuzz harness e i
-    /// test unitari del batch.
-    ///
-    /// Costanti esplicite e non le opzioni predefinite. Passare da quelle
-    /// legherebbe un harness di fuzzing e due test unitari al
-    /// **default di produzione**, che la migrazione sta cambiando: il primo
-    /// effetto e' stato far salire di uno l'inventario legacy, e il secondo
-    /// sarebbe stato veder cambiare i limiti del fuzz quando cambia il
-    /// modello. Qui servono soltanto bound stabili che impediscano un OOM.
+    /// Quote esplicite e stabili per fuzz harness e test unitari del batch, indipendenti dai
+    /// default di produzione.
     const fn predefinite() -> Self {
         Self {
             row_limit: None,

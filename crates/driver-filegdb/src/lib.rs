@@ -8,7 +8,7 @@ use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     Curve, FormatDriver, FormatWriter, OpenDatasetHandle, ReadOptions, Sink, Source, WriteOptions,
 };
-use plenora_io_core::{validate_write, WritePlan};
+use plenora_io_core::WritePlan;
 use plenora_io_model::Result;
 
 use plenora_io_model::format_options::FaseOpzione;
@@ -254,34 +254,11 @@ pub fn runtime_available() -> bool {
     }
 }
 
-/// Le radici dell'artefatto, applicate **dentro GDAL** e non solo all'ambiente.
+/// Applica le radici dell’artefatto anche dentro le librerie native: config option per GDAL e
+/// `OSRSetPROJSearchPaths` per PROJ.
 ///
-/// # Perche' non basta l'ambiente
-///
-/// La CLI le impone gia' con `std::env::set_var`, e su Linux e' abbastanza:
-/// `setenv` aggiorna `environ`, che e' quello che `getenv` legge anche dalle
-/// librerie native.
-///
-/// Su Windows no. `set_var` chiama `SetEnvironmentVariableW`, che aggiorna il
-/// blocco d'ambiente **del processo**; il runtime C ne mantiene una copia, e
-/// `getenv` legge quella. GDAL e PROJ chiamano `getenv`: la variabile impostata
-/// da Rust non la vedono affatto, e l'artefatto Windows falliva alla prima
-/// conversione con un CRS -- «Cannot find proj.db» -- pur avendo `share/proj`
-/// accanto a se'.
-///
-/// # Due meccanismi, perche' uno non copre l'altro
-///
-/// GDAL e PROJ non condividono la tabella delle config option. E' stato
-/// misurato, non supposto -- default nascosto e ambiente avvelenato, su GDAL
-/// 3.6:
-///
-/// - `GDAL_DATA` come config option arriva a GDAL;
-/// - `PROJ_DATA` come config option **non** arriva a PROJ, e nemmeno `PROJ_LIB`;
-/// - `OSRSetPROJSearchPaths` arriva.
-///
-/// La prima stesura applicava le sole config option. Il relocation smoke
-/// Windows e' rimasto rosso con lo stesso messaggio, ed e' cosi' che la
-/// differenza e' venuta fuori.
+/// Su Windows l’ambiente impostato da Rust non aggiorna la copia
+/// letta dal runtime C; GDAL non inoltra a PROJ le proprie config option.
 #[cfg(feature = "gdal-backend")]
 pub mod radici {
     use std::sync::Once;
@@ -378,16 +355,10 @@ impl FormatDriver for FileGdbDriver {
             )?;
             return Err(plenora_io_model::error_table::Situation::MissingWriteBackend.error());
         }
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
+        self.validate_plan(plan, opts)?;
         #[cfg(feature = "gdal-backend")]
         {
-            let Sink::Path(path) = sink;
-            self.descriptor().files().ensure_absent(&path)?;
+            let path = self.prepare_sink(sink)?;
             return backend::create(&path, plan, opts).and_then(|writer| {
                 plenora_io_core::with_write_validation(writer, self.descriptor(), plan, opts)
             });
@@ -419,10 +390,7 @@ mod backend {
         BinaryBuilder, Date32Builder, Float64Builder, Int32Builder, Int64Builder, StringBuilder,
         TimestampMicrosecondBuilder,
     };
-    use arrow_array::{
-        ArrayRef, BinaryArray, Float64Array, Int32Array, RecordBatch, RecordBatchOptions,
-        StringArray,
-    };
+    use arrow_array::{ArrayRef, BinaryArray, Float64Array, Int32Array, RecordBatch, StringArray};
     use arrow_schema::{Field, Schema, SchemaRef};
     use gdal::vector::LayerAccess;
     use gdal::{Dataset, Metadata};
@@ -2423,12 +2391,7 @@ mod backend {
     }
 
     struct ProjectedField {
-        /// L'indice OGR del campo.
-        ///
-        /// Era un `i32`, come lo voleva `gdal` fino alla 0.18: da li' venivano
-        /// una conversione all'andata, due al ritorno e due rami d'errore per
-        /// un indice negativo. Dalla 0.19 gli accessor prendono un `usize`, e
-        /// quei rami non descrivono piu' niente di possibile.
+        /// Indice OGR del campo, nel tipo `usize` richiesto dagli accessor GDAL.
         ogr_index: usize,
         name: String,
         data_type: DataType,
@@ -2479,17 +2442,20 @@ mod backend {
     }
 
     impl OpenDatasetHandle for GdbDataset {
-        fn righe_stimate(
-            &self,
-            layer: LayerId,
-        ) -> Option<plenora_io_model::proposte::RigheStimate> {
-            let index = self.layers.iter().position(|l| l.id == layer)?;
-            self.metas[index]
-                .righe
-                .map(|rows| plenora_io_model::proposte::RigheStimate {
-                    rows,
-                    source: plenora_io_model::proposte::FonteRighe::Metadata,
-                })
+        fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+            plenora_io_core::driver::LayerReadState {
+                refusal: self.rifiuti.get(&layer.0),
+                proposals: None,
+                estimated_rows: self
+                    .layers
+                    .iter()
+                    .position(|l| l.id == layer)
+                    .and_then(|i| self.metas[i].righe)
+                    .map(|rows| plenora_io_model::proposte::RigheStimate {
+                        rows,
+                        source: plenora_io_model::proposte::FonteRighe::Metadata,
+                    }),
+            }
         }
 
         fn preserves_unreadable_objects(&self) -> bool {
@@ -2498,14 +2464,8 @@ mod backend {
         fn layers(&self) -> &[LayerContract] {
             &self.layers
         }
-        fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-            self.rifiuti.get(&layer.0).cloned()
-        }
         fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-            let mut assessment = plenora_io_core::FidelityAssessment::for_format(
-                DESCRIPTOR.id(),
-                DESCRIPTOR.fidelity_class(),
-            );
+            let mut assessment = DESCRIPTOR.fidelity_assessment();
             assessment.merge(&self.diagnostics.assessment());
             if self.unowned_members != 0 {
                 assessment.add_reason(
@@ -2519,19 +2479,7 @@ mod backend {
             assessment
         }
         fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-            if !self.layers.iter().any(|layer| layer.id == request.layer) {
-                return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-            }
-
-            if let Some(error) = self.rifiuto_del_layer(request.layer) {
-                return Err(error);
-            }
-            plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-            let idx = self
-                .layers
-                .iter()
-                .position(|l| l.id.0 == request.layer.0)
-                .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+            let idx = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
             let m = &self.metas[idx];
             super::rifiuta_piu_geometrie(m.campi_geometrici)?;
             let (indices, layer_contract) =
@@ -2559,10 +2507,7 @@ mod backend {
                     ogr_type: field.ogr_type,
                 });
             }
-            let batch_sizer = plenora_io_core::AdaptiveBatchSizer::new(
-                layer_contract.contract.schema.as_ref(),
-                request.batch_target,
-            );
+            let batch_sizer = request.batch_sizer(layer_contract.contract.schema.as_ref());
             let reader = self.reader_gate.open(request.layer, || {
                 spawn_reader(
                     self.diagnostics.clone(),
@@ -2577,12 +2522,7 @@ mod backend {
                     fields,
                     GeometriaDelLayer {
                         curve: self.curve,
-                        row_limit: match request.scope {
-                            plenora_io_core::ReadScope::Complete => usize::MAX,
-                            plenora_io_core::ReadScope::AcceptedRows(limit) => {
-                                usize::try_from(limit).unwrap_or(usize::MAX)
-                            }
-                        },
+                        row_limit: request.scope.remaining_rows(),
                         presente: m.ha_geometria,
                         inclusa: include_geometry,
                     },
@@ -2849,20 +2789,13 @@ mod backend {
         builders: &mut [ReadCol],
         row_count: usize,
     ) -> Result<RecordBatch> {
-        let mut arrays: Vec<ArrayRef> =
-            Vec::with_capacity(usize::from(geom.is_some()) + builders.len());
-        if let Some(builder) = geom {
-            arrays.push(Arc::new(builder.finish()));
-        }
-        for b in builders.iter_mut() {
-            arrays.push(b.finish());
-        }
-        let options = RecordBatchOptions::new().with_row_count(Some(row_count));
-        RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
-            err(&PublicMessage::Curated(
-                "costruzione del RecordBatch fallita",
-            ))
-        })
+        driver_common::finish_geometry_batch(
+            err,
+            schema,
+            geom,
+            &mut builders.iter_mut().map(ReadCol::finish),
+            row_count,
+        )
     }
 
     fn temporal_error() -> PlenoraIoError {

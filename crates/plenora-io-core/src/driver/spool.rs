@@ -1,65 +1,10 @@
-//! Spool bounded per l'adapter di lettura operation-atomic
-//! (`ENGINEERING.md § Pipeline di lettura` e `§ Spool e memoria`).
+//! Spool operation-atomic: custodisce in RAM i batch verificati fino alla soglia adattiva, poi
+//! migra definitivamente su IPC temporaneo con picco soglia più batch corrente.
 //!
-//! L'adapter comune deve consegnare il primo batch solo dopo aver verificato
-//! l'intera sorgente: se una violazione emerge in un punto qualsiasi, il
-//! chiamante non deve aver mai visto un prefisso accepted. Finora quella
-//! garanzia costava memoria `O(dataset)`, perche' i batch verificati
-//! restavano tutti in RAM.
-//!
-//! Lo `StagedSpool` conserva la stessa garanzia cambiando dove stanno i batch:
-//! restano in memoria finche' l'occupato sta sotto una soglia adattiva, poi
-//! migrano su un file temporaneo in Arrow IPC e non tornano piu' in RAM. Il
-//! picco diventa `soglia + batch corrente`, **indipendente dalla dimensione
-//! totale** dell'input.
-//!
-//! # Il file temporaneo non ha nome
-//!
-//! Il disegno iniziale prevedeva una directory di spill con permessi 0700,
-//! una variabile `PLENORA_SPILL_DIR` e uno sweep degli orfani basato su
-//! lock esclusivo. L'implementazione adotta una forma piu' forte e piu'
-//! semplice, ed e' quella che `ENGINEERING.md § Spool e memoria` descrive:
-//! il file e' creato con `tempfile::tempfile_in`, cioe' **scollegato dal
-//! filesystem appena aperto** su Unix e con `FILE_FLAG_DELETE_ON_CLOSE` su
-//! Windows.
-//!
-//! Le conseguenze contano piu' del meccanismo:
-//!
-//! - nessun altro processo puo' aprirlo, perche' non esiste un path da aprire;
-//!   il rischio di lettura o iniezione da parte di un altro utente del
-//!   filesystem sparisce invece di essere mitigato dai permessi;
-//! - non esistono orfani da spazzare, nemmeno dopo un `SIGKILL` o un crollo
-//!   dell'alimentazione: il kernel libera l'inode alla chiusura del
-//!   descrittore. Lo sweep su lock, i suoi casi limite e la sua superficie di
-//!   race non servono piu';
-//! - non c'e' finestra TOCTOU fra creazione e apertura, e nessuna possibilita'
-//!   di seguire un symlink piazzato da altri.
-//!
-//! `PLENORA_SPILL_DIR` resta e sceglie la directory che ospita l'inode: serve
-//! a mettere lo spill su un volume capiente o veloce. Se e' impostata ma non
-//! utilizzabile la creazione **fallisce chiuso**, senza ripiegare su un'altra
-//! directory: un ripiego silenzioso metterebbe dati su un volume che
-//! l'operatore non ha scelto.
-//!
-//! # La quota segue le scritture fisiche
-//!
-//! La prenotazione di spill vive in [`SpillGuard`], che il writer consulta
-//! **prima di ogni `write` verso il file**. Applicarla piu' in alto —
-//! attorno alla scrittura del batch — significherebbe applicarla a una
-//! stima, mentre i byte trattenuti dal buffer raggiungerebbero il volume
-//! senza passare da alcun controllo.
-//!
-//! Le prenotazioni sono a blocchi, per non creare una lease per batch, con
-//! ripiego sull'importo esatto quando la quota configurata e' piu' piccola
-//! del blocco: altrimenti un tetto piccolo verrebbe arrotondato per eccesso
-//! e risulterebbe inutilizzabile.
-//!
-//! # Rilascio a fine rilettura
-//!
-//! Quando la rilettura si esaurisce, descrittore e prenotazioni vengono
-//! rilasciati subito, senza aspettare il drop dello spool. Il consumer puo'
-//! lavorare a lungo sui batch gia' ricevuti, e tenere occupati volume e
-//! quota per tutto quel tempo non servirebbe a nulla.
+//! Il file è
+//! scollegato su Unix e delete-on-close su Windows nella directory `PLENORA_SPILL_DIR` (errore se
+//! inutilizzabile), con quota prima di ogni scrittura fisica, prenotazioni a blocchi o esatte e
+//! rilascio di file e lease a fine rilettura.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -149,13 +94,8 @@ pub fn adaptive_memory_threshold(budget: &OperationBudget) -> u64 {
     (budget.context().effective_memory_capacity() / 2).max(1)
 }
 
-/// Directory che ospitera' l'inode dello spool.
-///
-/// Pubblica perche' lo spill non e' solo quello di [`StagedSpool`]: anche i
-/// driver che tengono un proprio file temporaneo devono finire **dove
-/// l'operatore ha scelto**. Finche' e' stata privata, `driver-xls` creava il
-/// proprio spool nella directory temporanea di sistema e `PLENORA_SPILL_DIR`
-/// non lo governava, pur dichiarando di governare lo spill.
+/// Directory dello spool comune e degli spool dei driver, scelta da `PLENORA_SPILL_DIR` quando
+/// impostata. Restituisce errore se la directory scelta è inutilizzabile, senza ripiegare altrove.
 ///
 /// # Errors
 ///
@@ -357,17 +297,11 @@ impl Drop for SpoolFile {
     }
 }
 
-/// Writer che applica la quota di spill **prima di ogni scrittura fisica**.
+/// Applica la quota di spill al file prima di ogni scrittura fisica, sotto il `BufWriter`.
 ///
-/// Avvolge il file, non il `BufWriter`: e' l'ultimo anello prima del disco,
-/// quindi `buffer` contiene esattamente i byte che stanno per essere
-/// consegnati. Applicare la quota piu' in alto — attorno a
-/// `StreamWriter::write` — la applicherebbe a una stima, e i byte del
-/// `BufWriter` raggiungerebbero il volume prima che qualcuno li conti.
-///
-/// La quota segue cosi' cio' che finisce su disco, non l'occupazione in RAM
-/// del batch: l'IPC allinea, comprime i buffer di validita' e aggiunge
-/// intestazioni, quindi le due grandezze divergono.
+/// Conta i
+/// byte IPC effettivi, inclusi allineamenti e intestazioni, indipendentemente dall’ingombro Arrow
+/// in RAM.
 struct GuardedWriter<W: Write> {
     inner: W,
     guard: Arc<Mutex<SpillGuard>>,
@@ -544,13 +478,11 @@ impl StagedSpool {
         }
     }
 
-    /// Accoda un batch gia' verificato, prendendone in custodia la memoria.
+    /// Accoda un batch verificato prendendo per move la lease già ridotta al suo ingombro reale,
+    /// senza doppio addebito.
     ///
-    /// La lease arriva **gia' ridotta** dall'adapter all'ingombro reale del
-    /// batch: e' quella la grandezza su cui si decide la migrazione, e non una
-    /// stima ricalcolata qui. Lo spool non ne acquisisce una propria — sarebbe
-    /// una seconda contabilizzazione dello stesso batch, con in mezzo la
-    /// finestra scoperta che l'handoff esiste per chiudere.
+    /// Rifiuta spool sigillato, schema divergente, quote insufficienti o
+    /// errori di scrittura temporanea.
     ///
     /// # Errors
     ///
@@ -686,19 +618,9 @@ impl StagedSpool {
         esito
     }
 
-    /// Rilascia file e prenotazioni, portando lo spool a `Drained`.
-    /// Rilascia file e prenotazioni portando lo spool a `Drained`.
-    ///
-    /// L'assegnazione **e' il rilascio**: distrugge il valore precedente, e i
-    /// campi di `Stage` sono dichiarati nell'ordine in cui devono sparire —
-    /// prima il writer o il reader, che chiudono il descrittore, poi il
-    /// guardiano, che restituisce le lease.
-    ///
-    /// L'ordine conta e non e' cosmetico: restituire la quota prima di aver
-    /// chiuso il file annuncerebbe spazio che il volume non ha ancora
-    /// liberato, e un'altra operazione potrebbe prenderlo e trovarsi il disco
-    /// pieno. Liberare esplicitamente le lease qui era esattamente questo
-    /// errore, con l'aggravante di sembrare piu' accurato.
+    /// Porta lo spool a `Drained` distruggendo lo stato precedente. L’ordine dei campi chiude prima
+    /// writer/reader e descrittore, poi restituisce le lease, senza annunciare spazio ancora
+    /// occupato.
     fn release_storage(&mut self) {
         self.stage = Stage::Drained;
     }

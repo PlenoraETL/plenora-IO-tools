@@ -1,56 +1,9 @@
-//! Analisi WKT **limitata durante il parse** (lotto S12).
+//! Analizza progressivamente i sette tipi WKT classici con tetti su byte, profondità e componenti
+//! (coordinate o geometrie figlie), addebitati prima dell’allocazione.
 //!
-//! # Perche' non basta un tetto a valle
-//!
-//! Fino a questo modulo il WKT veniva dato alla crate `wkt`, che costruisce
-//! l'albero **intero** e poi lo restituisce: i tetti del bordo -- vertici,
-//! profondita' -- si applicavano dopo, su una struttura gia' allocata. Un
-//! tetto che si applica dopo non e' un tetto: e' un rendiconto. Una cella
-//! ostile da qualche megabyte otteneva la memoria che chiedeva e veniva
-//! rifiutata dopo averla ottenuta.
-//!
-//! L'unica difesa che c'era e' il cap in **byte** sul testo, esatto e
-//! grossolano: dice quanto puo' essere lungo l'input, non quanto puo' costare.
-//! Sessantaquattro megabyte di `LINESTRING` sono quattro milioni di vertici, e
-//! quattro milioni di vertici stanno sotto il cap dei byte e sopra ogni altro
-//! limite dichiarato.
-//!
-//! # Che cosa fa questo modulo
-//!
-//! Consuma il testo da sinistra a destra e costruisce la geometria mentre
-//! consuma. Ogni coordinata e ogni geometria figlia sono **addebitate nel
-//! momento in cui vengono lette**, e la profondita' e' un parametro della
-//! discesa: il rifiuto arriva al token che supera il tetto, non alla fine.
-//! Cio' che non e' stato letto non e' stato allocato.
-//!
-//! # L'unita' di conteggio, che e' quella del bordo
-//!
-//! Un componente e' una **coordinata** o una **geometria figlia**, come conta
-//! `inspect_geometry` in `plenora-io-model`. E' la stessa lezione del lotto
-//! S11: due tetti con lo stesso nome e due unita' di misura diverse sono
-//! peggio di due tetti con nomi diversi, perche' nessuno va a guardare.
-//!
-//! # Che cosa cambia dell'insieme accettato: una cosa sola
-//!
-//! Restano i sette tipi classici con le loro regole di coerenza dimensionale,
-//! le due sintassi di `MULTIPOINT`, il suffisso dimensionale attaccato o
-//! staccato, `POINT EMPTY` non rappresentabile nel core WKB, e la verifica di
-//! esprimibilita' a valle. Una sonda lo prova contro il parser precedente su
-//! oltre trecento casi generati per combinazione.
-//!
-//! L'unica variazione e' deliberata: **il testo non-whitespace dopo la
-//! geometria e' rifiutato**. La crate `wkt` lo ignorava, e per lei
-//! `POINT (1 2))` e `POINT (1 2) POINT (3 4)` erano un punto e il resto non
-//! c'era. Una cella WKT rappresenta una geometria completa: ignorare una
-//! parentesi in piu' o una seconda geometria nasconde un input malformato, e
-//! contraddirebbe la garanzia che questo modulo esiste per dare. E' un bug del
-//! confine precedente, non una sintassi da conservare.
-//!
-//! Il rifiuto e' di **sintassi**, non di budget: il testo residuo non e' un
-//! superamento di tetto, e classificarlo come tale direbbe a chi legge
-//! l'errore di allargare una quota che non c'entra. Lo spazio finale --
-//! spazi, tabulazioni, ritorni a capo -- resta accettato, perche' non e'
-//! testo.
+//! Mantiene le regole
+//! dimensionali e le due sintassi MULTIPOINT, rifiuta POINT EMPTY non rappresentabile e testo
+//! residuo non-whitespace come errori di sintassi.
 
 use plenora_io_model::contract::CoordinateDimensions;
 use plenora_io_model::limits::WkbLimits;

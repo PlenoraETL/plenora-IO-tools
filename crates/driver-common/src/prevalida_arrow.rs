@@ -1,61 +1,9 @@
-//! Prevalidazione dello schema e del corpo Arrow IPC (FZ-0).
+//! Prevalida schema, footer e corpo IPC prima del decoder, con tetti su campi, profondità, metadati
+//! e blocchi.
 //!
-//! `arrow-ipc` 59.1.0 converte lo schema `FlatBuffer` in `arrow_schema::Schema`
-//! con una funzione **infallibile**: `fb_to_schema` e `get_data_type` non
-//! restituiscono `Result`, e dove l'input non e' quello che si aspettano
-//! chiamano `panic!`, `unimplemented!` o `unwrap()` — una ventina di siti in
-//! `convert.rs`. Il decoder del corpo fa lo stesso: `read_buffer` affetta il
-//! body con `Buffer::slice_with_length`, che asserisce che offset e lunghezza
-//! stiano dentro (`arrow-buffer/src/buffer/immutable.rs:288`).
-//!
-//! **Con `arrow-ipc` 60.0.0** la parte dello schema e' cambiata: i lettori
-//! convertono con `try_fb_to_schema`, fallibile (in `convert.rs` resta un solo
-//! `panic!`, fuori dal percorso di lettura), e i metadati del footer senza
-//! chiave o valore sono un `ParseError`. Le verifiche di schema e footer qui
-//! sotto sono ancora **necessarie**: la conversione fallibile conserva
-//! parametri che `layout`, `new_empty_array` e `make_array` assumono validi.
-//! In particolare un dizionario senza `DictionaryBatch` sintetizza i valori
-//! vuoti, saltando la validazione fallibile dei dati. Anche i figli vanno
-//! verificati prima del decoder. La verifica dei buffer resta necessaria:
-//! `read_buffer` affetta il corpo con `slice_with_length`, che asserisce.
-//!
-//! I driver leggono file esterni non fidati per mestiere. Una barriera
-//! `catch_unwind` converte il panico in errore tipizzato e resta come difesa
-//! in profondita', ma **non chiude il difetto**: il panico e' avvenuto, e
-//! sotto `libfuzzer-sys` diventa `abort()` prima che l'unwinding cominci.
-//! Qui il panico non avviene, perche' l'input che lo produrrebbe viene
-//! rifiutato prima.
-//!
-//! # Cosa verifica, e perche' non e' una copia di `arrow`
-//!
-//! Il criterio e' la **conformita' al formato Arrow**, non l'elenco di cio'
-//! che questa versione della libreria sa digerire:
-//!
-//! * un valore di enum fuori dai valori definiti (`variant_name()` che
-//!   restituisce `None`) non e' un tipo che non supportiamo: e' un tipo che
-//!   non esiste nel formato;
-//! * `Type::NONE` e' il sentinella dell'unione `FlatBuffer`, non un tipo di
-//!   campo: uno schema che lo dichiara e' malformato;
-//! * un tag di unione che non corrisponde alla tabella presente
-//!   (`type_type()` dice `Int`, `type_as_int()` restituisce `None`) e' una
-//!   incoerenza interna del `FlatBuffer`;
-//! * un buffer che dichiara `offset + length` oltre il corpo del messaggio
-//!   descrive byte che non ci sono.
-//!
-//! Nessuno di questi rifiuti riguarda un file valido, quindi la
-//! prevalidazione non restringe cio' che i driver leggono oggi. Le
-//! combinazioni interne — larghezza di un intero, unita' di un tempo,
-//! larghezza di un decimale — sono invece prese **una per una** da
-//! `convert.rs` della versione pinnata: sono le sole in cui un file conforme
-//! al formato puo' comunque far panicare la libreria, e il pin esatto e'
-//! sorvegliato da `scripts/check_dependency_pins.py`.
-//!
-//! # Bounded e fail-closed
-//!
-//! Ogni percorso ha un tetto — campi visitati, profondita' di annidamento,
-//! byte di metadati letti, blocchi del footer — e ogni condizione che non si
-//! riesce a verificare ferma la lettura con un errore tipizzato. Non c'e' un
-//! ramo che, non riuscendo a controllare, prosegua lo stesso.
+//! Rifiuta enum, layout, figli e intervalli non validi anche quando la conversione
+//! fallibile Arrow non li verifica; `catch_unwind` resta una difesa aggiuntiva, inefficace contro
+//! abort del fuzzing.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -167,63 +115,8 @@ pub fn valori_dello_schema(driver: &'static str, byte: &[u8], chiave: &str) -> R
         .collect())
 }
 
-/// I metadati del footer: `key` e `value` devono esserci entrambi.
-///
-/// # Perche' e' il footer e non lo schema
-///
-/// `KeyValue` ha due campi, e nella grammatica flatbuffer sono **entrambi
-/// facoltativi**: un file che ne omette uno e' strutturalmente valido, e a
-/// deciderne il significato e' chi legge. `arrow-ipc` decide due volte in modo
-/// diverso, nello stesso crate:
-///
-/// * `convert.rs:185`, sui metadati di un **campo** — `if let (Some(k),
-///   Some(v))`, e la voce incompleta si salta;
-/// * `convert.rs:216`, sui metadati dello **schema** — due `if let` annidati,
-///   stessa cosa;
-/// * `reader.rs:1263-1264`, sui metadati del **footer** — `kv.key().unwrap()`
-///   e `kv.value().unwrap()`.
-///
-/// Sono i soli due `unwrap` su questi campi in tutto il crate, ed e' la ragione
-/// per cui questa verifica riguarda il footer e nient'altro: sugli altri due
-/// percorsi arrow si difende da se', e duplicare li' il controllo rifiuterebbe
-/// file che arrow legge senza problemi.
-///
-/// # Che cosa e' questa verifica, e che cosa non e'
-///
-/// E' una protezione dalla versione di arrow che leghiamo, **non** un
-/// requisito della grammatica flatbuffer. Un file che omette uno dei due campi
-/// resta conforme al formato: il criterio non e' la conformita' del file, ma il
-/// fatto che la libreria con cui lo apriamo vada in panico invece di deciderne
-/// il significato. Il giorno in cui una versione ufficiale di arrow lo decide
-/// -- saltando la voce, come gia' fa in `convert.rs` -- il file continuera' a
-/// essere quello che e' oggi, e a cambiare sara' soltanto chi lo legge.
-///
-/// Vale a dire: questa verifica ha una fine, ma la fine non e' «esce una
-/// versione nuova». E' «esce una versione corretta, e le regressioni qui sotto
-/// passano contro quella». Fino ad allora resta, e resta anche dopo un
-/// aggiornamento di arrow che non tocchi `reader.rs`.
-///
-/// # Che cosa rifiuta, e che cosa no
-///
-/// **Solo** una voce a cui manchi uno dei due campi. Una chiave vuota o un
-/// valore vuoto sono `Some("")`, non `None`: passano, perche' passano anche in
-/// arrow. Un footer senza metadati passa. Un footer con metadati completi
-/// passa. Il rifiuto e' esattamente largo quanto il difetto, e non un byte di
-/// piu': un controllo che scartasse ogni metadato chiuderebbe il panico
-/// rifiutando file che il formato ammette e che arrow legge.
-///
-/// # Perche' qui e non aspettando arrow
-///
-/// Perche' il panico avviene comunque. La barriera `catch_unwind` lo converte
-/// in un errore, ma un panico catturato resta un panico: sotto `libfuzzer-sys`
-/// diventa `abort()` prima dell'unwinding, e il bersaglio va in quarantena. E'
-/// la stessa ragione di FZ-0, e questa e' la voce che quella verifica non
-/// guardava.
-///
-/// Il difetto era aperto in arrow-ipc 59.2.0 e 59.3.0. In 60.0.0 il lettore
-/// del file rifiuta la voce incompleta con un `ParseError`: la condizione di
-/// uscita scritta sopra e' soddisfatta, e la verifica resta come difesa in
-/// profondita' finche' le regressioni qui sotto non sono rilette contro 60.
+/// Richiede entrambi i campi `key` e `value` nei metadati del footer IPC. Accetta stringhe vuote e
+/// footer senza metadati; non estende questa regola ai metadati di campo o schema.
 fn valida_metadati_del_footer(driver: &'static str, footer: &arrow_ipc::Footer<'_>) -> Result<()> {
     let Some(voci) = footer.custom_metadata() else {
         return Ok(());
@@ -245,7 +138,11 @@ fn valida_metadati_del_footer(driver: &'static str, footer: &arrow_ipc::Footer<'
     Ok(())
 }
 
-/// La stessa difesa sul **flusso** IPC, che non ha ne' magic ne' footer.
+/// Prevalida il flusso IPC sequenzialmente con gli stessi tetti di schema, metadati e messaggi del
+/// contenitore.
+///
+/// Restituisce errore per troncamenti, lunghezze fuori limite, messaggi
+/// indecodificabili o schema iniziale assente.
 ///
 /// # Errors
 ///
@@ -673,17 +570,9 @@ fn valida_buffer(
     Ok(())
 }
 
-/// Classe di layout di un campo: quanti nodi e buffer il decoder consuma, in
-/// quale ordine, e quali figli attraversa.
-///
-/// E' la parte **dichiarativa** della validazione: invece di una raccolta di
-/// controlli legati ai singoli crash, il tipo determina il layout e il layout
-/// determina i controlli. Un tipo Arrow nuovo si aggiunge qui, in un posto
-/// solo, e ne eredita le verifiche.
-///
-/// L'ordine rispecchia `arrow_ipc::reader::ArrayReader::create_array` della
-/// versione pinnata: se non lo rispecchiasse, i controlli finirebbero sul
-/// buffer sbagliato — che e' peggio di non farli, perche' sembrerebbero fatti.
+/// Descrive nodi, buffer e figli consumati per tipo, nello stesso ordine di
+/// `arrow_ipc::reader::ArrayReader::create_array` della versione fissata. Il layout determina le
+/// verifiche del decoder.
 #[derive(Clone, Copy)]
 enum Layout {
     /// Nessun buffer, nessun figlio.
@@ -905,26 +794,11 @@ fn trova_campo_del_dizionario(
     intervallo.find_map(|indice| trova_campo_del_dizionario(figli.get(indice), id, profondita + 1))
 }
 
-/// Verifica un batch: la passeggiata sullo schema consuma nodi e buffer nello
-/// stesso ordine del decoder, e applica a ognuno le regole del proprio tipo.
+/// Consuma nodi e buffer nell’ordine del decoder e verifica bitmap, identificatori e offset delle
+/// unioni, conteggi variadici e intervalli nel corpo.
 ///
-/// I controlli sono quelli che impediscono un **panico**, e nessuno e' piu'
-/// severo di cio' che `arrow` stesso pretende:
-///
-/// * la bitmap di validita' deve bastare alla lunghezza dichiarata quando ci
-///   sono null. `ArrayDataBuilder::build` e `create_struct_array` costruiscono
-///   `BooleanBuffer::new` prima della validazione fallibile;
-/// * gli identificatori di tipo di un'unione vengono affettati a `len` byte e
-///   gli offset densi a `len * 4` senza controlli, con una moltiplicazione che
-///   trabocca prima ancora di affettare;
-/// * il conteggio variadico di una vista viene sommato a 2 senza controlli;
-/// * ogni buffer usato deve stare dentro il corpo del messaggio.
-///
-/// Cio' che `arrow` valida gia' in modo fallibile — contenuto degli offset,
-/// monotonia, ultimo offset, UTF-8, dimensioni dei buffer di dati — non viene
-/// duplicato qui: `try_new` chiama `validate_data`, quindi quei casi
-/// producono un errore, non un panico, e riscriverli fuori significherebbe
-/// solo poterli sbagliare in modo diverso.
+/// La validazione fallibile Arrow resta
+/// responsabile di contenuto e monotonia degli offset, UTF-8 e dimensioni dei dati.
 fn valida_batch(
     driver: &'static str,
     schema: FbSchema<'_>,
@@ -1190,18 +1064,10 @@ fn verifica_validita(
     Ok(())
 }
 
-/// Un buffer che `arrow` legge come sequenza tipizzata deve avere una
-/// lunghezza multipla dell'elemento.
+/// Richiede che la lunghezza di un buffer tipizzato sia multipla della dimensione dell’elemento.
 ///
-/// `ArrayData::validate_offsets` legge gli offset con `Buffer::typed_data`,
-/// che fa `align_to::<T>()` e asserisce che **non restino code**: una coda
-/// c'e' ogni volta che la lunghezza non e' un multiplo dell'elemento, e
-/// l'assert e' un panico dentro la validazione stessa della libreria. E' il
-/// caso in cui validare non protegge, e serve arrivare prima.
-///
-/// Non e' piu' severo del formato: un buffer di offset contiene offset interi,
-/// e uno spezzato a meta' non descrive niente. Il padding IPC e' a multipli di
-/// 8, quindi ogni scrittore conforme lo rispetta gia'.
+/// Impedisce le code parziali che fanno fallire le asserzioni di `Buffer::typed_data` durante la
+/// validazione Arrow.
 fn verifica_buffer_tipizzato(driver: &'static str, lunghezza: u64, larghezza: u64) -> Result<()> {
     if !lunghezza.is_multiple_of(larghezza) {
         return Err(errore(

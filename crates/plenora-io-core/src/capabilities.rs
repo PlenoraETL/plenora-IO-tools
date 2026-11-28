@@ -23,25 +23,19 @@ fn violation(
     reason: CapabilityReason,
     detail: &PublicMessage,
 ) -> PlenoraIoError {
-    let mut error = PlenoraIoError::capability_redatta(driver, field, reason, detail);
-    let situation = match reason {
+    use plenora_io_model::error_table::Situation;
+    let mut error = match reason {
         CapabilityReason::TypeNotRepresentable => {
-            Some(plenora_io_model::error_table::Situation::UnrepresentableWriteType)
+            Situation::UnrepresentableWriteType.error_with(detail)
         }
         CapabilityReason::GeometryNotSupported if field.is_none() => {
-            Some(plenora_io_model::error_table::Situation::MissingGeometry)
+            Situation::MissingGeometry.error()
         }
-        _ => None,
+        _ => return PlenoraIoError::capability_redatta(driver, field, reason, detail),
     };
-    if let Some(situation) = situation {
-        let rule = situation.rule();
-        error.category = rule.category;
-        error.phase = rule.phase;
-        error.code = rule.code;
-        if reason != CapabilityReason::TypeNotRepresentable {
-            rule.message.clone_into(&mut error.message);
-        }
-    }
+    error.driver = Some(driver.to_owned());
+    error.field = field.map(ToString::to_string);
+    error.capability_reason = Some(reason);
     error
 }
 
@@ -83,33 +77,11 @@ fn declared_definition(
     }
 }
 
-/// Un bersaglio che conserva l'identificatore e non la definizione non sceglie
-/// l'identificatore quando i due si contraddicono.
+/// Rifiuta con `unsupported` rappresentazioni CRS discordanti che il sink non può conservare e
+/// rileggere insieme, applicando `crs_kind_for`.
 ///
-/// La regola e' quella di [`plenora_io_model::crs::crs_kind_for`], la stessa
-/// con cui Shapefile, DXF, `GeoPackage` e `GeoParquet` rifiutano in lettura la
-/// coppia: un identificatore che il bordo sa orizzontale su una radice che non
-/// lo e', o di genere opposto. Un Arrow conforme la puo' portare (GEO-005
-/// confronta solo gli identificatori), e IPC la conserva intera. Un bersaglio
-/// che tiene solo l'identificatore -- `GeoParquet` con `EPSG:4326` e un WKT,
-/// `GeoPackage`, `GeoJSON`, KML -- sceglierebbe uno dei due al posto di chi ha
-/// scritto il file: fino alla rilettura 10 `GeoParquet` scriveva `EPSG:4326`
-/// per un `LOCAL_CS` e si dichiarava `lossless`.
-///
-/// E' un limite del bersaglio su un ingresso conforme, quindi `unsupported`
-/// (GEO-000 punto 2, REJ-001 «support»), con la ragione delle rappresentazioni
-/// discordanti. Restano fuori solo i bersagli che non scelgono: quello che non
-/// conserva l'identificatore (CSV, XLSX), quello che conserva la coppia intera
-/// e la rilegge com'e' (IPC), e quello che la consegna a un runtime che la
-/// riscrive (`FileGDB`).
-///
-/// Fino alla rilettura 11 restava fuori anche ogni bersaglio che conserva la
-/// definizione, con l'idea che li' non si scegliesse niente. Non e' vero: il
-/// lettore applica la stessa regola alla coppia che rilegge. `GeoParquet`
-/// scriveva `EPSG:4326` dentro un PROJJSON `EngineeringCRS`, la conversione era
-/// `lossless` e il file non si rileggeva (`crs`); lo Shapefile e il DXF
-/// scrivevano un `LOCAL_CS` per `EPSG:4326`, dichiaravano l'identificatore
-/// derivato, e il file si rileggeva non risolto.
+/// Esclude i sink che non conservano l’id,
+/// conservano la coppia integra o ne affidano la riscrittura al runtime.
 fn verifica_identificatore_conservato(
     driver: &'static str,
     caps: &crate::descriptor::FormatWriteCapabilities,
@@ -144,18 +116,11 @@ fn verifica_identificatore_conservato(
     }
 }
 
-/// Un CRS risolto non si scrive dove i lettori lo rileggerebbero non
-/// risolto, se non c'e' un identificatore con cui dichiararne la perdita.
+/// Rifiuta un CRS risolto che il file rileggerebbe non risolto senza identificatore con cui
+/// dichiararne la perdita.
 ///
-/// E' lo Shapefile e il DXF, che dell'identificatore scrivono solo il WKT: la
-/// regola dei lettori (`identificatore_wkt`) ne ricava uno soltanto da
-/// un'autorita' EPSG di radice o dalla forma ESRI di WGS 84. Un `PROJCS`
-/// anonimo senza identificatore nel contratto si rileggeva «dichiarato ma non
-/// risolto», e la conversione si dichiarava `conditional` senza nessuna
-/// ragione CRS (rilettura 11). Con un identificatore la perdita si dichiara
-/// (`crs_id_not_preserved_absent`, il verdetto per piano) e `--assume-crs` lo
-/// riporta; senza, non c'e' niente da riportare. Un WKT che i lettori non
-/// rileggono affatto (ambiguo, malformato) si rifiuta in entrambi i casi.
+/// Un WKT ambiguo o malformato è sempre rifiutato; con id noto la
+/// perdita è dichiarata nel verdetto per piano.
 fn verifica_rilettura_risolta(
     driver: &'static str,
     caps: &crate::descriptor::FormatWriteCapabilities,
@@ -275,14 +240,8 @@ pub fn unsupported_arrow_type(data_type: &DataType) -> PlenoraIoError {
 // nel numero di vincoli del contratto, non in complessita' logica. Restano
 // nell'ordine per essere confrontabili con la matrice delle capability.
 #[allow(clippy::too_many_lines)]
-/// Verifica statica del piano di scrittura contro le capability del driver.
-///
-/// Prende `max_columns` invece dell'intero `Limits` perche' e' l'unica quota
-/// che consulta; le `format_options` sono un parametro a parte per la stessa
-/// ragione, e non l'intero `WriteOptions`. La differenza non e' cosmetica: legare questa firma al tipo
-/// legacy costringerebbe ogni chiamante a possedere un `Limits` anche dopo la
-/// migrazione al modello unificato, cioe' terrebbe in vita il tipo vecchio
-/// per un campo solo.
+/// Verifica statica del piano contro le capability, con la sola quota `max_columns` e le opzioni
+/// di formato esplicite.
 pub fn validate_write(
     descriptor: &FormatDescriptor,
     plan: &WritePlan,

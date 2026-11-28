@@ -48,11 +48,8 @@ pub struct ResolvedCrs {
 }
 
 impl ResolvedCrs {
-    /// Un CRS risolto con `axis_order` `unknown`, finche' il produttore non lo
-    /// stabilisce. Fino alla 5.x lo si ricavava dall'identificatore, e
-    /// `EPSG:4326` diventava `lat_lon` -- l'ordine del registro -- anche nei
-    /// valori di un `GeoPackage`: GEO-002 vieta la deduzione, e un produttore
-    /// che dimentica di dichiarare ora dice di non sapere invece del falso.
+    /// CRS risolto con `axis_order` unknown finché il produttore dichiara l’ordine memorizzato.
+    /// L’identificatore non determina l’ordine (GEO-002).
     pub fn new(id: Option<String>, kind: CrsKind, definition: Option<String>) -> Self {
         let definition_format = definition.as_deref().map(definition_format);
         Self {
@@ -90,15 +87,9 @@ impl ResolvedCrs {
     }
 }
 
-/// Il formato di una definizione: PROJJSON se comincia con `{`, altrimenti la
-/// grammatica WKT in cui il lettore stretto la legge ben formata.
-///
-/// Fino al 24/10 il WKT 2 si riconosceva solo da un prefisso maiuscolo esatto
-/// (`PROJCRS[`): `PROJCRS [`, `projcrs[` o `PROJECTEDCRS[` diventavano `wkt`, e
-/// la verifica GEO-005, che legge nella grammatica dichiarata, rifiutava come
-/// malformata una definizione ben formata. Il prefisso resta solo per un testo
-/// che non e' ben formato in nessuna delle due: li' il formato e' soltanto
-/// un'etichetta, e la verifica lo rifiuta comunque.
+/// Riconosce PROJJSON dal prefisso `{` e WKT dalla grammatica in cui il lettore stretto lo
+/// accetta. Per testo malformato in entrambe usa il prefisso solo come etichetta, senza renderlo
+/// valido.
 pub(crate) fn definition_format(definition: &str) -> CrsDefinitionFormat {
     let definition = definition.trim_start();
     if definition.starts_with('{') {
@@ -177,16 +168,13 @@ pub const fn crs_kind_for_authority_id(id: &str) -> CrsKind {
 /// ignoto con un identificatore ignoto, ed e' un rifiuto con uno di quelli che
 /// il bordo sa orizzontali; un `BOUNDCRS` resta ignoto qualunque sia
 /// l'identificatore, e una definizione malformata pure (la rifiuta la verifica
-/// GEO-005 di [`verifica_crs_emesso`]). Senza definizione decide
+/// GEO-005 di [`verifica_crs_emesso`]).
+///
+/// Senza definizione decide
 /// l'identificatore, solo se il bordo lo conosce gia': `OGC:CRS84` ed
 /// `EPSG:4326` geografici ([`crs_kind_for_authority_id`]), `EPSG:3857`
 /// proiettato. Un genere ignoto da' sempre un ordine ignoto
 /// ([`east_first_axis_order`]).
-///
-/// Fino al 24/10 ogni driver cercava `PROJCS[` e `GEOGCS[` nel testo, ciascuno
-/// con un suo elenco: un `PROJECTEDCRS[` usciva geografico per il
-/// `BASEGEOGCRS[` annidato e con gli assi est/nord diventava `lon_lat`, e
-/// `GEOGCS["PROJCS[",...]` usciva proiettato.
 ///
 /// # Errors
 ///
@@ -255,18 +243,11 @@ pub fn crs_kind_for(
     }
 }
 
-/// GEO-005 e GEO-020 sul CRS che un driver **emette**.
+/// Verifica GEO-005/GEO-020 sul CRS emesso da ogni driver: definizione ben formata, identificatore
+/// coerente e cataloghi locali non dichiarati risolti.
 ///
-/// La definizione e' ben formata nel formato che dichiara e non porta un
-/// identificatore di radice dell'autorita' di `crs_id` diverso da `crs_id`; un
-/// `crs_id` di un catalogo locale non si dichiara risolto.
-///
-/// Sono le verifiche che la scrittura Arrow IPC fa sul campo
-/// (`read_geometry_contract_metadata`), anticipate alla lettura: fino al 24/10
-/// `io.read` e `io.inspect` emettevano una definizione, o un `POSTGIS:4326`
-/// risolto di un `GeoPackage`, che la conversione in IPC poi rifiutava, e una
-/// conversione verso un altro formato li portava con se'. La chiama
-/// `with_read_budget`, per ogni driver.
+/// Restituisce `crs` per incoerenze e
+/// `limit_exceeded` oltre `MAX_BYTE_DEFINIZIONE_CRS`.
 ///
 /// # Errors
 ///
@@ -339,21 +320,11 @@ pub fn stesso_identificatore(primo: &str, secondo: &str) -> bool {
     }
 }
 
-/// Verifica `--assume-crs` contro il CRS che la sorgente dichiara.
+/// Confronta il CRS assunto con quello dichiarato usando `stesso_identificatore`: ammette
+/// dichiarazioni uguali e rifiuta conflitti o casi non confrontabili, incluso un CRS rimasto
+/// assente.
 ///
-/// L'opzione **nomina** un CRS che la sorgente non dichiara (CSV, XLSX, un
-/// `.prj` senza autorita', un DXF senza `GEODATA`). Dove la sorgente dichiara
-/// il proprio, i driver la ignoravano in silenzio: chi chiedeva `EPSG:3003` su
-/// un `GeoPackage` in `EPSG:4326` riceveva `EPSG:4326` senza saperlo, cioe'
-/// un'opzione accettata e non applicata. Ora le due dichiarazioni si
-/// confrontano: uguali (GEO-005, [`stesso_identificatore`]) vanno bene,
-/// diverse sono un conflitto.
-///
-/// Si rifiutano anche i casi in cui l'opzione non si puo' confrontare: un CRS
-/// dichiarato senza identificatore (`crs: null` di `GeoParquet`, una
-/// definizione senza autorita') e una geometria che resta senza CRS perche' il
-/// formato l'opzione non la usa. In entrambi l'alternativa sarebbe tacere che
-/// l'opzione non ha avuto effetto.
+/// Restituisce categoria `crs` con messaggio curato privo degli identificatori.
 ///
 /// # Errors
 ///
@@ -483,17 +454,8 @@ fn epsg_unico(
     codice_intero_canonico(primo).and_then(|codice| u32::try_from(codice).ok())
 }
 
-/// Lo SRID della radice di un WKT, con la **stessa grammatica** della verifica
-/// GEO-005 del contratto: WKT 1 o WKT 2, in quella in cui il testo e' ben
-/// formato.
-///
-/// Fino alla rilettura del 24/10 qui c'era uno scanner di byte, piu' largo
-/// della grammatica: contava solo le parentesi quadre (un `GEOGCS(...)`
-/// annidato tondo esponeva il suo `AUTHORITY` come se fosse di radice),
-/// cercava `ID[` a ogni byte (anche dentro `XID[`) e accettava `ID` in un WKT 1
-/// e `AUTHORITY` in un WKT 2. Due letture diverse della stessa radice davano
-/// due risposte, e ogni divergenza era un CRS dichiarato da una parte e non
-/// dall'altra. Ora ce n'e' una sola.
+/// Legge lo SRID della radice con la grammatica WKT 1 o WKT 2 in cui il documento è ben formato,
+/// condivisa con GEO-005. Gli identificatori annidati non identificano la radice.
 fn wkt_root_epsg(definition: &str) -> Option<u32> {
     [CrsDefinitionFormat::Wkt, CrsDefinitionFormat::Wkt2]
         .into_iter()
@@ -548,18 +510,8 @@ impl RawCrs {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CrsResolution {
     Resolved(ResolvedCrs),
-    /// Serializzato `declared_unresolved`, non `declared_but_unresolved`.
-    ///
-    /// La grafia non e' una preferenza: `ARROW-VOCABULARY-1.0 §3` chiude
-    /// `plenora.geometry.crs_resolution` su `resolved`, `declared_unresolved` e
-    /// `missing`, e i metadati Arrow che scriviamo la usano gia'. Il JSON della
-    /// busta rendeva `declared_but_unresolved` perche' era quella che serde
-    /// deriva dal nome della variante, e il risultato erano **due grafie per lo
-    /// stesso stato dentro lo stesso prodotto**: chi confrontava le due viste
-    /// doveva tradurre, e una traduzione non scritta prima o poi si sbaglia.
-    ///
-    /// Il nome Rust resta `DeclaredButUnresolved` perche' li' si legge meglio;
-    /// a viaggiare e' la grafia del contratto.
+    /// Serializza `declared_unresolved`, come richiesto da ARROW-VOCABULARY-1.0. Il nome Rust resta
+    /// `DeclaredButUnresolved`.
     #[serde(rename = "declared_unresolved")]
     DeclaredButUnresolved(RawCrs),
     Missing,

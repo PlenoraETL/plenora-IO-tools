@@ -149,6 +149,15 @@
         "arrow_schema::DataType"
       ]
     },
+    "driver-common/src/lib.rs::driver_common::finish_geometry_batch": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Semplificazione 3 B: costruisce il batch tramite try_new_with_options, che verifica schema e cardinalita degli array.",
+      "tipi": [
+        "arrow_array::ArrayRef",
+        "arrow_array::builder::BinaryBuilder",
+        "arrow_schema::SchemaRef"
+      ]
+    },
     "driver-common/src/prevalida_arrow.rs::driver_common::prevalida_arrow::valida_schema": {
       "classificazione": "ingresso guardato",
       "motivazione": "Prevalidazione del FlatBuffer IPC: controlla i tipi e i limiti prima della conversione dello schema Arrow.",
@@ -163,23 +172,16 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
+    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::layer_state": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "driver_csv::CsvDataset"
+      ]
+    },
     "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::layers": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
-      "tipi": [
-        "driver_csv::CsvDataset"
-      ]
-    },
-    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::rifiuto_del_layer": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
-      "tipi": [
-        "driver_csv::CsvDataset"
-      ]
-    },
-    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::proposte": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
       "tipi": [
         "driver_csv::CsvDataset"
       ]
@@ -242,14 +244,14 @@
         "driver_dxf::DxfWriterState"
       ]
     },
-    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::preserves_unreadable_objects": {
+    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::layer_state": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "driver_dxf::DxfDataset"
       ]
     },
-    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::rifiuto_del_layer": {
+    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::preserves_unreadable_objects": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
       "tipi": [
@@ -342,9 +344,9 @@
         "driver_filegdb::backend::GdbWriter"
       ]
     },
-    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::righe_stimate": {
+    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::layer_state": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "driver_filegdb::backend::GdbDataset"
       ]
@@ -359,13 +361,6 @@
     "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::layers": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
-      "tipi": [
-        "driver_filegdb::backend::GdbDataset"
-      ]
-    },
-    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::rifiuto_del_layer": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
       "tipi": [
         "driver_filegdb::backend::GdbDataset"
       ]
@@ -644,9 +639,9 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
-    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::righe_stimate": {
+    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::layer_state": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "driver_geoparquet::GeoParquetDataset"
       ]
@@ -778,9 +773,9 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
-    "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::righe_stimate": {
+    "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::layer_state": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "driver_gpkg::GpkgDataset"
       ]
@@ -793,13 +788,6 @@
       ]
     },
     "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::layers": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
-      "tipi": [
-        "driver_gpkg::GpkgDataset"
-      ]
-    },
-    "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::rifiuto_del_layer": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
       "tipi": [
@@ -956,16 +944,16 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
-    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::default_layer": {
+    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::layer_state": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Selezione di un identificatore strutturale dal dataset gia aperto; non riceve nuovi buffer Arrow.",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "driver_kml::KmlDataset"
       ]
     },
-    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::rifiuto_del_layer": {
+    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::default_layer": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
+      "motivazione": "Selezione di un identificatore strutturale dal dataset gia aperto; non riceve nuovi buffer Arrow.",
       "tipi": [
         "driver_kml::KmlDataset"
       ]
@@ -1048,30 +1036,16 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
+    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::layer_state": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "driver_shp::ShpDataset"
+      ]
+    },
     "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::layers": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
-      "tipi": [
-        "driver_shp::ShpDataset"
-      ]
-    },
-    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::rifiuto_del_layer": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
-      "tipi": [
-        "driver_shp::ShpDataset"
-      ]
-    },
-    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::proposte": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
-      "tipi": [
-        "driver_shp::ShpDataset"
-      ]
-    },
-    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::righe_stimate": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
       "tipi": [
         "driver_shp::ShpDataset"
       ]
@@ -1148,6 +1122,13 @@
         "plenora_io_core::request::WritePlan"
       ]
     },
+    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::layer_state": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "driver_xls::XlsDataset"
+      ]
+    },
     "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::preserves_unreadable_objects": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
@@ -1158,20 +1139,6 @@
     "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::explicit_layer": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Selezione di un identificatore strutturale dal dataset gia aperto; non riceve nuovi buffer Arrow.",
-      "tipi": [
-        "driver_xls::XlsDataset"
-      ]
-    },
-    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::rifiuto_del_layer": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Metodo sullo stato interno del reader/writer; riceve solo self o indici/conteggi. Non accetta batch esterni: la scrittura passa da with_write_validation e la lettura dal confine comune.",
-      "tipi": [
-        "driver_xls::XlsDataset"
-      ]
-    },
-    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::proposte": {
-      "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione 10.1.0: legge il descrittore di tipo o restituisce metadati del dataset/registro gia costruito; nessun buffer Arrow esterno viene consumato.",
       "tipi": [
         "driver_xls::XlsDataset"
       ]
@@ -1596,6 +1563,42 @@
         "arrow_array::RecordBatch"
       ]
     },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::prepare_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "plenora_io_core::driver::OpenDatasetHandle"
+      ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::prepare_projected_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "plenora_io_core::driver::OpenDatasetHandle"
+      ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::LayerReadState<'_>::single": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "plenora_io_model::contract::LayerContract"
+      ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::FormatDriver::validate_plan": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "plenora_io_core::driver::FormatDriver",
+        "plenora_io_core::request::WritePlan"
+      ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::FormatDriver::prepare_sink": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "plenora_io_core::driver::FormatDriver"
+      ]
+    },
     "plenora-io-core/src/driver.rs::plenora_io_core::driver::FormatDriver::descriptor": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Registro o protocollo driver contenente riferimenti a schemi/reader: registra o seleziona implementazioni, senza consumare celle Arrow.",
@@ -1677,6 +1680,13 @@
     "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::rifiuto_del_layer": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Metodo su stato privato di reader/writer/dataset; non accetta array dal chiamante. I batch eventualmente conservati sono passati dagli ingressi guardati di lettura/scrittura.",
+      "tipi": [
+        "plenora_io_core::driver::OpenDatasetHandle"
+      ]
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::layer_state": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
       "tipi": [
         "plenora_io_core::driver::OpenDatasetHandle"
       ]
@@ -1996,6 +2006,13 @@
         "arrow_schema::Schema"
       ]
     },
+    "plenora-io-core/src/request.rs::plenora_io_core::request::ReadRequest::batch_sizer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 3 B: helper di stato, proiezione o dimensionamento su contratti e dataset gia validati; non decodifica buffer esterni.",
+      "tipi": [
+        "arrow_schema::Schema"
+      ]
+    },
     "plenora-io-core/src/test_contract.rs::plenora_io_core::test_contract::declared": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Produttore di schemi delle fixture del core, modulo sotto cfg(test). Riceve schema e descrizioni geometriche, non buffer Arrow esterni; non e codice di prodotto.",
@@ -2232,13 +2249,13 @@
       "classificazione": "non riceve dati esterni",
       "motivazione": "Definizione/invocazione riesaminata: genera solo getter e setter numerici (u64/usize) di PipelineLimits, senza dati Arrow. Hash dei token vincolato; una modifica richiede nuova revisione."
     },
-    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::49d51213a03dcee27bdeb660588f46c40528a503ca2021ac8680c818c014e5fb": {
+    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::e3aaae379d3605aae2dfe8ee7a737515cf535acf4681e07a40f6b1fc83110e5f": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Espansione riesaminata: enum e tabelle costanti di regole/quote; nessun parametro Arrow, alias o ingresso dati. Le funzioni rule/rules restituiscono soltanto costanti."
+      "motivazione": "Semplificazione 3 C: un solo catalogo genera classificazioni di scenari CLI e costruttori Rust. Le espansioni generano enum, array di regole e match; nessun tipo o buffer Arrow."
     },
-    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::93dfd3ba18421618ac9a542aefbe17d6468fb0ae783680e87f012dd7b3ff9922": {
+    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::7a4642e4fac4344189e16a353e5bd4fdabd29fae5c6cf8aeaaa9987a3355bcf9": {
       "classificazione": "non riceve dati esterni",
-      "motivazione": "Revisione L-IO3: rules aggiunge CrsRequired e DbfEncodingUndecidable alla tabella degli errori; espansione enum/regole statiche, nessun tipo Arrow."
+      "motivazione": "Semplificazione 3 C: un solo catalogo genera classificazioni di scenari CLI e costruttori Rust. Le espansioni generano enum, array di regole e match; nessun tipo o buffer Arrow."
     },
     "plenora-io-model/src/quota.rs::plenora_io_model::quota::da05fe3cd4c2b74d0ba392d58fe15bf82e2ac50075a309551e9585b055917f6c": {
       "classificazione": "non riceve dati esterni",

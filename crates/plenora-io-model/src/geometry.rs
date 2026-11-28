@@ -448,19 +448,8 @@ pub fn with_geometry_contract_metadata(
     field.clone().with_metadata(metadata)
 }
 
-/// Un metadato di campo non valido che non e' una chiave CRS: categoria
-/// `schema` (REJ-001, classe del vocabolario), mai `invalid_plan`, che descrive
-/// la richiesta e non l'ingresso. Fino alla 5.x era `invalid_plan`; le chiavi
-/// CRS passano da [`crs_metadata`].
-///
-/// Il **messaggio** arriva gia' fatto dal chiamante come costante: e' l'unico
-/// modo di nominare la chiave senza costruire testo a runtime, e le chiavi sono
-/// quattro, tutte costanti di questo modulo.
-///
-/// Il **nome del campo** non entra nel messaggio. Viene dallo schema, quindi
-/// sarebbe ammesso come `ContractIdentifier`, ma un identificatore vive nel
-/// contesto e non nel testo: sara' il DTO a decidere se emetterlo. Qui va nel
-/// campo `field`, dove stava anche prima.
+/// Errore schema per metadati di campo non CRS (REJ-001), con messaggio statico e nome del campo
+/// nel contesto. Le chiavi CRS passano da `crs_metadata`.
 fn invalid_metadata(field: &arrow_schema::Field, message: &PublicMessage) -> PlenoraIoError {
     let mut errore = PlenoraIoError::schema_redatto(message);
     errore.field = Some(field.name().clone());
@@ -766,21 +755,10 @@ pub fn read_geometry_contract_metadata(
     Ok(presence)
 }
 
-/// Il genere di un CRS risolto letto dai metadati Arrow: il vocabolario non lo
-/// porta, e si ricava.
+/// Ricava il genere con `crs_kind_for` e, solo se ignoto, dall’ordine degli assi memorizzato.
 ///
-/// Decide la regola comune dei driver ([`crate::crs::crs_kind_for`]), dalla
-/// radice della definizione e dagli identificatori che il bordo conosce; solo
-/// se quella lo lascia ignoto, l'ordine memorizzato (`lon_lat` o `lat_lon`
-/// geografico, `easting_northing` o `northing_easting` proiettato). Fino al
-/// 24/10 decideva solo l'ordine, e un `EPSG:3031` che lo Shapefile leggeva
-/// proiettato, con gli assi `other`, si rileggeva dall'IPC di genere ignoto.
-///
-/// Una contraddizione fra identificatore e radice qui lascia il genere ignoto
-/// invece di rifiutare: il genere non e' un campo del vocabolario, e il
-/// contratto che i metadati dichiarano resta quello che la verifica GEO-005
-/// ha gia' giudicato. Ignoto e' la risposta onesta, mai un genere scelto fra
-/// i due.
+/// Una contraddizione fra id e radice lascia il genere ignoto, mantenendo il contratto già
+/// verificato da GEO-005.
 fn genere_dai_metadati(
     id: Option<&str>,
     definition: Option<&str>,

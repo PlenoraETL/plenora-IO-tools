@@ -13,27 +13,11 @@ use plenora_io_model::{ErrorPhase, PublicMessage};
 use plenora_io_model::{PlenoraIoError, RemoteEffect, Result, RetryDisposition};
 use tempfile::{NamedTempFile, TempDir};
 
-/// L'ultimo controllo prima di rendere visibile l'output.
+/// Ricontrolla deadline e cancellazione dopo flush/fsync e prima del rename, impedendo la
+/// pubblicazione dopo una scadenza osservata.
 ///
-/// La scadenza e la cancellazione si controllano anche **dopo** flush e
-/// `fsync`, subito prima del rename: un writer che le guardava soltanto
-/// all'inizio di `finish` pubblicava un output la cui deadline era passata
-/// durante la finalizzazione, e il chiamante riceveva un successo oltre la
-/// propria scadenza (PUBLIC-SURFACES-1.0 SURF-010). Sta qui, e ogni funzione
-/// di pubblicazione lo pretende come argomento, perche' valga per ogni driver
-/// e nessuno possa dimenticarlo. Fallito il controllo, lo staging non e' stato
-/// rinominato: cade con il chiamante, e la destinazione resta assente.
-///
-/// # Che cosa non garantisce
-///
-/// Fra questo controllo e il rename resta una finestra, breve ma non nulla, che
-/// nessun controllo puo' chiudere: il rename e' l'operazione atomica, e una
-/// scadenza che cade dentro quella finestra trova l'output gia' pubblicato. La
-/// garanzia e' quindi «nessuna pubblicazione dopo una scadenza **osservata**
-/// prima del rename», non «nessuna pubblicazione oltre la scadenza». Per i
-/// companion Shapefile sciolti la finestra e' l'intera sequenza dei rename:
-/// superato il controllo, la sequenza si completa, perche' fermarla a meta'
-/// lascerebbe un set pubblicato in parte.
+/// Resta una finestra fra controllo e rename; per i
+/// companion sciolti il controllo precede l’intera sequenza, che poi si completa.
 fn ancora_attiva(contesto: &PipelineContext) -> Result<()> {
     contesto
         .ensure_active()
@@ -420,32 +404,12 @@ fn rollback_rename(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-/// I rename, in ordine, con rollback dei companion gia' spostati.
+/// Rinomina i companion in ordine e tenta il rollback su errore: rollback completo dà
+/// `RemoteEffect::None`, incompleto dà `Partial/RequiresRecovery`.
 ///
-/// # Perche' il rollback arriva da un parametro
-///
-/// Il set loose **non e' crash-atomic** — per quello esiste il
-/// directory-dataset — ma un errore osservabile *durante* il publish produce un
-/// tentativo di rollback, e l'esito di quel tentativo cambia cio' che l'errore
-/// dichiara al chiamante:
-///
-/// * `RemoteEffect::None` — rollback completo, nessun companion visibile;
-/// * `RemoteEffect::Partial` con `RetryDisposition::RequiresRecovery` — il
-///   rollback e' fallito su almeno un file: il filesystem **puo'** contenere
-///   companion pubblicati, e una retry cieca non e' sicura.
-///
-/// Il secondo ramo era, fino a questa revisione, provato soltanto su un errore
-/// sintetico: la sonda costruiva un `PlenoraIoError` e gli applicava
-/// `with_effect`, cioe' verificava che `with_effect` faccia il proprio lavoro —
-/// non che questo ciclo lo chiami, non che lo chiami nel caso giusto, e
-/// soprattutto non che l'affermazione «puo' restare visibile» sia **vera**. Un
-/// rollback che fallisce non si ottiene da un filesystem reale con i permessi:
-/// avanti e indietro attraversano le stesse due directory, quindi togliere il
-/// diritto al ritorno lo toglie anche all'andata.
-///
-/// Il parametro e' il seam minimo che rende quel ramo osservabile per intero,
-/// destinazione rimasta sul disco compresa. La produzione passa sempre
-/// [`rollback_rename`].
+/// Il set loose non è crash-atomic;
+/// il parametro permette di provare il fallimento del rollback, mentre la produzione usa
+/// `rollback_rename`.
 fn commit_ordered_renames(
     files: &[(PathBuf, PathBuf)],
     rollback: fn(&Path, &Path) -> std::io::Result<()>,

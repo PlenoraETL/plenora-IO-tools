@@ -1,16 +1,5 @@
-//! La validazione delle geometrie, riga per riga e batch per batch.
-//!
-//! Estratto da `driver.rs` per M1. E' il gruppo con un solo riferimento in
-//! entrata da quello della scrittura -- `validate_geometry_batch_at` -- e
-//! nessuno in uscita: la misura che ha motivato questa separazione dava zero
-//! per tutte le altre direzioni.
-//!
-//! Lo spostamento e' meccanico: nessuna firma cambia, nessun ordine di
-//! operazioni cambia, e cio' che serve dal genitore arriva per `use super::*`.
-//!
-//! Qui non ci sono risorse con rilascio osservabile: le funzioni ispezionano
-//! batch e restituiscono violazioni. I lease e lo staging stanno nel gruppo
-//! della scrittura, e non si sono mossi.
+//! Valida geometrie per riga e batch e restituisce le violazioni. Le lease e lo staging sono
+//! gestiti dal modulo di scrittura.
 
 use arrow_array::Array;
 use plenora_io_model::diagnostics::DiagnosticCause;
@@ -356,17 +345,9 @@ fn inspect_geometry_row(
     Ok(())
 }
 
-/// L'errore di righe rifiutate quando il report non e' emettibile.
-///
-/// Conserva **categoria, fase e causa** del rifiuto reale: quelle non dipendono
-/// da `input_total`, che governa solo il report. La causa passa nel messaggio
-/// perche' senza report non avrebbe dove stare, ed e' un vocabolario chiuso
-/// (`contract.nullability`, `conversion.invalid_geometry`, ...) — non un valore
-/// derivato dal payload, che non potrebbe uscire.
-///
-/// Il totale **resta assente**. Il report non viene allegato invece di essere
-/// allegato con un totale inventato: un report che dichiara un totale che
-/// nessuno ha dichiarato e' peggio di un report che non c'e'.
+/// Conserva categoria, fase e causa del rifiuto anche quando il totale mancante impedisce il
+/// report. La causa usa un vocabolario chiuso nel messaggio; non allega report con totali
+/// inventati.
 fn errore_di_rifiuto_senza_report(
     driver: &'static str,
     causa: Option<DiagnosticCause>,

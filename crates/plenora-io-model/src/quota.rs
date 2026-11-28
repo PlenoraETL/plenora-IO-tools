@@ -1,9 +1,6 @@
 //! Catalogo autoritativo delle quote di risorse. La deadline produce timeout.
 use crate::budget::PipelineLimits;
-use crate::{
-    ErrorCategory, ErrorPhase, IoErrorCode, PlenoraIoError, PublicMessage, RemoteEffect,
-    RetryDisposition,
-};
+use crate::{ErrorCategory, ErrorPhase, PlenoraIoError, PublicMessage};
 
 #[derive(Clone, Copy, Debug)]
 pub struct QuotaRule {
@@ -69,14 +66,9 @@ quotas! {
 impl Quota {
     #[must_use]
     pub fn exceeded(self, phase: ErrorPhase) -> PlenoraIoError {
-        PlenoraIoError::redatto(
-            IoErrorCode::LimitExceeded,
-            ErrorCategory::ResourceLimit,
-            phase,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            &PublicMessage::Curated(self.rule().message),
-        )
+        crate::error_table::Situation::QuotaExceeded(self)
+            .error()
+            .during(phase)
     }
     /// Verifica un rapporto senza overflow e senza allargare il dominio di configurazione.
     /// # Errors
@@ -98,19 +90,14 @@ impl Quota {
     }
     #[must_use]
     pub fn exceeded_measured(self, phase: ErrorPhase, observed: u64, limit: u64) -> PlenoraIoError {
-        let mut error = PlenoraIoError::redatto(
-            IoErrorCode::LimitExceeded,
-            ErrorCategory::ResourceLimit,
-            phase,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            &PublicMessage::CuratedBetween(
+        let mut error = crate::error_table::Situation::QuotaExceeded(self)
+            .error_with(&PublicMessage::CuratedBetween(
                 self.rule().name,
                 crate::NumeroStrutturale::Conteggio(observed),
                 "oltre il limite di",
                 crate::NumeroStrutturale::Limite(limit),
-            ),
-        );
+            ))
+            .during(phase);
         error.quota_details = Some(Box::new(crate::error::QuotaExceeded {
             quota: self.rule().name.to_owned(),
             observed,
@@ -140,9 +127,14 @@ impl PipelineLimits {
     pub fn quota_error(&self, mut error: PlenoraIoError, phase: ErrorPhase) -> PlenoraIoError {
         if error.category == ErrorCategory::ResourceLimit {
             if self.max_vertices() < self.max_wkb_components()
-                && error.message == Quota::WkbComponents.exceeded(phase).message
+                && error.situazione
+                    == Some(crate::error_table::Situation::QuotaExceeded(
+                        Quota::WkbComponents,
+                    ))
             {
-                error.message = Quota::Vertices.exceeded(phase).message;
+                let translated = Quota::Vertices.exceeded(phase);
+                error.message = translated.message;
+                error.situazione = translated.situazione;
             }
             error.phase = phase;
         }

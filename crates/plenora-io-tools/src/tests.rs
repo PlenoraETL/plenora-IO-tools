@@ -2445,3 +2445,52 @@ fn codifica_dbf_indecidibile_conserva_il_codice_di_filo_specifico() {
         "FORMAT_ERROR"
     );
 }
+
+#[test]
+fn typed_error_identity_preserves_the_error_envelope() {
+    use plenora_io_model::error_table::{Situation, CONSTRUCTOR_RULES, ERROR_RULES};
+    for rule in ERROR_RULES.iter().chain(CONSTRUCTOR_RULES) {
+        let error = rule.situation.error();
+        let expected = crate::err_doc(rule.wire_code, &error);
+        let (_, actual) = crate::map_err(error);
+        assert_eq!(
+            serde_json::to_vec(&actual).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+    }
+    let error = Situation::DbfEncodingUndecidable.error_with(
+        &plenora_io_model::PublicMessage::Curated("diagnostica DBF alternativa"),
+    );
+    assert_eq!(
+        crate::map_err(error).1["error"]["code"],
+        "DBF_ENCODING_REQUIRED"
+    );
+    let impostor = plenora_io_model::PlenoraIoError::formato_redatto(
+        "shp",
+        &plenora_io_model::PublicMessage::Curated(Situation::DbfEncodingUndecidable.rule().message),
+    );
+    assert_eq!(crate::map_err(impostor).1["error"]["code"], "FORMAT_ERROR");
+}
+
+#[test]
+fn write_output_quota_normalization_uses_identity_before_serialization() {
+    use plenora_io_model::quota::Quota;
+    let cli = parse(&["write".to_owned()]).unwrap();
+    let mut error = Quota::OutputBytes.exceeded(ErrorPhase::Read);
+    error.message = "diagnostica alternativa".to_owned();
+    let document = crate::map_write_err(&cli, error).1;
+    assert_eq!(document["error"]["phase"], "write");
+    assert_eq!(document["error"]["details"]["quota"], "max_output_bytes");
+    assert_eq!(
+        document["error"]["details"]["limit"],
+        cli.limits.max_output_bytes()
+    );
+    let impostor = plenora_io_model::PlenoraIoError::limite_redatto(
+        &plenora_io_model::PublicMessage::Curated(Quota::OutputBytes.rule().message),
+    )
+    .during(ErrorPhase::Read);
+    assert_eq!(
+        crate::map_write_err(&cli, impostor).1["error"]["phase"],
+        "read"
+    );
+}

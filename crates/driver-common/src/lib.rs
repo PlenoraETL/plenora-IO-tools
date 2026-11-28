@@ -1155,5 +1155,29 @@ pub fn proposte_geometria(
     proposte
 }
 
+/// Completa un batch con geometria opzionale e attributi inferiti.
+/// # Errors
+/// Schema o cardinalità incompatibili con gli array costruiti.
+pub fn finish_geometry_batch(
+    error: fn(&PublicMessage) -> PlenoraIoError,
+    schema: &arrow_schema::SchemaRef,
+    geom: &mut Option<arrow_array::builder::BinaryBuilder>,
+    builders: &mut dyn ExactSizeIterator<Item = ArrayRef>,
+    row_count: usize,
+) -> Result<arrow_array::RecordBatch> {
+    let mut arrays: Vec<ArrayRef> =
+        Vec::with_capacity(usize::from(geom.is_some()) + builders.len());
+    if let Some(builder) = geom {
+        arrays.push(Arc::new(builder.finish()));
+    }
+    arrays.extend(builders);
+    let options = arrow_array::RecordBatchOptions::new().with_row_count(Some(row_count));
+    arrow_array::RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
+        error(&PublicMessage::Curated(
+            "costruzione del RecordBatch fallita",
+        ))
+    })
+}
+
 #[cfg(test)]
 mod proposte_tests;

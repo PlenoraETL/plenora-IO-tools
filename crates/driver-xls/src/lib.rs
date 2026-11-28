@@ -40,8 +40,8 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 use plenora_io_core::publish::publish_file_atomic_limited;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
-    check_cancelled, check_cancelled_periodically, validate_write, with_write_validation,
-    SingleReaderGate, WritePlan,
+    check_cancelled, check_cancelled_periodically, with_write_validation, SingleReaderGate,
+    WritePlan,
 };
 use plenora_io_model::budget::{OperationBudget, SpillLease};
 use plenora_io_model::contract::{
@@ -66,49 +66,11 @@ fn err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("xls", reason)
 }
 
-/// Esegue una chiamata a `calamine` convertendo un suo panico in errore
-/// tipizzato (XLSX-HARDENING).
+/// Avvolge solo le chiamate calamine su input non fidato e propaga gli errori o converte il panico
+/// in errore di formato Read con messaggio statico.
 ///
-/// `calamine` converte il riferimento testuale di una cella (`A1`) in
-/// coordinate accumulando senza controlli: `col = col * 26 + …` e
-/// `row = row * 10 + …` su `u32` (0.36.1, `src/xlsx/mod.rs:2837-2853`). Un
-/// riferimento con abbastanza lettere trabocca — sette bastano — e il
-/// workspace tiene `overflow-checks = true` **anche in release**, per scelta
-/// dichiarata in `Cargo.toml`: l'overflow e' quindi un panico anche nel
-/// binario spedito, non solo sotto il profilo di fuzzing. Senza quella riga
-/// sarebbe peggio, non meglio: la moltiplicazione avvolgerebbe in silenzio e
-/// il foglio verrebbe letto a coordinate sbagliate.
-///
-/// Il driver legge file esterni non fidati per mestiere e promette una busta
-/// d'errore a quattro assi: la barriera ripristina il contratto, non lo aggira.
-/// Un aggiornamento di `calamine` che renda fallibile quella conversione
-/// **non** la sostituisce — chiude questo difetto, non la classe.
-///
-/// # Perimetro
-///
-/// Avvolge le sole chiamate che toccano l'input non fidato — apertura del
-/// workbook, nomi dei fogli, creazione del lettore di celle, dimensioni,
-/// `next_cell` e l'estrazione di posizione e valore — e non la logica del
-/// driver che ci sta attorno. Avvolgerla tutta trasformerebbe in "panico di
-/// calamine" anche un difetto nostro, che invece deve restare visibile.
-///
-/// # Correttezza dell'unwind safety
-///
-/// `AssertUnwindSafe` dichiara che lo stato attraversato dal panico non viene
-/// piu' osservato, e qui e' vero per costruzione, non per promessa: il
-/// chiamante riceve `Err`, e ogni struttura `calamine` toccata dal panico
-/// viene scartata prima che l'errore risalga — il lettore di celle da
-/// [`LettoreCelleSorvegliato`], che si invalida da solo, e il workbook da
-/// `open`, che lo lascia cadere prima di propagare. Nessuno stato parziale
-/// resta raggiungibile, quindi non c'e' invariante rotta da osservare.
-///
-/// # Nota per chi legge un fuzz target rosso
-///
-/// `xlsx_reader` resta rosso **anche a barriera funzionante**: `libfuzzer-sys`
-/// installa un hook che chiama `std::process::abort()` prima che l'unwinding
-/// cominci (0.4.10, `src/lib.rs:92-95`), apposta perche' un `catch_unwind` nel
-/// codice sotto test non possa nascondere difetti al fuzzer. La copertura di
-/// questa barriera e' il test del driver sul seme versionato, non il fuzzing.
+/// Lo stato toccato dal panico viene scartato,
+/// rendendo valido `AssertUnwindSafe`; il panic hook del fuzzer può abortire prima dell’unwind.
 ///
 /// # Errors
 ///
@@ -386,14 +348,8 @@ impl FormatDriver for XlsDriver {
         plan: &WritePlan,
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
-        validate_write(
-            self.descriptor(),
-            plan,
-            opts.max_columns(),
-            &opts.format_options,
-        )?;
-        let Sink::Path(path) = sink;
-        self.descriptor().files().ensure_absent(&path)?;
+        self.validate_plan(plan, opts)?;
+        let path = self.prepare_sink(sink)?;
         if path.exists() {
             return Err(PlenoraIoError::destinazione_esistente());
         }
@@ -623,44 +579,12 @@ fn ispeziona_parte_xml<R: std::io::BufRead>(sorgente: R, budget: &OperationBudge
     }
 }
 
-/// **Pre-filtro contro l'overflow di `calamine`, non un validatore di
-/// formato.**
+/// Prefiltra i token di riferimento contro l’overflow: massimo tre lettere e sette cifre,
+/// sufficienti per XFD e 1048576.
 ///
-/// La distinzione non e' pedanteria: decide che cosa questa funzione promette e
-/// che cosa no, e la prima stesura della sua sonda l'ha sbagliata in entrambi i
-/// versi -- prima pretendendo il rifiuto di `AA`, poi chiamandolo «riferimento
-/// valido». Non e' ne' l'uno ne' l'altro: e' un token che **non puo' far
-/// traboccare** l'accumulatore, e tanto basta a lasciarlo passare.
-///
-/// # Che cosa garantisce
-///
-/// Che nessun token oltre le lunghezze massime di un riferimento conforme
-/// arrivi al parser. Il tetto e' preso dal formato -- `XFD` e 1.048.576, cioe'
-/// tre lettere e sette cifre -- e non dalle lunghezze alle quali l'overflow di
-/// `u32` diventa possibile in `calamine`, sette lettere o dieci cifre. I tetti
-/// sono quindi sufficienti a impedire il finding noto e non rifiutano un
-/// riferimento conforme **per la sola lunghezza**.
-///
-/// # Che cosa **non** garantisce, deliberatamente
-///
-/// Che il valore sia un riferimento conforme. Restano ammessi:
-///
-/// * i token di sole lettere o di sole cifre, che presi da soli non sono uno
-///   `ST_CellRef` -- un riferimento di cella vuole colonna **e** riga;
-/// * `XFE1` e `A1048577`, che stanno nei conteggi (tre lettere, sette cifre) ma
-///   fuori dagli estremi reali del formato;
-/// * la differenza fra gli elementi che portano il riferimento. `row@r` e' un
-///   indice di riga, `c@r` un riferimento singolo, `dimension@ref` un singolo o
-///   un intervallo, e questa funzione li riceve **tutti dallo stesso punto**,
-///   senza il nome dell'elemento: non puo' quindi pretendere la grammatica
-///   giusta per ciascuno.
-///
-/// Rendere il controllo conforme richiede di portare qui il contesto
-/// dell'elemento e di verificare gli estremi numerici, non le lunghezze. Un
-/// valore che oggi il pre-filtro inoltra potrebbe allora essere fermato prima
-/// del parser: e' una modifica del confine del pre-filtro e va decisa, non
-/// fatta passare per una correzione di questa sonda. Da cio' non segue che
-/// l'intero driver accetti oggi quel valore: `calamine` puo' ancora rifiutarlo.
+/// Non valida `ST_CellRef`, estremi numerici o grammatica
+/// dell’elemento XML: token di sole lettere/cifre e XFE1 o A1048577 possono proseguire al parser
+/// calamine.
 fn valida_valore_riferimento(valore: &[u8]) -> Result<()> {
     for token in valore
         .split(|byte| matches!(byte, b':' | b' ' | b',' | b'$'))
@@ -712,41 +636,28 @@ fn sheet_error(reason: plenora_io_model::CapabilityReason) -> PlenoraIoError {
 }
 
 impl OpenDatasetHandle for XlsDataset {
+    fn layer_state(&self, layer: LayerId) -> plenora_io_core::driver::LayerReadState<'_> {
+        plenora_io_core::driver::LayerReadState {
+            refusal: self.rifiuti.get(&layer.0),
+            proposals: self.proposte.get(&layer.0),
+            estimated_rows: None,
+        }
+    }
+
     fn preserves_unreadable_objects(&self) -> bool {
         true
     }
     fn explicit_layer(&self) -> Option<LayerId> {
         self.default_layer
     }
-    fn rifiuto_del_layer(&self, layer: LayerId) -> Option<PlenoraIoError> {
-        self.rifiuti.get(&layer.0).cloned()
-    }
-    fn proposte(&self, layer: LayerId) -> Proposte {
-        self.proposte.get(&layer.0).cloned().unwrap_or_default()
-    }
     fn layers(&self) -> &[LayerContract] {
         &self.layers
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
-        plenora_io_core::FidelityAssessment::for_format(
-            DESCRIPTOR.id(),
-            DESCRIPTOR.fidelity_class(),
-        )
+        DESCRIPTOR.fidelity_assessment()
     }
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if !self.layers.iter().any(|layer| layer.id == request.layer) {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-
-        plenora_io_core::validate_read_projection(&DESCRIPTOR, request)?;
-        if let Some(error) = self.rifiuto_del_layer(request.layer) {
-            return Err(error);
-        }
-        let index = self
-            .layers
-            .iter()
-            .position(|layer| layer.id == request.layer)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+        let index = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, true)?;
         let (layout, spool) = self.contents[index]
             .as_ref()
             .ok_or_else(|| sheet_error(plenora_io_model::CapabilityReason::ObjectEmpty))?;
@@ -755,10 +666,7 @@ impl OpenDatasetHandle for XlsDataset {
         let spool = Arc::clone(spool);
         let layer = self.layers[index].clone();
         let cancellation = request.cancellation.clone();
-        let batch_sizer = plenora_io_core::AdaptiveBatchSizer::new(
-            layer.contract.schema.as_ref(),
-            request.batch_target,
-        );
+        let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let reader = self.reader_gate.open(request.layer, || {
             spawn_xlsx_reader(spool, layout, batch_sizer, layer, cancellation.clone())
         })?;
@@ -1516,9 +1424,8 @@ struct XlsxQuote {
     colonne: usize,
     righe: usize,
     byte_ingresso: u64,
-    /// Tetto sui byte di una cella WKT, applicato **prima** di costruire
-    /// l'AST. Fino a S5 il percorso di produzione usava qui il default del
-    /// contratto, quindi `--max-wkb-cell-bytes` non arrivava all'inferenza.
+    /// Tetto configurato sui byte della cella WKT, verificato prima di costruire l’AST anche
+    /// durante l’inferenza.
     cella_wkt: WkbLimits,
 }
 
@@ -1534,23 +1441,9 @@ impl XlsxQuote {
     }
 }
 
-/// Crea l'inode dello spool nella directory che l'operatore ha scelto.
-///
-/// # Il difetto che questa estrazione corregge
-///
-/// `infer_layout` creava il file con `NamedTempFile::new()`, che usa la
-/// directory temporanea di sistema e **ignora** `PLENORA_SPILL_DIR`. La
-/// documentazione dichiara che quella variabile sceglie dove vive lo spill; chi
-/// la impostava per mettere lo spill su un volume capiente vedeva lo spool
-/// XLSX finire altrove lo stesso, e se ne accorgeva a disco pieno.
-///
-/// # Perche' e' una funzione e non due righe
-///
-/// Il fallimento della creazione e' un errore d'ambiente, e dentro
-/// `infer_layout` non era raggiungibile da nessuna prova: la directory la
-/// sceglieva la libreria. Qui la directory e' un argomento, e una che non
-/// esiste si passa senza toccare l'ambiente del processo -- che gli altri test
-/// condividono.
+/// Crea lo spool nella directory scelta dall’operatore, rispettando `PLENORA_SPILL_DIR`.
+/// Restituisce `PlenoraIoError` se non può creare il file temporaneo, senza scegliere un’altra
+/// directory.
 ///
 /// # Errors
 ///

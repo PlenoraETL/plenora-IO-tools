@@ -1,52 +1,11 @@
-//! La superficie runtime: Runtime Binding 2.0 per le sei operazioni.
 //!
-//! # Che cosa e', e che cosa non e'
+//! Runtime Binding 2.0 neutrale rispetto al trasporto: valida identità, instradamento, content
+//! type, payload chiuso e deadline prima degli effetti, risolve riferimenti opachi con
+//! `RisolutoreArtefatti` e invoca le operazioni condivise.
 //!
-//! Il confine **neutrale rispetto al trasporto** che RUNTIME-BINDING-2.0
-//! descrive: un'invocazione serializzata entra -- metadati d'instradamento,
-//! content type, payload JSON -- e un risultato serializzato esce, con il
-//! contratto d'uscita e la correlazione dell'invocazione. Code, worker,
-//! handler e il trasporto stesso sono dell'applicazione che ospita il
-//! binding (runtime-tools o un'altra), e questo modulo non dipende da nessuno
-//! di loro (RT-015).
-//!
-//! Le operazioni sono **le stesse** delle altre due superfici: ogni ramo
-//! costruisce una [`Richiesta`] e chiama la funzione di
-//! [`crate::operazioni`] che la CLI e la superficie Rust chiamano. Che il
-//! risultato e l'errore coincidano non e' una proprieta' da verificare caso
-//! per caso: e' la stessa chiamata. Cio' che appartiene al binding, e sta
-//! qui, e' solo questo:
-//!
-//! * l'ammissione: identita' dei messaggi, instradamento, content type e
-//!   controlli, tutti verificati **prima** di aprire qualunque cosa (RT-004,
-//!   RT-005, RT-006, RT-011, RT-012);
-//! * la lettura del payload contro lo schema `*-input-v1` dell'operazione, a
-//!   campi chiusi e senza `null` letti come assenza;
-//! * i riferimenti agli artefatti: `source` e `destination` non sono percorsi
-//!   ma riferimenti opachi, che risolve l'applicazione attraverso un
-//!   [`RisolutoreArtefatti`] (RT-013, RT-015);
-//! * la scadenza assoluta di `plenora.execution.deadline`, che entra nello
-//!   **stesso** tetto di `deadline_ms` e di `--deadline-ms` (RT-007);
-//! * la consegna di `io.read`: il dataset Arrow esce come flusso nel
-//!   risultato, in memoria, e non come file scritto da qualche parte.
-//!
-//! # Perche' `io.read` qui non ha effetti
-//!
-//! Sulla CLI `io.read` consegna scrivendo un file, perche' CLI-2.0 §4 riserva
-//! stdout a un solo documento JSON e i byte Arrow non hanno altra strada: e'
-//! la ragione per cui il descrittore della CLI dichiara `side_effect: local`.
-//! Qui la strada c'e' -- il risultato **e'** il flusso -- e il binding la
-//! prende: il payload non ammette `destination`, e il descrittore runtime
-//! dichiara `none`, come il catalogo comune. Il file intermedio che la
-//! consegna atomica usa vive in una directory temporanea privata del
-//! processo, che nessun chiamante nomina e che sparisce prima della risposta.
-//!
-//! # La memoria
-//!
-//! Il flusso consegnato e' un `Vec<u8>`: il suo tetto e' `max_output_bytes`
-//! della pipeline, lo stesso che governa il file della CLI. Un consumatore
-//! che non voglia tenerlo in memoria non ha bisogno di questa superficie: la
-//! CLI e la superficie Rust consegnano su file.
+//! `io.read` restituisce un `Vec<u8>`
+//! limitato da `max_output_bytes`, senza destinazione pubblica; lo staging privato scompare prima
+//! della risposta.
 
 use std::collections::BTreeMap;
 use std::io::Read;

@@ -47,16 +47,8 @@ pub enum NativeReadMode {
     /// chiave. Non implica che il driver lo usi per saltare, implica che
     /// potrebbe.
     StreamingRandom,
-    /// Il parser **consuma o materializza l'intero input** prima di emettere
-    /// il primo batch.
-    ///
-    /// La definizione e' quella, non «carica tutto in RAM»: il supporto fisico
-    /// lo descrive [`BufferingStrategy`] e nessun altro campo. Un parser che
-    /// riversa tutta la sorgente in uno spool RAM-poi-disco e' `Materialized`
-    /// con `AdaptiveMemoryThenDisk`, e la coppia dice esattamente cosa
-    /// succede: serve tutto l'input, non serve tutta la RAM. Confondere i due
-    /// assi era il difetto che INV-7 chiude, e ripeterlo dentro una singola
-    /// variante lo reintrodurrebbe.
+    /// Consuma o materializza tutto l’input prima del primo batch. Il supporto fisico è descritto
+    /// separatamente da `BufferingStrategy`: `Materialized` ammette lo spool RAM-poi-disco.
     Materialized,
 }
 
@@ -290,65 +282,25 @@ pub enum CrsWriteSupport {
     /// Il formato incorpora senza perdita anche gli stati dichiarato ma non
     /// risolto e assente.
     EmbeddedOptional,
-    /// Il formato incorpora un CRS risolto e ha un modo suo di dire «CRS
-    /// ignoto», con cui scrive lo stato `missing`; il dichiarato ma non
-    /// risolto non lo rappresenta, e lo rifiuta.
-    ///
-    /// E' `GeoParquet`: `crs: null` e' la sua affermazione «non lo so»
-    /// (`GeoParquet` 1.1). Fino alla rilettura 10 il formato si dichiarava
-    /// `Embedded`, e un `missing` letto da un `GeoParquet` `crs: null` non si
-    /// riscriveva nello stesso formato, contro cio' che `PRODUCT.md`
-    /// prometteva.
+    /// Incorpora un CRS risolto oppure uno stato missing esplicito, come crs null in `GeoParquet`.
+    /// Rifiuta il CRS dichiarato ma non risolto.
     EmbeddedOrUnknown,
     Fixed(&'static str),
     None,
 }
 
-/// Da **che cosa** una rappresentazione CRS si ricava, quando si ricava.
+/// Origine della rappresentazione CRS derivata: definizione emessa, identificatore conservato, CRS
+/// fisso del formato o runtime.
 ///
-/// # Perche' non basta dire «`Derived`»
-///
-/// Il censimento dei dieci driver, fatto il 2026-09-04, trova quattro origini
-/// diverse dietro la stessa parola:
-///
-/// | driver | rappresentazione ricavata | da |
-/// |---|---|---|
-/// | `shp`, `dxf` | `crs_id` | la definizione emessa nel file |
-/// | `geojson`, `kml` | `crs_id` | il CRS **fisso** del formato |
-/// | `gpkg` | `srid`, `crs_definition` | l'identificatore conservato |
-/// | `filegdb` | `crs_id`, `crs_definition` | il runtime GDAL |
-///
-/// Distinguerle non e' un abbellimento: una regola scritta sul solo `Derived`
-/// -- «se il writer non emette nulla di `Preserved`, ogni `Derived` decade ad
-/// `Absent`» -- e' **falsa**, perche' `geojson`, `kml` e `filegdb` hanno
-/// `Derived` senza alcun `Preserved` e la loro derivazione regge lo stesso.
-/// Applicarla inventerebbe una perdita di CRS su tre driver per correggerne
-/// uno.
-///
-/// # Che cosa non c'e', e perche'
-///
-/// Non c'e' una variante `FromSrid`: nessun driver del catalogo ricava una
-/// rappresentazione dall'SRID, e una provenienza che nessuno produce sarebbe
-/// una promessa senza emittente. Il giorno che un driver la usa, e' una riga.
+/// Il verdetto per piano verifica la propria origine senza dedurre
+/// l’assenza di ogni derivazione dalla sola assenza di rappresentazioni conservate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrsDerivation {
-    /// Si ricava dalla **definizione** che il writer emette.
+    /// Deriva dalla definizione effettivamente emessa; `synthesized_for` elenca gli identificatori
+    /// per cui il writer la sintetizza.
     ///
-    /// Regge solo se una definizione viene davvero emessa per quel piano.
-    /// `synthesized_for` elenca gli identificatori per cui il writer la
-    /// produce comunque, anche quando il piano non ne porta una: e' il caso
-    /// «sintetizzata per un insieme chiuso di identificatori», e sta qui
-    /// invece che come variante sorella perche' non e' una provenienza a se' —
-    /// e' cio' che rende vera `FromDefinition` quando il WKT non arriva da
-    /// fuori.
-    ///
-    /// `synthesized_wkt` e' il WKT che il writer emette per quegli
-    /// identificatori: il verdetto per piano lo rilegge con la regola dei
-    /// lettori ([`plenora_io_model::crs_definizione::identificatore_wkt`]) per
-    /// sapere **quale** identificatore il file restituira'. Fino alla rilettura
-    /// 11 la derivazione si dava per buona appena una definizione c'era, e un
-    /// `OGC:CRS84` che il `.prj` sintetizzato rilegge `EPSG:4326`, o un
-    /// `PROJCS` anonimo che si rilegge non risolto, si dichiaravano `derived`.
+    /// Il verdetto rilegge `synthesized_wkt` con la regola dei
+    /// lettori per verificare quale identificatore verrà restituito.
     FromDefinition {
         synthesized_for: &'static [&'static str],
         synthesized_wkt: &'static str,
@@ -382,18 +334,8 @@ pub enum CrsRepresentationState {
     Derived(CrsDerivation),
 }
 
-/// La serializzazione **non** porta la provenienza, ed e' una scelta.
-///
-/// Il catalogo emesso dalla CLI descrive la capability **statica** del
-/// formato: `crs_id: "derived"` per lo `Shapefile` resta vero: l'identificatore
-/// si ricava dal `.prj` che quel driver scrive. Cio' che la provenienza
-/// raffina e' il verdetto **per piano**, e quello vive nel `LossReport`, che
-/// ha gia' il proprio vocabolario chiuso.
-///
-/// Aggiungere qui una chiave nuova sarebbe una modifica del filo presa mentre
-/// il protocollo v2 sta per essere ratificato, cioe' nel momento peggiore:
-/// congelerebbe una classificazione che stiamo ancora correggendo. Se la
-/// provenienza deve diventare pubblica, e' una decisione a se', dopo.
+/// Serializza la capability statica senza esporre la provenienza della derivazione. Il verdetto per
+/// piano e le relative perdite appartengono al `LossReport`.
 impl Serialize for CrsRepresentationState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(match self {
@@ -424,18 +366,13 @@ pub struct CrsRepresentationCapabilities {
     /// Che cosa resta dell'identificatore quando la definizione non si
     /// conserva tale e quale. Non va sul filo: e' un raffinamento per piano.
     pub identificatore_senza_definizione: IdentificatoreSenzaDefinizione,
-    /// Il writer scrive l'autorita' in maiuscolo (il `GeoPackage`, nella
-    /// colonna `organization`): `epsg:4326` si rilegge `EPSG:4326`, uguale per
-    /// GEO-005 ma non byte per byte, e l'identificatore e' `derived`. Fino alla
-    /// rilettura 12 era `preserved`. Non va sul filo.
+    /// Normalizza l’autorità in maiuscolo: l’id riletto è equivalente per GEO-005 ma derivato,
+    /// non conservato byte per byte. Proprietà interna, non serializzata.
     pub autorita_in_maiuscolo: bool,
 }
 
-/// Il catalogo dice la capability statica, e una capability che dipende dalla
-/// grammatica della definizione non e' `preserved`: fino alla rilettura 11
-/// `GeoParquet`, Shapefile e DXF pubblicavano `crs_definition: "preserved"`
-/// mentre conservano solo il PROJJSON (il primo) o solo il WKT (gli altri due).
-/// Il valore e' ora `conditional`, nello schema del catalogo di IO.
+/// Capability statica conditional quando la conservazione della definizione dipende dalla
+/// grammatica, come PROJJSON per `GeoParquet` e WKT per Shapefile/DXF.
 impl Serialize for CrsRepresentationCapabilities {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
@@ -454,14 +391,8 @@ impl Serialize for CrsRepresentationCapabilities {
     }
 }
 
-/// Che cosa resta dell'identificatore di un piano la cui definizione il writer
-/// non scrive tale e quale.
-///
-/// E' `GeoParquet`: l'identificatore vive **dentro** il documento PROJJSON, e
-/// senza documento il writer omette il campo `crs`, che per la specifica vale
-/// `OGC:CRS84`. Un `EPSG:4326` scritto cosi' si rilegge `OGC:CRS84`, che per
-/// GEO-005 e' un altro identificatore: fino alla rilettura 11 la conversione si
-/// dichiarava `lossless`.
+/// Identificatore riletto quando il writer non emette la definizione del piano. In `GeoParquet` il
+/// campo crs omesso implica OGC:CRS84, distinto da EPSG:4326 per GEO-005.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentificatoreSenzaDefinizione {
     /// L'identificatore esce nello stato `crs_id`, con o senza definizione.
@@ -634,13 +565,8 @@ impl CrsRepresentationCapabilities {
         self
     }
 
-    /// Lo stato di `crs_definition` per una definizione in questa grammatica.
-    ///
-    /// Una grammatica ignota (`None`) non e' fra quelle dichiarate: il verdetto
-    /// prudente e' quello che dichiara la perdita. La restrizione vale per
-    /// qualunque stato di base: fino alla rilettura 11 valeva solo per
-    /// `Preserved`, e il `GeoPackage`, che riscrive la definizione
-    /// dall'identificatore, non poteva dire che un PROJJSON non lo riscrive.
+    /// Stato della definizione per la grammatica indicata. Una grammatica assente o non
+    /// dichiarata determina la perdita per qualunque stato di base.
     #[must_use]
     pub fn crs_definition_per(
         &self,
@@ -1038,22 +964,11 @@ pub struct FormatDescriptor {
     /// Capacità generale di fedeltà; la valutazione per-contratto è in open/create.
     fidelity_class: Fidelity,
     runtime: Runtime,
-    /// Il parsing degli input non fidati e' **bounded durante il parse**.
+    /// Dichiara che i testi geometrici applicano byte, componenti e profondità durante il parse,
+    /// prima delle allocazioni corrispondenti.
     ///
-    /// `true` dice una cosa precisa e verificabile: ogni testo che questo
-    /// driver interpreta come geometria passa da un'analisi che applica i
-    /// tetti del bordo -- byte, componenti, profondita' -- **mentre** consuma,
-    /// non dopo aver costruito l'albero. Cio' che non e' stato letto non e'
-    /// stato allocato.
-    ///
-    /// `false` non dice «insicuro»: dice **non dichiarato**. Un driver che
-    /// legge un formato binario ha altre difese -- prevalidazione, decoder
-    /// bounded -- e questa capability non le riassume. Riassumerle in un
-    /// booleano solo sarebbe il modo di renderlo inutile.
-    ///
-    /// Chi la dichiara `true` deve avere una misura di profondita' che lo
-    /// dimostri: `scripts/check_capability_input_ostile.py` confronta questa
-    /// riga con i moduli che il driver attraversa davvero.
+    /// `false` significa non dichiarato; `true` richiede
+    /// l’evidenza di profondità verificata da `scripts/check_capability_input_ostile.py`.
     hostile_input_hardened: bool,
     /// La versione massima della specifica del formato che il driver legge
     /// **per intero**, o `None` se il formato non si versiona cosi'.
@@ -1065,30 +980,12 @@ pub struct FormatDescriptor {
     /// supportata, distinto da quello di metadati non conformi.
     spec_version_supported: Option<&'static str>,
     write_capabilities: Option<FormatWriteCapabilities>,
-    /// Le `format_options` che il driver interpreta (L0.7, S6).
-    ///
-    /// Il campo e' **obbligatorio**, e non `Option`: un driver che non
-    /// interpreta alcuna opzione dichiara `SchemaOpzioniFormato::VUOTO`, che e'
-    /// un'affermazione — qualunque chiave e' sconosciuta — mentre l'assenza
-    /// sarebbe un'omissione indistinguibile da una dimenticanza.
-    ///
-    /// Sta qui e non in una tabella indicizzata per `id` perche' il legame
-    /// dev'essere **strutturale**: un driver senza schema non compila, invece
-    /// di lasciare un buco che solo un test troverebbe. Il registry per il
-    /// comando `options` si compone dall'elenco dei driver, che il core ha
-    /// gia'.
+    /// Schema obbligatorio delle opzioni interpretate dal driver, usato anche dal registro.
+    /// `SchemaOpzioniFormato::VUOTO` dichiara che qualunque chiave è sconosciuta.
     format_options: plenora_io_model::format_options::SchemaOpzioniFormato,
-    /// I suffissi per cui un percorso viene **riconosciuto** come questo
-    /// formato, quando nessuno lo dichiara.
-    ///
-    /// Non e' il gemello di `sink_path`: quello dice che cosa la scrittura
-    /// pretende, questo che cosa la lettura deduce. Le due si separano perche'
-    /// un artefatto scritto su un percorso qualsiasi e' valido e puo' non
-    /// essere riapribile per deduzione — due affermazioni distinte, e il
-    /// chiamante deve poterle leggere entrambe prima di scegliere un nome.
-    ///
-    /// Vuoto significa «nessun suffisso lo identifica»: oggi nessun driver e'
-    /// in quel caso, ma dichiararlo vuoto e' un'affermazione, non un'omissione.
+    /// Suffissi usati per riconoscere il formato in lettura quando non è dichiarato. L’elenco vuoto
+    /// non identifica alcun suffisso; i vincoli del percorso di scrittura sono separati in
+    /// `sink_path`.
     recognised_suffixes: &'static [&'static str],
     // Versioni esplicite: il fingerprint del catalogo deriva da queste (D17).
     semantic_version: u32,
@@ -1097,19 +994,13 @@ pub struct FormatDescriptor {
 }
 
 impl FormatDescriptor {
-    /// Costruttore `const` per i driver del workspace (INV-14).
-    ///
-    /// E' l'**unico** modo di costruire un descrittore da fuori: la struct e'
-    /// `#[non_exhaustive]` e i campi sono privati, quindi il literal non
-    /// compila piu'. Non e' una formalita': un campo aggiunto qui diventa un
-    /// errore di compilazione in tutti e dieci i driver, che e' esattamente
-    /// cio' che serve — un descrittore incompleto e' un descrittore che mente,
-    /// e i tre assi di INV-7 esistono perche' era gia' successo.
-    ///
-    /// Tutti i parametri sono obbligatori, `read_mode` compreso. **Non c'e'
-    /// nessun mapping automatico** da `native_read_mode`: i due divergono in
-    /// sette driver su dieci, e derivare l'uno dall'altro cancellerebbe proprio
-    /// l'informazione per cui lo split e' stato fatto.
+    #[must_use]
+    pub fn fidelity_assessment(&self) -> crate::FidelityAssessment {
+        crate::FidelityAssessment::for_format(self.id(), self.fidelity_class())
+    }
+
+    /// Costruttore `const` obbligatorio per descrittori con campi privati e `non_exhaustive`. Tutti
+    /// i parametri sono espliciti, incluso `read_mode`, indipendente da `native_read_mode`.
     #[must_use]
     #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
     pub const fn const_new(

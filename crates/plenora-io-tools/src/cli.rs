@@ -77,11 +77,7 @@ pub struct Cli {
     pub(crate) opts: BTreeMap<String, String>,
     pub(crate) in_opts: BTreeMap<String, String>,
     pub(crate) out_opts: BTreeMap<String, String>,
-    /// I flag di quota, gia' nel tipo del modello unificato.
-    ///
-    /// Fino a S4.d atterravano in un `Limits` legacy e venivano tradotti piu'
-    /// tardi. Il tipo intermedio non serviva a nulla se non a tenere in vita
-    /// il modello vecchio nel punto piu' visibile del componente.
+    /// Flag di quota nel tipo del modello unificato.
     pub(crate) limits: PipelineLimits,
     /// Il token che il gestore dei segnali arma.
     ///

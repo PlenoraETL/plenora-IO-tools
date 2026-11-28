@@ -79,6 +79,21 @@ pub enum ReadScope {
     AcceptedRows(u64),
 }
 
+impl ReadScope {
+    #[must_use]
+    pub const fn row_limit(self) -> Option<u64> {
+        match self {
+            Self::Complete => None,
+            Self::AcceptedRows(n) => Some(n),
+        }
+    }
+    #[must_use]
+    pub fn remaining_rows(self) -> usize {
+        self.row_limit()
+            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BatchTarget {
     pub target_bytes: usize,
@@ -329,6 +344,13 @@ pub struct WritePlan {
 pub struct WriteLayer {
     pub name: String,
     pub contract: DataContract,
+}
+
+impl ReadRequest {
+    #[must_use]
+    pub fn batch_sizer(&self, schema: &Schema) -> AdaptiveBatchSizer {
+        AdaptiveBatchSizer::new(schema, self.batch_target)
+    }
 }
 
 #[cfg(test)]
