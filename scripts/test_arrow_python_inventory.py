@@ -1,7 +1,11 @@
 """Generated exposure must keep aliases classified and reject new implementations."""
 import functools
+import json
+from pathlib import Path
+import tempfile
 from types import ModuleType
 import unittest
+from unittest.mock import patch
 
 from scripts import arrow_python_api as gate
 
@@ -10,6 +14,22 @@ ENTRY = {'classificazione': 'ingresso guardato', 'motivazione': 'Reviewed test b
 
 
 class GeneratedExposure(unittest.TestCase):
+    def test_rigenerazione_rifiuta_novita_non_revisionate_senza_scrivere(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / gate.REGISTRY
+            path.parent.mkdir(parents=True)
+            original = dict(schema_version=2, definitions={}, auxiliary={'conservato': ENTRY})
+            path.write_text(json.dumps(original), encoding='utf-8')
+            with patch.object(gate, 'static_inventory', return_value={'nuovo'}):
+                with self.assertRaisesRegex(ValueError, 'Decisione Python mancante'):
+                    gate.update(root, [], {})
+                self.assertEqual(json.loads(path.read_text()), original)
+                gate.update(root, [], {'nuovo': ENTRY})
+                updated = json.loads(path.read_text())
+                self.assertEqual(updated['definitions'], {'nuovo': ENTRY})
+                self.assertEqual(updated['auxiliary'], original['auxiliary'])
+
     def setUp(self):
         self.source = ModuleType('plenora_io._client')
         exec('class Client:\n    def write(self, data): return data\n'

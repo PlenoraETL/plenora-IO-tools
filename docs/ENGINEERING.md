@@ -395,8 +395,14 @@ raggiungono `error.details` sul wire. I dettagli delle perdite usano indici stru
 ### CI locale prima della consegna (sviluppatori e agenti)
 
 Prima di consegnare una modifica si esegue
-`python scripts/ci_locale.py --esegui --profilo pr` e si allega la ricevuta
-`target/ci-locale/<corsa>/ricevuta.json`, insieme ai log pertinenti.
+`python scripts/qualifica.py --rigenera`, poi `--solo-verifica`, e si allega
+il verbale `target/qualifica/<corsa>/verbale.json` con i log pertinenti.
+I gate non eseguiti sono `da CI/VM`, con comando e motivazione; il tetto non
+viene modificato. La CI usa lo stesso comando diviso nei gruppi statici,
+Rust e SDK. La procedura di rilascio e' in [RELEASE.md](RELEASE.md).
+
+`ci_locale.py --esegui --profilo pr` resta il lettore generico del piano
+Actions, con ricevuta `target/ci-locale/<corsa>/ricevuta.json`.
 **Dichiarare verde solo ciò che la ricevuta dice PASS.** FAIL, NON ESEGUITO e
 SALTATO hanno motivazioni distinte e non attestano la parità con la CI.
 
@@ -406,8 +412,7 @@ le chiamate riusabili locali e le action composite. Conserva filtri PR,
 condizioni, ambiente, shell, directory, servizi e dichiarazioni delle
 toolchain. I filtri dei percorsi sono conservati ma non riducono la verifica
 locale: senza il contesto della PR si considera l'intero piano.
-Il job esistente che invoca `check_prove_fonte_unica.py --run` resta un passo
-unico; la discovery di quell'orchestratore comprende `scripts/test_ci_locale.py`.
+Il gruppo statico di `qualifica.py` invoca `check_prove_fonte_unica.py --run`; la discovery di quell'orchestratore comprende `scripts/test_ci_locale.py`.
 
 `--job windows` (ripetibile, oppure identificatore completo dal piano) limita
 l'esecuzione, conservando gli altri passi nella ricevuta come NON ESEGUITI.

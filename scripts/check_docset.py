@@ -573,6 +573,9 @@ def product_blocks(binary):
     suffix = ".exe" if sys.platform == "win32" else ""
     tables = run(binary.parent / "examples" / ("doc_tables" + suffix))
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    if not any(line.startswith('## ' + version + ' - ') for line in
+               (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8').splitlines()):
+        raise ValueError('CHANGELOG senza voce per la versione del workspace: ' + version)
     actual = run(binary, "--version")
     if actual["result"]["component_version"] != version:
         raise ValueError("binario non allineato a Cargo.toml: ricostruire prima del docset")
@@ -607,16 +610,17 @@ def product_blocks(binary):
     contracts.append(("errori", error_contract[1]))
     blocks["buste"] = _table(["Comando", "Contratto", "Protocollo"], [[cmd, contract, actual["protocol_version"]] for cmd, contract in contracts])
     cli = (ROOT / "crates/plenora-io-tools/src/cli.rs").read_text(encoding="utf-8")
-    whitelist = cli.split('let allowed = match flag.as_str() {', 1)[1].split('_ => false', 1)[0]
-    flags = {cmd: [] for cmd in ("inspect", "layers", "read", "write", "convert")}
-    for arm in re.finditer(r'((?:"--[\w-]+"\s*\|?\s*)+)\s*=>\s*(.*?),\n', whitelist):
+    whitelist = cli.split('match flag.as_str() {', 1)[1].split('_ => false', 1)[0]
+    flags = {cmd: [] for cmd in ("inspect", "layers", "read", "write", "convert", "archive-list")}
+    for arm in re.finditer(r'((?:"--[\w-]+"\s*\|?\s*)+)\s*=>\s*(.*?)(?:,\n|}\n)', whitelist, re.S):
         names = re.findall(r'"(--[\w-]+)"', arm[1])
-        expression = arm[2]
+        expression = arm[2].strip().strip('{').strip()
         for cmd in flags:
             # `command != "x"`: tutti i comandi documentati tranne `x`.
             escluso = re.fullmatch(r'command != "([\w-]+)"', expression)
             if expression == "true" or f'"{cmd}"' in expression or (escluso and escluso[1] != cmd):
                 flags[cmd].extend(names)
+    flags['recognize'] = ['--format']
     declared_flags = set(re.search(r'const OPZIONI_AMMESSE: &str = "([^"]+)"', source)[1].split(", "))
     if set(flag for names in flags.values() for flag in names) != declared_flags:
         raise ValueError("flag del parser non interamente documentati")

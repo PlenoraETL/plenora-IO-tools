@@ -2433,3 +2433,15 @@ fn limit_does_not_validate_geometry_past_n_in_same_ipc_batch() {
     assert_eq!(summary["rows_read"], 1);
     assert_eq!(summary["truncated"], true);
 }
+
+#[test]
+fn codifica_dbf_indecidibile_conserva_il_codice_di_filo_specifico() {
+    use plenora_io_model::error_table::Situation;
+    let (exit, envelope) = map_err(Situation::DbfEncodingUndecidable.error());
+    assert_eq!(exit, 3);
+    assert_eq!(envelope["error"]["code"], "DBF_ENCODING_REQUIRED");
+    assert_eq!(
+        map_err(Situation::InvalidContent.error()).1["error"]["code"],
+        "FORMAT_ERROR"
+    );
+}

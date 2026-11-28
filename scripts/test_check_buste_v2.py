@@ -272,14 +272,15 @@ class SondeDelManifesto(unittest.TestCase):
     def test_ogni_busta_ha_una_struttura(self) -> None:
         """Il conteggio e' la difesa: una busta si aggiunge per decisione.
 
-        Nove: le **sei** operazioni del catalogo, l'errore, `--version` e
+        Dieci con `recognize`: le **sei** operazioni del catalogo, l'errore, `--version` e
         `capabilities`. Erano otto finche' `io.write` non esisteva; la nona e'
         nata con B10, e questa sonda e' diventata rossa come doveva -- e' il suo
         mestiere, non un fastidio. Una busta che comparisse senza che nessuno lo
         decida sarebbe una superficie pubblica non censita.
         """
         nomi = [nome for nome, _ in self.strutture()]
-        self.assertEqual(len(nomi), 9, nomi)
+        self.assertEqual(set(nomi), {'capabilities', 'catalog', 'convert', 'error',
+                                    'inspect', 'layers', 'read', 'version', 'write', 'recognize'})
         self.assertIn("capabilities", nomi)
         self.assertIn("write", nomi)
 

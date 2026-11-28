@@ -622,6 +622,12 @@
           ],
           "sempre": true
         },
+        ".result.drivers[].geometry_cardinality": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
         ".result.drivers[].hostile_input_hardened": {
           "tipi": [
             "boolean"
@@ -698,6 +704,12 @@
           "tipi": [
             "null",
             "string"
+          ],
+          "sempre": true
+        },
+        ".result.drivers[].requires_declared_geometry_types": {
+          "tipi": [
+            "boolean"
           ],
           "sempre": true
         },
@@ -962,18 +974,6 @@
             "string"
           ],
           "sempre": true
-        },
-        ".result.drivers[].requires_declared_geometry_types": {
-          "tipi": [
-            "boolean"
-          ],
-          "sempre": true
-        },
-        ".result.drivers[].geometry_cardinality": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
         }
       },
       "required_result_fields": [
@@ -1123,6 +1123,12 @@
           ],
           "sempre": false
         },
+        ".result.conversion_fidelity.reasons[].type_class": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false
+        },
         ".result.conversion_fidelity.troncato": {
           "tipi": [
             "boolean"
@@ -1243,6 +1249,18 @@
           ],
           "sempre": true
         },
+        ".result.read_fidelity.reasons[].field_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
+        ".result.read_fidelity.reasons[].layer_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
         ".result.read_fidelity.troncato": {
           "tipi": [
             "boolean"
@@ -1261,9 +1279,57 @@
           ],
           "sempre": true
         },
+        ".result.read_loss.counts[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": false
+        },
+        ".result.read_loss.counts[].categoria": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.counts[].conteggio": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
         ".result.read_loss.esempi": {
           "tipi": [
             "array"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.esempi[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": false
+        },
+        ".result.read_loss.esempi[].category": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.esempi[].context": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.esempi[].field_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
+        ".result.read_loss.esempi[].layer_index": {
+          "tipi": [
+            "integer"
           ],
           "sempre": true
         },
@@ -1306,6 +1372,69 @@
         ".result.read_loss.omesse_esatte": {
           "tipi": [
             "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": false
+        },
+        ".result.read_loss.property_changes[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect.field_id": {
+          "tipi": [
+            "integer",
+            "null"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect.field_index": {
+          "tipi": [
+            "integer",
+            "null"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect.key_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect.property": {
+          "tipi": [
+            "null",
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].effect.rule": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].layer_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.read_loss.property_changes[].phase": {
+          "tipi": [
+            "string"
           ],
           "sempre": true
         },
@@ -1408,6 +1537,12 @@
         ".result.write_fidelity.reasons[].layer_index": {
           "tipi": [
             "integer"
+          ],
+          "sempre": false
+        },
+        ".result.write_fidelity.reasons[].type_class": {
+          "tipi": [
+            "string"
           ],
           "sempre": false
         },
@@ -1531,81 +1666,6 @@
           ],
           "sempre": true
         },
-        ".result.write_loss.troncato": {
-          "tipi": [
-            "boolean"
-          ],
-          "sempre": true
-        },
-        ".status": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes": {
-          "tipi": [
-            "array"
-          ],
-          "sempre": false
-        },
-        ".result.read_loss.property_changes[]": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].phase": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect.field_index": {
-          "tipi": [
-            "integer",
-            "null"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect.field_id": {
-          "tipi": [
-            "integer",
-            "null"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect.key_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect.property": {
-          "tipi": [
-            "null",
-            "string"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.property_changes[].effect.rule": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.write_loss.property_changes": {
           "tipi": [
             "array"
@@ -1618,32 +1678,20 @@
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.write_loss.property_changes[].phase": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.write_loss.property_changes[].effect": {
           "tipi": [
             "object"
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].effect.field_index": {
+        ".result.write_loss.property_changes[].effect.field_id": {
           "tipi": [
             "integer",
             "null"
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].effect.field_id": {
+        ".result.write_loss.property_changes[].effect.field_index": {
           "tipi": [
             "integer",
             "null"
@@ -1669,77 +1717,29 @@
           ],
           "sempre": true
         },
-        ".result.read_loss.counts[]": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": false
-        },
-        ".result.read_loss.counts[].categoria": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.counts[].conteggio": {
+        ".result.write_loss.property_changes[].layer_index": {
           "tipi": [
             "integer"
           ],
           "sempre": true
         },
-        ".result.read_loss.esempi[]": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": false
-        },
-        ".result.read_loss.esempi[].category": {
+        ".result.write_loss.property_changes[].phase": {
           "tipi": [
             "string"
           ],
           "sempre": true
         },
-        ".result.read_loss.esempi[].context": {
+        ".result.write_loss.troncato": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".status": {
           "tipi": [
             "string"
           ],
           "sempre": true
-        },
-        ".result.read_loss.esempi[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.read_loss.esempi[].field_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.conversion_fidelity.reasons[].type_class": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": false
-        },
-        ".result.read_fidelity.reasons[].field_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.read_fidelity.reasons[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.write_fidelity.reasons[].type_class": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": false
         }
       },
       "required_result_fields": [
@@ -1837,6 +1837,12 @@
         ".error.details": {
           "tipi": [
             "object"
+          ],
+          "sempre": false
+        },
+        ".error.details.capability_reason": {
+          "tipi": [
+            "string"
           ],
           "sempre": false
         },
@@ -1983,12 +1989,6 @@
             "string"
           ],
           "sempre": true
-        },
-        ".error.details.capability_reason": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": false
         }
       },
       "stato": "contratto separato, riutilizzato dal v2 senza modifiche",
@@ -2599,13 +2599,25 @@
           "tipi": [
             "object"
           ],
-          "sempre": true
+          "sempre": false
         },
         ".result.layers[].fields[].geometry": {
           "tipi": [
             "boolean"
           ],
           "sempre": true
+        },
+        ".result.layers[].fields[].metadata": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].fields[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false
         },
         ".result.layers[].fields[].name": {
           "tipi": [
@@ -2701,13 +2713,80 @@
           ],
           "sempre": true
         },
+        ".result.layers[].metadata": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false
+        },
         ".result.layers[].name": {
           "tipi": [
             "string"
           ],
           "sempre": true
         },
-        ".status": {
+        ".result.layers[].proposals": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].proposals.crs": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].proposals.dbf_encoding": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].proposals.dbf_encoding[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": false
+        },
+        ".result.layers[].proposals.dbf_encoding[].encoding": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].proposals.dbf_encoding[].reason": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].proposals.geometry": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].row_estimate": {
+          "tipi": [
+            "null",
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].row_estimate.rows": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.layers[].row_estimate.source": {
           "tipi": [
             "string"
           ],
@@ -2753,7 +2832,7 @@
           "tipi": [
             "object"
           ],
-          "sempre": true
+          "sempre": false
         },
         ".result.layers[].status.error.error.details.capability_reason": {
           "tipi": [
@@ -2815,33 +2894,11 @@
           ],
           "sempre": false
         },
-        ".result.layers[].metadata": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true,
-          "descrizione": "Metadati Arrow di schema, inclusi domini e sottotipi validati."
-        },
-        ".result.layers[].metadata{}": {
+        ".status": {
           "tipi": [
             "string"
           ],
-          "sempre": true,
-          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di schema, inclusi domini e sottotipi validati."
-        },
-        ".result.layers[].fields[].metadata": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true,
-          "descrizione": "Metadati Arrow di campo, inclusi alias e dominio."
-        },
-        ".result.layers[].fields[].metadata{}": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": false,
-          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di campo, inclusi alias e dominio."
+          "sempre": true
         }
       },
       "required_result_fields": [
@@ -3020,12 +3077,6 @@
           ],
           "sempre": true
         },
-        ".status": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.layers[].status": {
           "tipi": [
             "object"
@@ -3127,6 +3178,12 @@
             "string"
           ],
           "sempre": false
+        },
+        ".status": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
         }
       },
       "required_result_fields": [
@@ -3293,6 +3350,18 @@
           ],
           "sempre": true
         },
+        ".result.fidelity.reasons[].field_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
+        ".result.fidelity.reasons[].layer_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
         ".result.fidelity.troncato": {
           "tipi": [
             "boolean"
@@ -3328,6 +3397,18 @@
             "boolean"
           ],
           "sempre": true
+        },
+        ".result.layer.fields[].metadata": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layer.fields[].metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false
         },
         ".result.layer.fields[].name": {
           "tipi": [
@@ -3423,6 +3504,18 @@
           ],
           "sempre": true
         },
+        ".result.layer.metadata": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.layer.metadata{}": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
         ".result.layer.name": {
           "tipi": [
             "string"
@@ -3441,9 +3534,57 @@
           ],
           "sempre": true
         },
+        ".result.loss.counts[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": false
+        },
+        ".result.loss.counts[].categoria": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.loss.counts[].conteggio": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
         ".result.loss.esempi": {
           "tipi": [
             "array"
+          ],
+          "sempre": true
+        },
+        ".result.loss.esempi[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": false
+        },
+        ".result.loss.esempi[].category": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.loss.esempi[].context": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.loss.esempi[].field_index": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": false
+        },
+        ".result.loss.esempi[].layer_index": {
+          "tipi": [
+            "integer"
           ],
           "sempre": true
         },
@@ -3489,30 +3630,6 @@
           ],
           "sempre": true
         },
-        ".result.loss.troncato": {
-          "tipi": [
-            "boolean"
-          ],
-          "sempre": true
-        },
-        ".result.rows_read": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.truncated": {
-          "tipi": [
-            "boolean"
-          ],
-          "sempre": true
-        },
-        ".status": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.loss.property_changes": {
           "tipi": [
             "array"
@@ -3525,32 +3642,20 @@
           ],
           "sempre": true
         },
-        ".result.loss.property_changes[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.loss.property_changes[].phase": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.loss.property_changes[].effect": {
           "tipi": [
             "object"
           ],
           "sempre": true
         },
-        ".result.loss.property_changes[].effect.field_index": {
+        ".result.loss.property_changes[].effect.field_id": {
           "tipi": [
             "integer",
             "null"
           ],
           "sempre": true
         },
-        ".result.loss.property_changes[].effect.field_id": {
+        ".result.loss.property_changes[].effect.field_index": {
           "tipi": [
             "integer",
             "null"
@@ -3576,93 +3681,41 @@
           ],
           "sempre": true
         },
-        ".result.loss.counts[]": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": false
-        },
-        ".result.loss.counts[].categoria": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
-        ".result.loss.counts[].conteggio": {
+        ".result.loss.property_changes[].layer_index": {
           "tipi": [
             "integer"
           ],
           "sempre": true
         },
-        ".result.loss.esempi[]": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": false
-        },
-        ".result.loss.esempi[].category": {
+        ".result.loss.property_changes[].phase": {
           "tipi": [
             "string"
           ],
           "sempre": true
         },
-        ".result.loss.esempi[].context": {
+        ".result.loss.troncato": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.rows_read": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.truncated": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".status": {
           "tipi": [
             "string"
           ],
           "sempre": true
-        },
-        ".result.loss.esempi[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.loss.esempi[].field_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.fidelity.reasons[].field_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.fidelity.reasons[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": false
-        },
-        ".result.layer.metadata": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true,
-          "descrizione": "Metadati Arrow di schema, inclusi domini e sottotipi validati."
-        },
-        ".result.layer.metadata{}": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true,
-          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di schema, inclusi domini e sottotipi validati."
-        },
-        ".result.layer.fields[].metadata": {
-          "tipi": [
-            "object"
-          ],
-          "sempre": true,
-          "descrizione": "Metadati Arrow di campo, inclusi alias e dominio."
-        },
-        ".result.layer.fields[].metadata{}": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": false,
-          "descrizione": "Mappa aperta: le chiavi sono il vocabolario dei metadati Arrow (`plenora.*`, `gpkg.*`, `ARROW:extension:name`, alias e domini), governato dai registri degli ingressi Arrow e dagli schemi, non dal wire; i valori sono stringhe. Metadati Arrow di campo, inclusi alias e dominio."
         }
       },
       "semantica": {
@@ -3922,6 +3975,12 @@
         ".result.fidelity.reasons[].layer_index": {
           "tipi": [
             "integer"
+          ],
+          "sempre": false
+        },
+        ".result.fidelity.reasons[].type_class": {
+          "tipi": [
+            "string"
           ],
           "sempre": false
         },
@@ -4207,6 +4266,12 @@
           ],
           "sempre": false
         },
+        ".result.write_fidelity.reasons[].type_class": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": false
+        },
         ".result.write_fidelity.troncato": {
           "tipi": [
             "boolean"
@@ -4327,18 +4392,6 @@
           ],
           "sempre": true
         },
-        ".result.write_loss.troncato": {
-          "tipi": [
-            "boolean"
-          ],
-          "sempre": true
-        },
-        ".status": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.write_loss.property_changes": {
           "tipi": [
             "array"
@@ -4351,32 +4404,20 @@
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].layer_index": {
-          "tipi": [
-            "integer"
-          ],
-          "sempre": true
-        },
-        ".result.write_loss.property_changes[].phase": {
-          "tipi": [
-            "string"
-          ],
-          "sempre": true
-        },
         ".result.write_loss.property_changes[].effect": {
           "tipi": [
             "object"
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].effect.field_index": {
+        ".result.write_loss.property_changes[].effect.field_id": {
           "tipi": [
             "integer",
             "null"
           ],
           "sempre": true
         },
-        ".result.write_loss.property_changes[].effect.field_id": {
+        ".result.write_loss.property_changes[].effect.field_index": {
           "tipi": [
             "integer",
             "null"
@@ -4402,17 +4443,968 @@
           ],
           "sempre": true
         },
-        ".result.fidelity.reasons[].type_class": {
+        ".result.write_loss.property_changes[].layer_index": {
           "tipi": [
-            "string"
+            "integer"
           ],
-          "sempre": false
+          "sempre": true
         },
-        ".result.write_fidelity.reasons[].type_class": {
+        ".result.write_loss.property_changes[].phase": {
           "tipi": [
             "string"
           ],
-          "sempre": false
+          "sempre": true
+        },
+        ".result.write_loss.troncato": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".status": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        }
+      }
+    },
+    "recognize": {
+      "contract": "plenora-io-recognize-v1",
+      "required_top_level": [
+        "status",
+        "protocol_version",
+        "component",
+        "component_version",
+        "contract",
+        "command",
+        "result"
+      ],
+      "descrizione": "Riconoscimento locale da prefisso (massimo 128 KiB) e nome; content e name sono indipendenti, nessun driver viene aperto.",
+      "struttura": {
+        ".command": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".component": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".component_version": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".contract": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".protocol_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content": {
+          "tipi": [
+            "null",
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.buffering": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.crs_handling": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.descriptor_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.direction": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.driver_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.effective_delivery": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.fidelity_class": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].default": {
+          "tipi": [
+            "null",
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].description": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].key": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].phase": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value": {
+          "tipi": [
+            "object",
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value.enum": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value.enum[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value.integer": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value.integer.max": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.format_options[].value.integer.min": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.hostile_input_hardened": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.id": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.multi_file": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.multi_layer": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.native_read_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.predicate_pruning_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.projection_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.read_determinism": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.read_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.reader_concurrency": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.recognised_suffixes": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.recognised_suffixes[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.runtime": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.semantic_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.spatial_pruning_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.spec_version_supported": {
+          "tipi": [
+            "null"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.allowed_types": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.allowed_types[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.attributes": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.crs": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.crs_representations": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.crs_representations.crs_definition": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.crs_representations.crs_id": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.crs_representations.srid": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.case_sensitive": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.encoding": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.max_bytes": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.max_chars": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.normalization": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.field_names.reserved_names": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.dimensions": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.dimensions[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.encodings": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.encodings[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.geometry_types": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.geometry_types[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.mixed_types": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.spatial_semantics": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.spatial_semantics[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.geometry.supported": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.multi_layer": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.nullability": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.sink_path": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.sink_path.kind": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.sink_path.reason": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.sink_path.suffixes": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.sink_path.suffixes[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_capabilities.type_coercion": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_determinism": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.content.write_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name": {
+          "tipi": [
+            "null",
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.buffering": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.crs_handling": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.descriptor_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.direction": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.driver_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.effective_delivery": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.fidelity_class": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[]": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].default": {
+          "tipi": [
+            "null",
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].description": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].key": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].phase": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value": {
+          "tipi": [
+            "object",
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value.enum": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value.enum[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value.integer": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value.integer.max": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.format_options[].value.integer.min": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.hostile_input_hardened": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.id": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.multi_file": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.multi_layer": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.native_read_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.predicate_pruning_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.projection_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.read_determinism": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.read_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.reader_concurrency": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.recognised_suffixes": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.recognised_suffixes[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.runtime": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.semantic_version": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.spatial_pruning_support": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.spec_version_supported": {
+          "tipi": [
+            "null"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.allowed_types": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.allowed_types[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.attributes": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.crs": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.crs_representations": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.crs_representations.crs_definition": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.crs_representations.crs_id": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.crs_representations.srid": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.case_sensitive": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.encoding": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.max_bytes": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.max_chars": {
+          "tipi": [
+            "integer"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.normalization": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.field_names.reserved_names": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.dimensions": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.dimensions[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.encodings": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.encodings[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.geometry_types": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.geometry_types[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.mixed_types": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.spatial_semantics": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.spatial_semantics[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.geometry.supported": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.multi_layer": {
+          "tipi": [
+            "boolean"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.nullability": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.sink_path": {
+          "tipi": [
+            "object"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.sink_path.kind": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.sink_path.reason": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.sink_path.suffixes": {
+          "tipi": [
+            "array"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.sink_path.suffixes[]": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_capabilities.type_coercion": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_determinism": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".result.name.write_mode": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
+        },
+        ".status": {
+          "tipi": [
+            "string"
+          ],
+          "sempre": true
         }
       }
     }

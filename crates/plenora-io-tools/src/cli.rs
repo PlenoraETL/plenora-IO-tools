@@ -377,7 +377,8 @@ pub fn validate_command(command: &str, cli: &Cli) -> Result<(), (i32, Value)> {
                 "--from" => command == "convert",
                 "--to" => matches!(command, "convert" | "write"),
                 "--layer" => matches!(command, "read" | "convert" | "write"),
-                "--limit" | "--output" => command == "read",
+                "--limit" => matches!(command, "read" | "inspect"),
+                "--output" => command == "read",
                 "--durable" | "--out-opt" => matches!(command, "read" | "convert" | "write"),
                 _ => false,
             }

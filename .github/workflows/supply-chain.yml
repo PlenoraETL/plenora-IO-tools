@@ -17,19 +17,24 @@ name: supply-chain
 on:
   push:
     branches:
-      - "**"
+      - "main"
   pull_request:
   schedule:
     # Lunedi' 05:17 UTC. Minuto non tondo: gli orari tondi sono i piu'
     # congestionati su Actions e le corse schedulate vengono rimandate.
     - cron: "17 5 * * 1"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: supply-chain-${{ github.ref }}
+  group: supply-chain-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
+        with:
+          ref: ${{ inputs.candidate_sha || github.sha }}
       # Versione esatta, la stessa di `scripts/toolchain-pins.env`
       # (`check_toolchain_pins.py` le confronta): le regole cambiano fra
       # versioni dello strumento.

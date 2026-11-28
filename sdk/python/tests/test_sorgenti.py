@@ -86,7 +86,7 @@ class GliArgomenti(unittest.TestCase):
 
     def test_elenca_archivio_e_un_comando_locale(self) -> None:
         self.assertNotIn("elenca_archivio", OPERAZIONI)
-        self.assertEqual(SUPERFICI_LOCALI, {"elenca_archivio": "archive-list"})
+        self.assertEqual(SUPERFICI_LOCALI, {"elenca_archivio": "archive-list", "riconosci": "recognize"})
         self.assertTrue(inspect.iscoroutinefunction(AsyncClient.elenca_archivio))
 
 

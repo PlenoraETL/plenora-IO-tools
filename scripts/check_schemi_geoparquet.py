@@ -302,7 +302,7 @@ def elenchi_coincidono(documenti: dict[str, dict]) -> list[str]:
 DICHIARATA = re.compile(
     r"// `spec_version_supported`:(?:[^\n]*\n\s*//[^\n]*)*\n\s*Some\(\s*\"([^\"]+)\"\s*\)"
 )
-DESCRITTORE = ROOT / "crates" / "driver-geoparquet" / "src" / "lib.rs"
+DESCRITTORE = ROOT / "crates/plenora-io-core/src/registry/geoparquet.rs"
 
 
 def versione_dichiarata() -> str | None:

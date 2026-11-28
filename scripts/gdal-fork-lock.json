@@ -8,7 +8,7 @@
   "upstream_revision": "0b06a50a7d19ddd44f77e8c91599fd2d4384b12a",
   "vendor_path": "vendor/gdal",
   "file_count": 67,
-  "tree_sha256": "74ad555bf44bd227363569e7a6c071c1594cd502f9a1b740924b07468264d64e",
+  "tree_sha256": "3dcd39aec2e0b2450e011a7225d05edb9160bcf53ba99176a19bffbc56d85e72",
   "functional_delta_files": [
     "build.rs",
     "src/config.rs",

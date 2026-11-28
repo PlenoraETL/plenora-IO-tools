@@ -254,7 +254,7 @@ def risolvi(
         return [valori[e]]
     # Anche con argomenti: `representation.categoria(state)` sceglie fra sei
     # costanti, e pretendere le parentesi vuote la faceva sembrare dinamica.
-    chiamata = re.fullmatch(r"\w+\.(\w+)\([^)]*\)", e)
+    chiamata = re.fullmatch(r"\w+(?:::\w+)*\.(\w+)\([^)]*\)", e)
     if chiamata and chiamata.group(1) in metodi:
         return [valori[c] for c in metodi[chiamata.group(1)] if c in valori]
     if e in locali:

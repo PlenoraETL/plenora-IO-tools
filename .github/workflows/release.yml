@@ -1,0 +1,83 @@
+name: Rilascio dal tag
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rilascio-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  congelamento:
+    runs-on: ubuntu-latest
+    outputs:
+      revisione: ${{ steps.freeze.outputs.revisione }}
+      versione: ${{ steps.freeze.outputs.versione }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - name: Congela identita e albero del tag
+        id: freeze
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python scripts/congela_tag.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: congelamento
+          path: target/congelamento.json
+          if-no-files-found: error
+
+  qualifica:
+    needs: congelamento
+    uses: ./.github/workflows/release-qualification.yml
+    with:
+      expected_revision: ${{ needs.congelamento.outputs.revisione }}
+
+  costruzione:
+    needs: [congelamento, qualifica]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/distribuzione.yml
+    with:
+      revisione: ${{ needs.congelamento.outputs.revisione }}
+      versione: ${{ needs.congelamento.outputs.versione }}
+      canale: candidate
+
+  pubblicazione:
+    needs: [congelamento, qualifica, costruzione]
+    if: ${{ needs.qualifica.result == 'success' && needs.costruzione.result == 'success' }}
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.congelamento.outputs.revisione }}
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: deliverable-*
+          path: deliverable
+          merge-multiple: true
+      - name: Byte congelati, bozza verificata, pubblicazione, rilettura
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_REVISION: ${{ needs.congelamento.outputs.revisione }}
+        run: python scripts/pubblica_release.py --directory deliverable --pubblica

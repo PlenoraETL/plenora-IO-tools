@@ -1,6 +1,14 @@
 name: Release checkout qualification
 
 on:
+  workflow_call:
+    inputs:
+      expected_revision:
+        type: string
+        required: true
+      distribution_run_id:
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       expected_revision:
@@ -11,10 +19,9 @@ on:
         description: "Run di Distribuzione con i byte congelati, se il manifesto non e' nella release/draft"
         required: false
         type: string
-# Niente trigger sul push dei tag: il commit del tag e' la candidate congelata
-# e non contiene ancora le registrazioni di qualifica che vengono dopo il
-# congelamento, quindi quella corsa falliva per costruzione (7.0.0-9.0.0).
-# La qualifica valida e' questo dispatch con la revisione esatta.
+# Dal tag chiama release.yml: qualifica, costruzione e pubblicazione hanno
+# dipendenze esplicite nello stesso run. Il dispatch resta una verifica autonoma.
+# Registrazioni mancanti restano bloccanti: nessuna promozione di evidenze storiche.
 
 permissions:
   contents: read
@@ -23,10 +30,16 @@ permissions:
 jobs:
   functional-gates:
     uses: ./.github/workflows/ci.yml
+    with:
+      candidate_sha: ${{ inputs.expected_revision }}
+
+  supply-chain:
+    uses: ./.github/workflows/supply-chain.yml
+    with:
+      candidate_sha: ${{ inputs.expected_revision }}
 
   qualify-current-checkout:
-    needs: functional-gates
-    if: ${{ !cancelled() }}
+    needs: [functional-gates, supply-chain]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24

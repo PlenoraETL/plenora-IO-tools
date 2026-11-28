@@ -359,6 +359,16 @@ fn map_err(e: plenora_io_model::PlenoraIoError) -> (i32, Value) {
         (ErrorCategory::Timeout, IoErrorCode::Cancelled) => "DEADLINE_EXCEEDED",
         _ => code,
     };
+    let encoding = plenora_io_model::error_table::Situation::DbfEncodingUndecidable.rule();
+    let code = if e.code == encoding.code
+        && e.category == encoding.category
+        && e.phase == encoding.phase
+        && e.message == encoding.message
+    {
+        encoding.wire_code
+    } else {
+        code
+    };
     let document = err_doc(code, &e);
     // La diagnostica interna non conforme e' sostituita da un errore
     // `internal`, e il suo codice d'uscita segue quella categoria come ogni

@@ -109,6 +109,16 @@ def verifica(attesi: dict[str, int], totale_atteso: int) -> list[str]:
 
 
 def main() -> int:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--aggiorna', action='store_true')
+    args = parser.parse_args()
+    if args.aggiorna:
+        for crate, voce in _registro['per_crate'].items():
+            voce['conteggio'] = conta(crate)
+        _registro['totale'] = sum(v['conteggio'] for v in _registro['per_crate'].values())
+        REGISTRO.write_text(json.dumps(_registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+        return 0
     errori = verifica(ATTESI, TOTALE_ATTESO)
     for messaggio in errori:
         print(messaggio, file=sys.stderr)

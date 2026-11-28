@@ -91,10 +91,15 @@ class CiLocaleTests(unittest.TestCase):
         runs = [s["run"] for j in plan["jobs"] for s in ci.flatten(j["steps"])]
         # Sentinelle: il comando del gate compare in un passo, anche avvolto
         # da un registratore di ricevute (scripts/ci_receipt.py).
-        for gate in ("python scripts/check_prove_fonte_unica.py --run",
-                     "cargo fmt --all -- --check",
-                     "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"):
+        for gate in ("python scripts/qualifica.py --solo-verifica --gruppo statici",
+                     "python3 scripts/qualifica.py --solo-verifica --gruppo rust",
+                     "python3 scripts/qualifica.py --solo-verifica --gruppo sdk"):
             self.assertTrue(any(gate in (run or "") for run in runs), gate)
+        from scripts import qualifica
+        commands = [' '.join(g.get('argv', [])) for g in qualifica.piano()]
+        for gate in ('cargo fmt --all -- --check',
+                     'cargo clippy --workspace --all-targets --all-features --locked -- -D warnings'):
+            self.assertIn(gate, commands)
 
     def test_missing_new_job_or_step_fails_comparison(self):
         self.workflow([{"run": "print('old')", "shell": "python"}])

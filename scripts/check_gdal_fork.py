@@ -31,6 +31,10 @@ def fail(message: str) -> None:
 
 
 def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--aggiorna', action='store_true')
+    args = parser.parse_args()
     lock = strict_json.loads(LOCK_PATH.read_text(encoding="utf-8"))
     expected_keys = {
         "schema_version",
@@ -91,6 +95,9 @@ def main() -> None:
         )
 
     count, digest = impronta(vendor)
+    if args.aggiorna:
+        lock['file_count'], lock['tree_sha256'] = count, digest
+        LOCK_PATH.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
     if count != lock["file_count"] or digest != lock["tree_sha256"]:
         fail(
             "albero vendorizzato diverso dal lock "

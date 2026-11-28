@@ -27,7 +27,7 @@ def dependency_catalog(binary):
     """Rebuilt offline from Cargo's locked sources; no handwritten type list."""
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--offline', '--locked', '--format-version', '1',
-         '--manifest-path', str(ROOT / 'Cargo.toml')], text=True))
+         '--manifest-path', str(ROOT / 'Cargo.toml')], text=True, encoding='utf-8'))
     catalog = {}
     for package in metadata['packages']:
         name = package['name']
@@ -39,7 +39,7 @@ def dependency_catalog(binary):
         names = set()
         for start in range(0, len(files), 40):
             names.update(json.loads(subprocess.check_output(
-                [str(binary), '--catalog', *map(str, files[start:start+40])], text=True)))
+                [str(binary), '--catalog', *map(str, files[start:start+40])], text=True, encoding='utf-8')))
         assert names, ('catalogo Arrow vuoto', name)
         for target in package['targets']:
             if 'lib' in target['kind']:
@@ -59,7 +59,7 @@ def extract(root):
                         str(ROOT / 'scripts/arrow-api/Cargo.toml'), '--target-dir', str(target)],
                        env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     binary = target / 'debug' / ('arrow-api-inventory.exe' if os.name == 'nt' else 'arrow-api-inventory')
-    records = json.loads(subprocess.check_output([str(binary), str(root / 'crates')], text=True))
+    records = json.loads(subprocess.check_output([str(binary), str(root / 'crates')], text=True, encoding='utf-8'))
     records.append({'kind': 'catalog', 'items': dependency_catalog(binary)})
     # Cargo dependency renames are crate aliases in every module of that crate.
     manifests = {}
@@ -210,3 +210,53 @@ def check(root, records=None):
         assert entry['motivazione'].strip(), key
         assert entry['tipi'] == found[key], (key, 'tipi cambiati', found[key])
     return found
+
+
+def update(root, decisions):
+    """Rigenera dal parser syn, con decisioni esplicite per ogni identita nuova."""
+    records = extract(root)
+    found = inventory(records)
+    path = root / REGISTRY
+    registry = json.loads(path.read_text(encoding='utf-8'))
+    expected = {
+        'items': found,
+        'macro_items': {r['file'] + '::' + r['scope'] + '::' + hashlib.sha256(r['tokens'].encode()).hexdigest(): None
+                        for r in records if r['kind'] == 'opaque'},
+        'reexports': {r['file'] + '::' + r['scope'] + '::' + r['tokens']: None
+                      for r in records if r['kind'] == 'reexport'},
+    }
+    for section, entries in expected.items():
+        result = {}
+        for key, types in entries.items():
+            entry = decisions.get(section, {}).get(key, registry[section].get(key))
+            if entry is None or not entry.get('motivazione', '').strip():
+                raise ValueError('Decisione mancante: ' + key)
+            if section != 'reexports' and entry.get('classificazione') not in CLASSES:
+                raise ValueError('Classificazione non valida: ' + key)
+            result[key] = dict(entry)
+            if section == 'items':
+                if key in registry[section] and registry[section][key]['tipi'] != types and key not in decisions.get(section, {}):
+                    raise ValueError('Tipi cambiati senza revisione: ' + key)
+                result[key]['tipi'] = types
+        registry[section] = result
+    path.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    check(root, records)
+    try:
+        from .arrow_python_api import update as update_python
+    except ImportError:
+        from arrow_python_api import update as update_python
+    update_python(root, records, decisions.get('python_definitions', {}))
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--aggiorna', action='store_true')
+    parser.add_argument('--decisioni', type=Path)
+    args = parser.parse_args()
+    if args.aggiorna:
+        if not args.decisioni:
+            parser.error('--aggiorna richiede --decisioni: nessuna classificazione automatica')
+        update(ROOT, json.loads(args.decisioni.read_text(encoding='utf-8')))
+    else:
+        check(ROOT)

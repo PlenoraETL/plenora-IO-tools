@@ -281,9 +281,12 @@ diverso da «assente»:
 | csv | wkt_column | read | text | assente | colonna che contiene la geometria in WKT |
 | csv | x_column | read | text | assente | colonna dell'ascissa, da usare insieme a y_column |
 | csv | y_column | read | text | assente | colonna dell'ordinata, da usare insieme a x_column |
+| filegdb | curve | read | {"enum":["conserva","linearizza","rifiuta"]} | conserva | trattamento delle curve native |
+| filegdb | curve.passo_gradi | read | positive_real | 4.0 | passo angolare della linearizzazione in gradi |
 | geoparquet | compression | write | {"enum":["brotli","gzip","lz4","none","snappy","uncompressed","zstd"]} | snappy | codec di compressione delle pagine |
 | ipc | serialization | write | {"enum":["file","stream"]} | file | serializzazione IPC: contenitore `file` con footer, o flusso `stream` |
 | shp | publish_mode | write | {"enum":["shapefile_directory_dataset","loose_shapefile_set"]} | assente | forma di pubblicazione; .shp.d si deduce, .shp va accettata |
+| shp | encoding | read | {"enum":["utf-8","iso-8859-1","ascii","windows-1250","windows-1251","windows-1252","windows-1253","windows-1254","windows-1255","windows-1256","windows-1257","windows-1258"]} | assente | codifica del testo DBF scelta da chi legge; vince su .cpg e LDID |
 | shp | row_diagnostics.examples_limit | read | {"integer":{"max":64,"min":1}} | 64 | numero massimo di righe di esempio per diagnostica |
 | shp | row_diagnostics.key_field | read | text | assente | campo DBF usato come chiave nelle diagnostiche di riga |
 | shp | row_diagnostics.key_policy | read | {"enum":["emit","redact"]} | assente | chiave sempre redatta; emit alias di redact; richiede row_diagnostics.key_field |
@@ -813,6 +816,7 @@ La superficie con garanzia di compatibilità è **il JSON della CLI**. L'API Rus
 
 | Comando | Contratto | Protocollo |
 | --- | --- | --- |
+| recognize | plenora-io-recognize-v1 | 2 |
 | archive-list | plenora-io-archive-list-v1 | 2 |
 | catalog | plenora-io-catalog-v2 | 2 |
 | inspect | plenora-io-inspect-v1 | 2 |
@@ -1737,6 +1741,10 @@ Il profilo base non abilita `gdal-backend`; il profilo `gdal-backend` abilita il
 | NestedArchive | csv | tutti | zip dentro zip | unsupported | read | UNSUPPORTED | 3 | archivio annidato non supportato |
 | UnsupportedArchiveFeature | csv | tutti | metodo bzip2 | unsupported | read | UNSUPPORTED | 3 | ZIP cifrato o con metodo diverso da stored (0) e deflate (8) |
 | AmbiguousArchiveNames | csv | tutti | stesso nome con maiuscole diverse | data_mapping | read | FORMAT_ERROR | 3 | nomi dell'archivio che il filesystem confonde |
+| CrsRequired | csv | tutti | geometria senza CRS | crs | validate | CRS_REQUIRED | 3 | la sorgente non dichiara il CRS della geometria: fornire --assume-crs (io.inspect propone i candidati) |
+| CrsRequired | shp | tutti | geometria senza CRS | crs | validate | CRS_REQUIRED | 3 | la sorgente non dichiara il CRS della geometria: fornire --assume-crs (io.inspect propone i candidati) |
+| CrsRequired | xls | tutti | geometria senza CRS | crs | validate | CRS_REQUIRED | 3 | la sorgente non dichiara il CRS della geometria: fornire --assume-crs (io.inspect propone i candidati) |
+| DbfEncodingUndecidable | shp | tutti | codepage non supportata | data_mapping | read | DBF_ENCODING_REQUIRED | 3 | DBF: codepage sconosciuta o testo non decodificabile esattamente; indicare la codifica con l'opzione encoding (io.inspect propone le candidate) o nel .cpg |
 
 <!-- generato da codice/errori: fine -->
 
@@ -2614,3 +2622,20 @@ la famiglia e' distinta dal sottoinsieme fisico supportato dal singolo formato.
 I rifiuti di tipo indicano la famiglia e la fase `write`.
 Il gate delle buste esegue casi distinti per le posizioni delle perdite native e
 per le coercizioni di tipo; il manifesto viene confrontato con le forme osservate.
+
+
+### Novita di lettura e scoperta nella 10.1.0
+
+| Superficie | Comportamento e limite |
+|---|---|
+| `inspect` tollerante | SHP senza CRS e CSV/XLSX con geometria senza CRS conservano il layer con `status.readable: false` e `CRS_REQUIRED`. Il DBF indecidibile conserva un layer con schema vuoto e `DBF_ENCODING_REQUIRED`. `read` resta un rifiuto. |
+| `proposals` | Per layer, elenchi `crs`, `dbf_encoding`, `geometry`; suggerimenti motivati, mai applicati automaticamente. La proposta CRS SHP usa il bbox dell'header; la codifica esamina al massimo 10.000 record o il limite richiesto. |
+| `row_estimate` | Per layer: `null` se non disponibile, altrimenti valore e fonte. Una stima non e' una lettura completa e non garantisce la leggibilita. |
+| Righe stimate | SHP: scansione esatta o header DBF con limite; GeoPackage: conteggio da indice; GeoParquet: metadati del footer; FileGDB: conteggio rapido nativo quando disponibile. La fonte distingue `exact`, `header`, `metadata`, `index`. |
+| Opzione SHP `encoding` | `utf-8`, `iso-8859-1`, `ascii`, `windows-1250`..`windows-1258`; prevale su `.cpg` e LDID. Decodifica esatta: i byte non decodificabili restano errori. |
+| Curve FileGDB | `curve=conserva|linearizza|rifiuta`; `curve.passo_gradi` positivo e finito, default 4.0. La linearizzazione e' angolare e registra `native_curve_linearized`; sola lettura con GDAL. |
+| `recognize <percorso>` | Legge al massimo 128 KiB: `content` dai byte e `name` dal nome sono indipendenti. Non apre un driver e non attesta che il dataset sia leggibile. |
+
+Gli errori CRS diversi dall'assenza usano `CRS_INVALID`; per intercettare ogni
+problema CRS si usa la categoria `crs`. Fornire `--assume-crs` risolve soltanto
+l'assenza, non autorizza un conflitto con una dichiarazione esistente.

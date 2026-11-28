@@ -111,9 +111,24 @@ def scansiona() -> tuple[list[str], int, int]:
 
 
 def main() -> int:
+    import argparse
+    import json
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--aggiorna', action='store_true')
+    parser.add_argument('--ragione')
+    args = parser.parse_args()
     violazioni, superstiti, file_di_prove = scansiona()
     registro = strict_json.loads(REGISTRO.read_text(encoding="utf-8"))
     atteso = registro["attributi_su_singoli_elementi"]["quanti"]
+    if args.aggiorna:
+        if violazioni or not args.ragione:
+            parser.error('rigenerazione ammessa solo senza moduli inline e con --ragione')
+        if atteso != superstiti:
+            registro['attributi_su_singoli_elementi']['crescite'].append(
+                dict(da=atteso, a=superstiti, ragione=args.ragione))
+            registro['attributi_su_singoli_elementi']['quanti'] = superstiti
+            REGISTRO.write_text(json.dumps(registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+        return 0
 
     if superstiti != atteso:
         violazioni.append(

@@ -956,6 +956,8 @@ def main(argv: list[str] | None = None) -> int:
     argomenti.add_argument("--registra", type=Path, help="l'export JSON di llvm-cov")
     argomenti.add_argument("--lcov", type=Path, help="il report lcov della stessa misura")
     argomenti.add_argument("--input", type=int, default=0, help="quanti input ha rigiocato")
+    argomenti.add_argument('--aggiorna-rinvii', action='store_true',
+                           help='ricalcola solo le impronte attese dei rinvii esistenti, su clone LF; non aggiorna misure')
     argomenti.add_argument(
         "--qualifica",
         action="store_true",
@@ -965,6 +967,26 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     opzioni = argomenti.parse_args(argv)
+
+    if opzioni.aggiorna_rinvii:
+        if opzioni.qualifica or opzioni.registra:
+            argomenti.error('aggiornare un rinvio non qualifica e non registra una misura')
+        aggiornamenti = []
+        for nome in ([opzioni.bersaglio] if opzioni.bersaglio else sorted(BERSAGLI)):
+            target = BERSAGLI[nome]
+            registro = leggi_registro(target)
+            percorsi, errori = percorsi_del_perimetro(target, registro)
+            digest, problemi = impronta_del_perimetro(percorsi)
+            if errori or problemi:
+                raise SystemExit('\n'.join(errori + problemi))
+            for key in ('rimisurazione_dovuta', 'rimisurazione_asan_dovuta'):
+                if key in registro:
+                    registro[key]['impronta_attesa'] = digest
+            aggiornamenti.append((target.registro, registro))
+        for path, registro in aggiornamenti:
+            path.write_text(json.dumps(registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+        print('Rinvii aggiornati; nessuna nuova misura fuzz/ASan attestata.')
+        return 0
 
     if opzioni.bersaglio is None:
         # Nessun bersaglio vuol dire **tutti**, in entrambe le modalita'. Legarlo

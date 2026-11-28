@@ -1,14 +1,108 @@
-# Rilascio ? stato corrente
+# Rilascio - processo e stato
 
-La candidate corrente 10.0.0 e `e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f`,
-congelata e qualificata L2 nel tentativo 2. La candidate `edb482d8` e
-ritirata il 18/11 per difetti silenziosi, sostituita da e4c9762f.
-Il [verbale di ritiro](../assurance/evidence/ritiro-candidate-1000.json) e la
-registrazione del 18/11 restano storia. Il titolare ha autorizzato il rilascio
-della candidate corrente il 21/11/2026; tag, gate finale e pubblicazione restano da eseguire.
-L evidenza edb482d conserva le misure originali ed e classificata come
-registrazione documentale storica nel registro, con digest precedente
-alla classificazione conservato in `archiviazione`.
+La 10.1.0 e' in preparazione. L'ultima release registrata e' la 10.0.0,
+pubblicata il 21 novembre 2026; il blocco generato e i verbali piu' sotto
+conservano quelle evidenze. Non qualificano automaticamente la 10.1.0.
+
+## Qualifica con un comando
+
+Dalla radice del repository, con Python e toolchain fissati dal progetto:
+
+```sh
+python scripts/qualifica.py --rigenera
+python scripts/qualifica.py --solo-verifica
+```
+
+La prima modalita rigenera registri, misura, handoff, docset e strutture delle
+buste con i loro produttori. Gli inventari Arrow usano syn/AST e decisioni
+esplicite per le nuove identita; non assegna classificazioni a codice ignoto.
+La seconda non rigenera e fallisce sui derivati stantii e sui cambiamenti
+all'albero durante la corsa. Entrambe raccolgono tutti i rossi, con log per gate,
+tabella gate/esito/durata e verbale in `target/qualifica/<corsa>/verbale.json`.
+Il tetto del codice non viene alzato dal comando.
+
+Exit 1 indica un gate rosso; exit 0 riguarda i gate locali eseguibili.
+`da CI/VM` non e' verde: il verbale conserva comando, ambiente e motivazione.
+I passi che richiedono runner nativi, artefatti installati, copertura, Docker,
+fuzz o ASan restano nei workflow. La CI richiama lo stesso script in
+`--solo-verifica`, suddiviso nei gruppi `statici`, `rust`, `sdk`; le ricevute
+riusabili restano prodotte da `ci_receipt.py`. Il comando locale predefinito
+non limita il gruppo. Prima si raccolgono i rossi, poi si corregge l'insieme,
+infine si conferma: i verbali precedenti non vengono sovrascritti.
+
+Su un clone LF del commit da qualificare, per aggiornare soltanto i rinvii
+esistenti durante lo sviluppo:
+
+```sh
+python3 scripts/check_profondita_fuzz.py --aggiorna-rinvii
+```
+
+Non e' una nuova misura. Al congelamento servono invece le misure reali:
+
+```sh
+bash scripts/fuzz-profondita.sh shp_reader
+bash scripts/fuzz-profondita.sh geojson_reader
+bash scripts/fuzz-profondita.sh wkt_parse
+bash scripts/fuzz-profondita.sh filegdb_reader
+bash scripts/asan-filegdb.sh
+python3 scripts/fuzz_release.py --execute
+python3 scripts/check_profondita_fuzz.py --qualifica
+python3 scripts/check_asan_filegdb.py --qualifica
+```
+
+Il replay deriva i bersagli da `fuzz/Cargo.toml`, incluso `archive_reader`.
+La misura di profondita dell'archivio resta quella da introdurre al primo
+congelamento indicata nel CHANGELOG: non viene inventata da un hash aggiornato.
+Se WSL non e' utilizzabile, questi comandi restano da CI/VM. Non si scrivono
+impronte calcolate sui CRLF al posto di quelle del clone LF.
+
+## Un solo run dal tag
+
+`.github/workflows/release.yml` parte dal tag `v<versione>` e impone questa
+catena mediante `needs`:
+
+1. **Congelamento:** verifica tag, versione del workspace e checkout pulito;
+   registra SHA, oggetto tag e albero in `target/congelamento.json`.
+2. **Qualifica:** richiama `release-qualification.yml` sullo stesso SHA.
+   CI funzionale e supply chain devono essere verdi prima del gate;
+   restano ASSURANCE-N1 `--release` e `check_release_contract.py --release`.
+3. **Costruzione e attestazioni:** richiama `distribuzione.yml` soltanto dopo
+   il gate verde. Restano tutti i costruttori, smoke, controlli di chiusura,
+   confronto dei deliverable dopo download e attestazioni Sigstore verificate.
+4. **Pubblicazione:** attende qualifica e distribuzione verdi e l'ambiente
+   protetto `release`. Confronta gli archivi con i digest congelati, crea una
+   bozza, riscarica tutti gli asset e li confronta byte per byte. Solo allora
+   pubblica e ripete la verifica dei download.
+
+I workflow richiamati appartengono allo stesso run; nessun `workflow_run` o
+secondo dispatch avvia la pubblicazione. Un gate rosso o saltato impedisce
+la costruzione e la pubblicazione. Il caso del 21 novembre, con il gate
+concluso dopo la pubblicazione, non e' consentito da questa catena.
+Il dispatch autonomo di qualifica o distribuzione resta utile per preparare
+la candidate, e non pubblica.
+
+**Scelta conservativa:** il gate esistente richiede evidenze, autorizzazione
+e digest gia congelati. Il workflow non li sostituisce con i risultati di
+una build appena fatta. Se mancano le registrazioni della candidate 10.1.0,
+o se i nuovi artefatti non coincidono con quelli qualificati, si ferma.
+Non si riusano le attestazioni 10.0.0 e non si cambia il gate per far passare
+uno stato storico. Il congelamento del tag registra un'identita, non crea
+un'evidenza di qualifica mancante.
+
+### Decisioni esplicite del titolare
+
+- Approvare la candidate e la decisione scritta di release, dopo aver chiuso
+  i rossi e le misure dovute. L'eventuale aumento del tetto e' una decisione
+  separata: per questo lotto e' proposto 69.000, non applicato automaticamente.
+- Creare e inviare il tag annotato `v10.1.0` sullo SHA qualificato. Un push su
+  un ramo non avvia il rilascio; PR e merge su `main` eseguono la CI ordinaria.
+- Approvare il job nell'ambiente GitHub `release`. Tale ambiente deve avere
+  required reviewers e impedire l'auto-approvazione; questa configurazione
+  del server va verificata dal titolare e non e' attestata dal file YAML.
+
+Una release o bozza gia esistente fa fallire la nuova creazione: niente
+sovrascritture o `--clobber`. Se una corsa si ferma dopo la creazione della
+bozza, il titolare decide il recupero dopo averne confrontato identita e byte.
 
 ## Stato
 

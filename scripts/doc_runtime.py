@@ -59,6 +59,8 @@ def cases(tables):
     add('NestedArchive', ['csv'], 'zip dentro zip')
     add('UnsupportedArchiveFeature', ['csv'], 'metodo bzip2')
     add('AmbiguousArchiveNames', ['csv'], 'stesso nome con maiuscole diverse')
+    add('CrsRequired', ['csv', 'shp', 'xls'], 'geometria senza CRS')
+    add('DbfEncodingUndecidable', ['shp'], 'codepage non supportata')
     assert set(rules) == {r['situation'] for r in result}
     return result
 
@@ -185,6 +187,26 @@ def verify(binary, tables):
                 args += ['--opt', 'wkt_column=a', '--opt', 'x_column=b', '--opt', 'y_column=c']
             elif situation == 'MissingOptionColumn':
                 args += ['--opt', 'wkt_column=absent']
+            elif situation == 'CrsRequired':
+                import shutil
+                if driver == 'shp':
+                    missing = work / 'missing-crs.shp'
+                    for suffix in ('.shp', '.shx', '.dbf', '.cpg'):
+                        companion = path.with_suffix(suffix)
+                        if companion.exists():
+                            shutil.copyfile(companion, missing.with_suffix(suffix))
+                    args = ['read', missing]
+                else:
+                    args = ['read', path, '--opt', 'wkt_column=' + geometry.name]
+            elif situation == 'DbfEncodingUndecidable':
+                import shutil
+                undecidable = work / 'undecidable.shp'
+                for suffix in ('.shp', '.shx', '.dbf', '.prj'):
+                    companion = path.with_suffix(suffix)
+                    if companion.exists():
+                        shutil.copyfile(companion, undecidable.with_suffix(suffix))
+                undecidable.with_suffix('.cpg').write_text('unknown-codepage', encoding='ascii')
+                args = ['read', undecidable]
             elif situation == 'ContradictedCrs':
                 args += ['--layer', '0', '--assume-crs', 'EPSG:3857']
             elif situation in ('MissingGeometry', 'UnrepresentableWriteType', 'UnrepresentableWriteValue', 'NonFiniteWriteValue', 'MissingWriteBackend'):

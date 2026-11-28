@@ -2,7 +2,7 @@
   "schema_version": 1,
   "descrizione": "Gli `#[cfg(test)]` che restano dentro i file di prodotto, e perche' restano.",
   "attributi_su_singoli_elementi": {
-    "quanti": 63,
+    "quanti": 67,
     "perche_non_sono_vietati": "sono su **singoli elementi** -- un aiutante, una fixture, un costruttore che serve solo alle prove -- e non formano un modulo. Spostarli in un file di prove vorrebbe dire renderli visibili al crate per poterli importare: si allargherebbe una superficie interna per far contento un gate, che e' il contrario di quello che il gate vuole ottenere. Restano dove sono, contati: crescono solo per decisione.",
     "crescite": [
       {
@@ -22,6 +22,11 @@
         "a": 63,
         "revisione": "2ffdb0fc",
         "ragione": "Riallineamento alle correzioni FileGDB e ai controlli strutturali: driver-filegdb 9 -> 13 (helper di apertura, staging e import riservati alle prove), driver-gpkg schema 0 -> 1 (sonda SQL), driver-xls 1 -> 2 (wrapper di validazione per le prove). Estratti o rimossi quattro elementi da driver-csv, driver-geojson, driver-ipc e driver-kml (-1 ciascuno). Saldo +2 misurato da check_test_layout.scansiona; nessun modulo inline introdotto."
+      },
+      {
+        "da": 63,
+        "a": 67,
+        "ragione": "10.1.0: nuovi helper delle prove di proposte e curve; moduli inline estratti senza eliminare test."
       }
     ]
   }

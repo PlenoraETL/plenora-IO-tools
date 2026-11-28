@@ -63,9 +63,6 @@
     ],
     "err": [
       "DataMapping/Read/Format/Never"
-    ],
-    "open": [
-      "Crs/Validate/Crs/Never"
     ]
   },
   "crates/driver-dxf/src/lib.rs": {
@@ -339,7 +336,6 @@
       "Unsupported/Validate/Unsupported/Never"
     ],
     "resolve_crs": [
-      "Crs/Validate/CrsUnresolved/Never",
       "Crs/Validate/Crs/Never"
     ],
     "resolve_prj": [
@@ -347,6 +343,9 @@
     ],
     "resolved_crs_id": [
       "Crs/Validate/Crs/Never"
+    ],
+    "risolvi_crs": [
+      "Crs/Validate/CrsUnresolved/Never"
     ],
     "shapefile_source_path": [
       "Unsupported/Validate/Unsupported/Never"
@@ -360,9 +359,6 @@
     ],
     "err": [
       "DataMapping/Read/Format/Never"
-    ],
-    "infer_layout": [
-      "Crs/Validate/Crs/Never"
     ],
     "lunghezza_dello_spool": [
       "ResourceLimit/Validate/LimitExceeded/Never"

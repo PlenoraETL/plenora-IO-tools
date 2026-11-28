@@ -90,6 +90,10 @@
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Operazione su percorsi, opzioni, metadati o lettura di risultati; non consuma oggetti Arrow esterni. La sola scrittura da oggetti passa da Client.write."
     },
+    "plenora_io._client.Client.elenca_archivio": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Operazione locale `elenca_archivio`: sorgente e limiti diventano argv del binario o del binding, la risposta e' la busta JSON ElencoArchivio; nessun buffer Arrow."
+    },
     "plenora_io._client.Client.inspect": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Operazione su percorsi, opzioni, metadati o lettura di risultati; non consuma oggetti Arrow esterni. La sola scrittura da oggetti passa da Client.write."
@@ -113,6 +117,10 @@
     "plenora_io._client.Client.require_profile": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Operazione su percorsi, opzioni, metadati o lettura di risultati; non consuma oggetti Arrow esterni. La sola scrittura da oggetti passa da Client.write."
+    },
+    "plenora_io._client.Client.riconosci": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
     },
     "plenora_io._client.Client.validate": {
       "classificazione": "non riceve dati Arrow esterni",
@@ -350,9 +358,17 @@
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
     },
+    "plenora_io._models.CrsProposal.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
     "plenora_io._models.CrsResolution.from_json": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
+    },
+    "plenora_io._models.DbfEncodingProposal.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
     },
     "plenora_io._models.Delivered.from_json": {
       "classificazione": "non riceve dati Arrow esterni",
@@ -361,6 +377,10 @@
     "plenora_io._models.Driver.from_json": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
+    },
+    "plenora_io._models.ElencoArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
     },
     "plenora_io._models.Fidelity.exact": {
       "classificazione": "non riceve dati Arrow esterni",
@@ -406,6 +426,10 @@
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
     },
+    "plenora_io._models.GeometryProposal.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
     "plenora_io._models.Inspect.domini": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati del layer e dei campi letti dalla busta JSON di inspect (alias, riferimenti ai domini, domini e sottotipi come documenti JSON validati, FrozenDict). Nessuna importazione Arrow o lettura di buffer esterni."
@@ -449,6 +473,10 @@
     "plenora_io._models.Layers.layer": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
+    },
+    "plenora_io._models.LimiteArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
     },
     "plenora_io._models.LossCount.from_json": {
       "classificazione": "non riceve dati Arrow esterni",
@@ -494,6 +522,22 @@
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Decodifica il dettaglio JSON del rapporto di perdita; non importa buffer o oggetti Arrow."
     },
+    "plenora_io._models.Proposals.empty": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
+    "plenora_io._models.Proposals.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
+    "plenora_io._models.Riconoscimento.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
+    "plenora_io._models.RowEstimate.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "10.1.0: riconoscimento da percorso o decodifica/lettura di metadati JSON (proposte, stime e descrittori); nessuna importazione di buffer Arrow del chiamante."
+    },
     "plenora_io._models.Validation.complete": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
@@ -509,6 +553,10 @@
     "plenora_io._models.Version.version": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
+    },
+    "plenora_io._models.VoceArchivio.from_json": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
     },
     "plenora_io._models.WriteInput.from_json": {
       "classificazione": "non riceve dati Arrow esterni",
@@ -566,26 +614,6 @@
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Trasporto del protocollo CLI: argomenti testuali, timeout, segnali e buste JSON. I dati tabellari arrivano al runtime tramite file IPC, non oggetti Arrow Python."
     },
-    "plenora_io.version": {
-      "classificazione": "non riceve dati Arrow esterni",
-      "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
-    },
-    "plenora_io._client.Client.elenca_archivio": {
-      "classificazione": "non riceve dati Arrow esterni",
-      "motivazione": "Operazione locale `elenca_archivio`: sorgente e limiti diventano argv del binario o del binding, la risposta e' la busta JSON ElencoArchivio; nessun buffer Arrow."
-    },
-    "plenora_io._models.ElencoArchivio.from_json": {
-      "classificazione": "non riceve dati Arrow esterni",
-      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
-    },
-    "plenora_io._models.LimiteArchivio.from_json": {
-      "classificazione": "non riceve dati Arrow esterni",
-      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
-    },
-    "plenora_io._models.VoceArchivio.from_json": {
-      "classificazione": "non riceve dati Arrow esterni",
-      "motivazione": "Modello JSON della busta `archive-list` (elenco voci e limiti dell'archivio): campi scalari dal protocollo CLI; nessun dato Arrow."
-    },
     "plenora_io._sources.Archivio.archivio": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
@@ -621,6 +649,10 @@
     "plenora_io._sources.source_args": {
       "classificazione": "non riceve dati Arrow esterni",
       "motivazione": "Descrittori di sorgente dell'SDK (percorso, byte in memoria, voce di archivio, limiti ZIP): diventano argomenti testuali o byte per la CLI e il binding; nessun oggetto Arrow in ingresso e nessun dato tabellare prodotto."
+    },
+    "plenora_io.version": {
+      "classificazione": "non riceve dati Arrow esterni",
+      "motivazione": "Metadati, modelli e buste JSON, opzioni scalari, errori o utility standard esposte dal modulo. Nessuna importazione Arrow o lettura di buffer esterni; eventuali oggetti estranei non diventano dati tabellari."
     }
   },
   "auxiliary": {

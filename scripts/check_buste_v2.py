@@ -181,6 +181,19 @@ def forma(valore: Any, prefisso: str = "", out: dict[str, set[str]] | None = Non
 #: come le altre, quindi tutti i suoi percorsi tornerebbero. Il caso sparirebbe
 #: dalla matrice in silenzio, e con lui la copertura che porta.
 MATRICE: tuple[dict[str, Any], ...] = (
+    {"nome": "recognize-shp", "busta": "plenora-io-recognize-v1",
+     "argomenti": ["recognize", "{canoniche}/canonico_punti.shp"],
+     "perche": "Riconoscimento dai byte e dal nome, senza apertura driver."},
+    {"nome": "recognize-unknown", "busta": "plenora-io-recognize-v1",
+     "argomenti": ["recognize", "{uscita}/unknown.bin"],
+     "perche": "Nessun formato dai byte o dal nome: null esplicito."},
+    {"nome": "inspect-proposals", "busta": "plenora-io-inspect-v1",
+     "argomenti": ["inspect", "{uscita}/native-field.csv", "--opt", "wkt_column=shape"],
+     "perche": "Inspect tollerante senza CRS, proposte geometriche senza applicarle."},
+    {"nome": "inspect-dbf-undecidable", "busta": "plenora-io-inspect-v1",
+     "argomenti": ["inspect", "{uscita}/no-crs.shp", "--limit", "1"],
+     "perche": "Codifica indecidibile e conteggio da header, CRS proposto dal bbox."},
+
     {"nome": "read-native-field-index", "busta": "plenora-io-read-result-v2",
      "argomenti": ["read", "{uscita}/native-field.csv", "--opt", "wkt_column=shape", "--assume-crs", "EPSG:4326"],
      "perche": "Il nome della colonna WKT consumata cambia: esempio nativo con field_index."},
@@ -532,6 +545,16 @@ def esegui(percorso_binario: str, uscita: Path) -> list[dict[str, Any]]:
     non saltato.
     """
     (uscita / "native-field.csv").write_text("shape,name,value\nPOINT (1 2),x,1\n", encoding="utf8")
+    (uscita / "unknown.bin").write_bytes(b"unknown")
+    point = uscita / 'point.geojson'
+    point.write_text(json.dumps({'type': 'FeatureCollection', 'features': [
+        {'type': 'Feature', 'properties': {'name': 'sample'},
+         'geometry': {'type': 'Point', 'coordinates': [1, 2]}}]}), encoding='utf-8')
+    subprocess.run([percorso_binario, 'convert', str(point), str(uscita / 'no-crs.shp'),
+                    '--from', 'geojson', '--to', 'shp', '--out-opt', 'publish_mode=loose_shapefile_set'],
+                   cwd=ROOT, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    (uscita / 'no-crs.prj').unlink()
+    (uscita / "no-crs.cpg").write_text("unknown-codepage", encoding="ascii")
     vista = uscita / "vista.gpkg"
     shutil.copyfile(CANONICHE / "canonico.gpkg", vista)
     with closing(sqlite3.connect(vista)) as conn:
@@ -790,12 +813,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="stampa la struttura osservata invece di confrontarla",
     )
+    argomenti.add_argument('--aggiorna', action='store_true', help='aggiorna le strutture JSON dalla matrice eseguita')
     opzioni = argomenti.parse_args(argv)
 
     percorso_binario = binario()
     with tempfile.TemporaryDirectory(prefix="plenora-buste-") as temporanea:
         osservazioni = esegui(percorso_binario, Path(temporanea))
     per_busta, problemi = raggruppa(osservazioni)
+
+    if opzioni.aggiorna:
+        if problemi:
+            raise SystemExit('\n'.join(problemi))
+        manifesto = strict_json.loads(CONTRATTO.read_text(encoding='utf-8'))
+        for contract, struttura in censimento(per_busta).items():
+            voce = next((v for v in manifesto['envelopes'].values() if v.get('contract') == contract), None)
+            if voce is None:
+                raise SystemExit('Dichiarare prima la nuova busta: ' + contract)
+            voce['struttura'] = struttura
+        CONTRATTO.write_text(json.dumps(manifesto, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+        return 0
 
     if opzioni.censisci:
         json.dump(censimento(per_busta), sys.stdout, indent=2, ensure_ascii=False)

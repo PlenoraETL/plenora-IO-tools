@@ -171,6 +171,14 @@ def mappa_valida(prove: dict[str, tuple[str, ...]]) -> list[str]:
 APERTURA = "`hostile_input_hardened`:"
 
 
+def testo_descrittore(radice: Path, crate: str) -> str:
+    testo = (radice / "crates" / crate / "src/lib.rs").read_text(encoding="utf-8")
+    riferimento = re.search(r"use plenora_io_core::registry::descrittori::(\w+)::DESCRIPTOR;", testo)
+    if riferimento:
+        return (radice / "crates/plenora-io-core/src/registry" / (riferimento[1] + ".rs")).read_text(encoding="utf-8")
+    return testo
+
+
 def crate_dei_driver(radice: Path) -> list[str]:
     """I driver, che sono le crate che **costruiscono un descrittore**.
 
@@ -181,7 +189,7 @@ def crate_dei_driver(radice: Path) -> list[str]:
     """
     trovati = []
     for percorso in sorted((radice / "crates").glob("*/src/lib.rs")):
-        if "FormatDescriptor::const_new(" in percorso.read_text(encoding="utf-8"):
+        if "FormatDescriptor::const_new(" in testo_descrittore(radice, percorso.parent.parent.name):
             trovati.append(percorso.parent.parent.name)
     return trovati
 
@@ -205,7 +213,7 @@ def _sorgenti(radice: Path, crate: str) -> str:
 
 def dichiarato(radice: Path, crate: str) -> bool | None:
     """Il valore che il driver scrive nel proprio descrittore."""
-    testo = (radice / "crates" / crate / "src" / "lib.rs").read_text(encoding="utf-8")
+    testo = testo_descrittore(radice, crate)
     righe = testo.splitlines()
     for indice, riga in enumerate(righe):
         if APERTURA not in riga:

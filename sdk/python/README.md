@@ -805,3 +805,21 @@ inesistente, `BinaryNotFound` interrompe la ricerca; anche una variabile vuota
 è una selezione invalida. Senza selezione esplicita si prova `_native`, poi
 l’albero installato e infine PATH. Il backend nativo non ha MANIFEST.json:
 `require_profile()` solleva `ProfileError`; per le capacità usare `catalog()`.
+
+## Scoperta e lettura nella 10.1.0
+
+`Client.inspect` puo' descrivere un layer non leggibile: controllare lo stato
+prima di leggere. `Layer.proposals` espone `crs`, `dbf_encoding` e `geometry`;
+il chiamante sceglie se ripassare una proposta nelle opzioni di lettura.
+`Layer.row_estimate` e' facoltativo e distingue il conteggio dalla sua fonte:
+non sostituisce una lettura, ne' dimostra che il layer sia leggibile.
+Entrambi i campi restano compatibili con le buste delle versioni precedenti.
+
+L'opzione SHP `encoding` prevale sulle dichiarazioni `.cpg` e LDID, senza
+replacement dei byte invalidi. Per FileGDB le opzioni `curve` (`conserva`,
+`linearizza`, `rifiuta`) e `curve.passo_gradi` controllano le curve in lettura;
+la linearizzazione con GDAL e' una perdita dichiarata, non una tolleranza metrica.
+`Client.riconosci` (anche asincrono) usa il comando locale `recognize` e distingue
+il riconoscimento dai byte da quello del nome; non apre il driver.
+Un CRS mancante usa `CRS_REQUIRED`; un CRS non valido o in conflitto usa
+`CRS_INVALID`. La categoria comune resta `crs`.

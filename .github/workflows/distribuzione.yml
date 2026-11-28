@@ -25,9 +25,8 @@
 #
 # # Come si avvia, e l'impalcatura che non c'e' piu'
 #
-# Solo a mano, con `workflow_dispatch`. Non c'e' nessun trigger automatico, ed
-# e' voluto: costruire e verificare quattro artefatti nativi e' una cosa che si
-# chiede, non che capita a ogni push.
+# Richiamabile dal workflow di rilascio dopo il gate, nello stesso run.
+# Il dispatch resta disponibile per prove e preparazione della candidate.
 #
 # C'e' stato un trigger `push` limitato a un branch, per una ragione precisa:
 # `workflow_dispatch` non puo' avviare un workflow che non esiste ancora sul
@@ -41,6 +40,17 @@
 name: Distribuzione
 
 on:
+  workflow_call:
+    inputs:
+      canale:
+        type: string
+        required: true
+      versione:
+        type: string
+        required: true
+      revisione:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       canale:

@@ -2,6 +2,29 @@
 
 ## 10.1.0 - non rilasciata
 
+### Processo: qualifica e rilascio snelli
+
+- `scripts/qualifica.py --rigenera` e `--solo-verifica`: stessi gate locali e CI,
+  raccolta completa, tabella e verbali JSON per corsa; rinvii Linux/VM espliciti.
+  Registri, docset, handoff e manifesto CLI rigenerati dai produttori; nessun
+  aumento automatico del tetto. Inventari Arrow da syn/AST con decisioni esplicite.
+- CI su PR e push a `main`, con cancellazione delle corse superate per ramo;
+  conservate matrici native, copertura, supply chain, fuzz e tutte le guardie.
+- Un solo workflow dal tag: congelamento, gate di release, costruzione,
+  attestazioni e pubblicazione in sequenza. Bozza e download pubblicati
+  confrontati con gli asset qualificati; il gate deve terminare prima della
+  pubblicazione. Tag e approvazione restano decisioni del titolare.
+- Qualifica del lotto: allineati quartetto, fallback, lock GDAL, inventario
+  Arrow e protocollo `inspect`/`recognize`; fixture CRS con `CRS_INVALID`,
+  docset e README SDK. Cinque moduli di test spostati in file figli, senza
+  eliminare prove. Corrette le guardie dei descrittori centralizzati.
+- Le prove operative hanno rilevato due disallineamenti: il parser CLI ora
+  ammette `inspect --limit`, e l'errore DBF indecidibile conserva
+  `DBF_ENCODING_REQUIRED` sul wire; aggiunta una regressione specifica.
+- Qualifica finale non attestata da questa voce: tetto 67.000 conservato,
+  proposta 69.000; misure fuzz/ASan e registrazioni della candidate restano
+  necessarie. Le evidenze storiche 10.0.0 non vengono promosse.
+
 ### L-IO7: alias, domini e sottotipi FileGDB
 
 - L-IO7: FileGDB consegna alias e riferimenti ai domini nei campi Arrow, domini codificati e a intervallo tipizzati nel dataset, sottotipi e domini per sottotipo dalla definizione GDAL. SDK Python e inspect espongono gli stessi metadati. Ogni dominio porta anche descrizione, sottotipo del campo e politiche di divisione e unione; un dominio nativo che non si rappresenta per intero non viene trasportato ed e una perdita `native_domain_not_transported`, anche se nessun campo lo usa.

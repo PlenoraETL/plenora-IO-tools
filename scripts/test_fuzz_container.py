@@ -18,6 +18,9 @@ resta il verdetto e non il racconto, ed e' successo davvero.
 
 from __future__ import annotations
 
+# Esegue bash e percorsi POSIX: la discovery lo mantiene nel job nativo Linux.
+NATIVE_PROOF = True
+
 import os
 import pathlib
 import subprocess

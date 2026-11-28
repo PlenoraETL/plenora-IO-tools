@@ -198,6 +198,22 @@ def check_entries(entries, found, section):
         assert entry['classificazione'] in CLASSES and entry['motivazione'].strip(), key
 
 
+def update(root, records, decisions):
+    """Rigenera le definizioni da AST/syn, mai le decisioni semantiche."""
+    path = root / REGISTRY
+    registry = json.loads(path.read_text(encoding='utf-8'))
+    found = static_inventory(root, records)
+    entries = {}
+    for name in sorted(found):
+        entry = decisions.get(name, registry['definitions'].get(name))
+        if entry is None:
+            raise ValueError('Decisione Python mancante: ' + name)
+        entries[name] = dict(entry)
+    check_entries(entries, found, 'definitions')
+    registry['definitions'] = entries
+    path.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+
+
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[1]
     registry = json.loads((root / REGISTRY).read_text(encoding='utf-8'))

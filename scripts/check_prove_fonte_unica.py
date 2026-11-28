@@ -256,7 +256,7 @@ def verify(root: Path, data: dict) -> list[str]:
             or "if" in job or job.get("needs")):
         errors.append("il gate fonte unica deve essere indipendente su ogni PR")
     runs = [s.get("run", "") for s in job.get("steps", [])]
-    if not any("python scripts/check_prove_fonte_unica.py --run" == s.strip() for s in runs):
+    if not any("python scripts/qualifica.py --solo-verifica --gruppo statici" == s.strip() for s in runs):
         errors.append("job PR senza esecuzione completa del gate fonte unica")
     native_steps = ci.get("jobs", {}).get("rust", {}).get("steps", [])
     if not any("python3 scripts/check_prove_fonte_unica.py --native-tests" == s.get("run", "").strip()

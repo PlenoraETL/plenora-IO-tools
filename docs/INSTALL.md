@@ -337,9 +337,12 @@ Non sono disponibili protocolli delle release Plenora precedenti.
 | csv | wkt_column | read | text | assente | colonna che contiene la geometria in WKT |
 | csv | x_column | read | text | assente | colonna dell'ascissa, da usare insieme a y_column |
 | csv | y_column | read | text | assente | colonna dell'ordinata, da usare insieme a x_column |
+| filegdb | curve | read | {"enum":["conserva","linearizza","rifiuta"]} | conserva | trattamento delle curve native |
+| filegdb | curve.passo_gradi | read | positive_real | 4.0 | passo angolare della linearizzazione in gradi |
 | geoparquet | compression | write | {"enum":["brotli","gzip","lz4","none","snappy","uncompressed","zstd"]} | snappy | codec di compressione delle pagine |
 | ipc | serialization | write | {"enum":["file","stream"]} | file | serializzazione IPC: contenitore `file` con footer, o flusso `stream` |
 | shp | publish_mode | write | {"enum":["shapefile_directory_dataset","loose_shapefile_set"]} | assente | forma di pubblicazione; .shp.d si deduce, .shp va accettata |
+| shp | encoding | read | {"enum":["utf-8","iso-8859-1","ascii","windows-1250","windows-1251","windows-1252","windows-1253","windows-1254","windows-1255","windows-1256","windows-1257","windows-1258"]} | assente | codifica del testo DBF scelta da chi legge; vince su .cpg e LDID |
 | shp | row_diagnostics.examples_limit | read | {"integer":{"max":64,"min":1}} | 64 | numero massimo di righe di esempio per diagnostica |
 | shp | row_diagnostics.key_field | read | text | assente | campo DBF usato come chiave nelle diagnostiche di riga |
 | shp | row_diagnostics.key_policy | read | {"enum":["emit","redact"]} | assente | chiave sempre redatta; emit alias di redact; richiede row_diagnostics.key_field |
