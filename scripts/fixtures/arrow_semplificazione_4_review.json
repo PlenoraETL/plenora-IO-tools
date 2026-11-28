@@ -1,0 +1,233 @@
+{
+  "items": {
+    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-csv/src/lib.rs::driver_csv::CsvDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-dxf/src/lib.rs::driver_dxf::DxfDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::read_constraints": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-filegdb/src/lib.rs::driver_filegdb::backend::GdbDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geojson/src/lib.rs::driver_geojson::GeoJsonDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geojson/src/lib.rs::driver_geojson::GeoJsonDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geojson/src/lib.rs::driver_geojson::GeoJsonDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::read_constraints": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-geoparquet/src/lib.rs::driver_geoparquet::GeoParquetDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-gpkg/src/lib.rs::driver_gpkg::GpkgDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-ipc/src/lib.rs::driver_ipc::IpcDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-ipc/src/lib.rs::driver_ipc::IpcDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-ipc/src/lib.rs::driver_ipc::IpcDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-kml/src/lib.rs::driver_kml::KmlDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-shp/src/lib.rs::driver_shp::ShpDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "driver-xls/src/lib.rs::driver_xls::XlsDataset[OpenDatasetHandle]::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedLayer::index": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: accesso al token con campi privati prodotto dalla verifica comune; clona metadati del contratto, non buffer di dati."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedLayer::projection": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: accesso al token con campi privati prodotto dalla verifica comune; clona metadati del contratto, non buffer di dati."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::verify_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: legge solo contratti, descrittori e stato dei layer; non apre il decoder e non consuma buffer Arrow."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::select_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: legge solo contratti, descrittori e stato dei layer; non apre il decoder e non consuma buffer Arrow."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::read_constraints": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::preserves_unreadable_objects": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::layers": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::explicit_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::default_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::fidelity_assessment": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::rifiuto_del_layer": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::proposte": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::righe_stimate": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::DatasetVerificato[OpenDatasetHandle]::open_layer_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedReader[LayerReader]::contract": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedReader[LayerReader]::next_batch": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Semplificazione 4: VerifiedReader::pull_batch chiama next_external_batch prima di validazione, spool, slicing e diagnostica; le facciate costruiscono lo stesso adapter."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedReader[LayerReader]::accepted_total": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::VerifiedReader[LayerReader]::loss_report": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::with_native_report": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Semplificazione 4: VerifiedReader::pull_batch chiama next_external_batch prima di validazione, spool, slicing e diagnostica; le facciate costruiscono lo stesso adapter."
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::read_descriptor": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::open_verified_reader": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::read_constraints": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::OpenDatasetHandle::native_read_loss": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: metodo su stato privato o protocollo del dataset; restituisce metadati o costruisce il decoder con VerifiedLayer, senza accettare array dal chiamante. I batch passano dal reader comune guardato."
+    },
+    "plenora-io-core/src/driver/reader_adapters.rs::plenora_io_core::driver::reader_adapters::with_read_budget": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Semplificazione 4: tutti i batch del reader unificato passano da pull_batch -> next_external_batch; il gate verifica i percorsi atomico, diretto e di slicing, le tre facciate e la gate di esclusivita."
+    }
+  },
+  "macro_items": {
+    "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::4b8f749824b2c435600c2239517abf39c508bcf0b847e7a702e8a77184f00145": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "Semplificazione 4: il catalogo genera le regole degli errori di binding e dei vincoli nativi insieme ai costruttori preesistenti; espansione enum/array/match senza tipi o buffer Arrow."
+    }
+  },
+  "reexports": {
+    "driver-shp/src/lib.rs::driver_shp::# [doc = \" Gli identificatori per cui il writer **sintetizza** una definizione, e\"] # [doc = \" quindi scrive il `.prj` anche senza WKT in ingresso.\"] # [doc = \"\"] # [doc = \" La lista e' una sola, e la usano due posti: `wkt_for_id`, che scrive, e la\"] # [doc = \" capability `crs_id`, che dichiara. Tenerne due copie vorrebbe dire che il\"] # [doc = \" giorno in cui una cresce l'altra mente, e mentirebbe proprio sulla domanda\"] # [doc = \" «l'identificatore e' ricavabile dal file?».\"] pub use plenora_io_core :: registry :: descrittori :: shp :: CRS_CON_DEFINIZIONE_SINTETIZZATA ;": {
+      "motivazione": "Semplificazione 4: reexport di costanti CRS preesistenti o dei tipi/funzioni di verifica e facciate reader, tutti inventariati per definizione; nessun alias di buffer Arrow."
+    },
+    "driver-shp/src/lib.rs::driver_shp::# [doc = \" WKT standard per WGS84 (accettato da GDAL), usato per il `.prj` quando la\"] # [doc = \" sorgente dà solo il codice autorità e non una definizione WKT.\"] pub use plenora_io_core :: registry :: descrittori :: shp :: WGS84_WKT ;": {
+      "motivazione": "Semplificazione 4: reexport di costanti CRS preesistenti o dei tipi/funzioni di verifica e facciate reader, tutti inventariati per definizione; nessun alias di buffer Arrow."
+    },
+    "plenora-io-core/src/driver.rs::plenora_io_core::driver::pub use reader_adapters :: { select_layer , verify_layer , with_batch_target , with_cancellation , with_read_budget , ReadConstraints , SingleReaderGate , VerifiedLayer , } ;": {
+      "motivazione": "Semplificazione 4: reexport di costanti CRS preesistenti o dei tipi/funzioni di verifica e facciate reader, tutti inventariati per definizione; nessun alias di buffer Arrow."
+    }
+  }
+}

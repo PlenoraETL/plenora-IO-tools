@@ -19,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 
 use plenora_io_model::budget::PipelineLimits;
-use plenora_io_model::{ErrorCategory, ErrorPhase, PublicMessage};
+use plenora_io_model::{ErrorPhase, PublicMessage};
 
 /// Il canale di cancellazione che l'applicazione passa a [`BindingRuntime::invoca`].
 ///
@@ -233,9 +233,7 @@ impl Invocazione {
     pub fn da_json(byte: &[u8]) -> Result<Self, Value> {
         plenora_io_model::json::from_slice(byte).map_err(|_| {
             local_err_doc(
-                "RUNTIME_INVOCATION_INVALID",
-                ErrorCategory::Protocol,
-                ErrorPhase::Validate,
+                plenora_io_model::error_table::Situation::BindingRuntimeInvocationInvalidValidate,
                 &PublicMessage::Curated(
                     "l'invocazione runtime non e' un documento con content_type, metadata \
                      e payload nella forma del binding",
@@ -563,9 +561,7 @@ impl<'a> BindingRuntime<'a> {
             // RT-023: la scadenza sul runtime viaggia solo nei metadati, e un
             // payload che la porta anche lui si rifiuta, anche a valori uguali.
             return Err(local_err_doc(
-                "RUNTIME_DEADLINE_TWICE",
-                ErrorCategory::InvalidConfiguration,
-                ErrorPhase::Validate,
+                plenora_io_model::error_table::Situation::InvalidConfiguration,
                 &PublicMessage::Curated(
                     "la scadenza arriva sia da plenora.execution.deadline sia da deadline_ms: \
                      su questa superficie viaggia soltanto nei metadati",
@@ -1056,9 +1052,7 @@ fn vincoli_dello_schema(campi: &Campi) -> Result<(), Value> {
 fn consegna_runtime_ammissibile(campi: &Campi) -> Result<(), Value> {
     if campi.destination.is_some() || campi.output_options.is_some() || campi.durable.is_some() {
         return Err(local_err_doc(
-            "RUNTIME_READ_DESTINATION",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "sulla superficie runtime io.read consegna il flusso Arrow nel risultato: \
                  destination, output_options e durable descrivono un file che qui non esiste",
@@ -1069,9 +1063,7 @@ fn consegna_runtime_ammissibile(campi: &Campi) -> Result<(), Value> {
     }
     if campi.limit.is_some() {
         return Err(local_err_doc(
-            "LIMIT_WITH_DELIVERY",
-            ErrorCategory::InvalidPlan,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::BindingLimitWithDeliveryValidate,
             &PublicMessage::Curated(
                 "sulla superficie runtime io.read consegna sempre, e limit con una consegna \
                  non e' ammesso: io.read non consegna dataset parziali",
@@ -1096,9 +1088,7 @@ fn riferimento_ammesso(riferimento: &str) -> Result<&str, Value> {
         Ok(riferimento)
     } else {
         Err(local_err_doc(
-            "RUNTIME_ARTIFACT_REFERENCE_INVALID",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "un artefatto si nomina con un riferimento opaco, non con un percorso locale",
             ),
@@ -1290,9 +1280,7 @@ fn risultato_di_errore(metadati: &Map<String, Value>, errore: Value) -> Risultat
 
 fn errore_dell_invocazione() -> Value {
     local_err_doc(
-        "RUNTIME_INVOCATION_INVALID",
-        ErrorCategory::Protocol,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::BindingRuntimeInvocationInvalidValidate,
         &PublicMessage::Curated(
             "l'invocazione runtime non e' un documento con content_type, metadata e payload \
              nella forma del binding",
@@ -1304,9 +1292,7 @@ fn errore_dell_invocazione() -> Value {
 
 fn errore_della_scadenza_malformata() -> Value {
     local_err_doc(
-        "RUNTIME_DEADLINE_INVALID",
-        ErrorCategory::Protocol,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::BindingRuntimeDeadlineInvalidValidate,
         &PublicMessage::Curated(
             "plenora.execution.deadline e' un istante RFC 3339 in UTC: con Z o +00:00, mai \
              con uno scostamento diverso da zero o -00:00",
@@ -1487,10 +1473,7 @@ fn istante_della_scadenza(testo: &str, adesso: SystemTime) -> Result<Instant, Va
         None => return Err(errore_della_scadenza_malformata()),
     };
     let adesso = adesso.duration_since(UNIX_EPOCH).map_err(|_| {
-        local_err_doc(
-            "RUNTIME_CLOCK_INVALID",
-            ErrorCategory::Internal,
-            ErrorPhase::Validate,
+        local_err_doc(plenora_io_model::error_table::Situation::BindingRuntimeClockInvalidValidate,
             &PublicMessage::Curated(
                 "l'orologio del binding e' anteriore all'epoca Unix: la scadenza non si puo' leggere",
             ),
@@ -1504,9 +1487,7 @@ fn istante_della_scadenza(testo: &str, adesso: SystemTime) -> Result<Instant, Va
         .ok_or_else(errore_di_scadenza)?;
     Instant::now().checked_add(restano).ok_or_else(|| {
         local_err_doc(
-            "RUNTIME_DEADLINE_INVALID",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "plenora.execution.deadline e' oltre l'orizzonte che il processo sa rappresentare",
             ),
@@ -1535,9 +1516,7 @@ fn millisecondi_rimasti(istante: Instant) -> Result<u64, Value> {
 fn millisecondi_della_durata(durata: Duration) -> Result<u64, Value> {
     let restano = u64::try_from(durata.as_millis()).map_err(|_| {
         local_err_doc(
-            "RUNTIME_DEADLINE_INVALID",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "la durata della scadenza supera i millisecondi rappresentabili dal binding",
             ),
@@ -1559,9 +1538,7 @@ fn millisecondi_della_durata(durata: Duration) -> Result<u64, Value> {
 /// (proposta P della matrice, caso 7b).
 fn errore_di_scadenza() -> Value {
     local_err_doc(
-        "DEADLINE_EXCEEDED",
-        ErrorCategory::Timeout,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::BindingDeadlineExceededValidate,
         &PublicMessage::Curated("la scadenza dell'invocazione e' gia' passata"),
     )
     .1["error"]
@@ -1718,9 +1695,7 @@ fn nome_coerente(riferimento: &str, percorso: PathBuf) -> Result<PathBuf, Value>
         return Ok(percorso);
     }
     Err(local_err_doc(
-        "RUNTIME_ARTIFACT_NAME_MISMATCH",
-        ErrorCategory::InvalidConfiguration,
-        ErrorPhase::Prepare,
+        plenora_io_model::error_table::Situation::BindingCliUsagePrepare,
         &PublicMessage::Curated(
             "l'applicazione ha materializzato l'artefatto con un nome diverso da quello del \
              riferimento, o non rappresentabile come testo: il nome del file entra nei risultati",
@@ -1773,79 +1748,59 @@ enum RifiutoDiInstradamento {
 }
 
 fn errore_di_instradamento(rifiuto: RifiutoDiInstradamento) -> Value {
-    let (codice, categoria, messaggio) = match rifiuto {
+    let (situazione, messaggio) = match rifiuto {
         RifiutoDiInstradamento::Identita => (
-            "RUNTIME_IDENTITY_INVALID",
-            ErrorCategory::Protocol,
+            plenora_io_model::error_table::Situation::BindingRuntimeIdentityInvalidValidate,
             "le identita' runtime sono UUID canonici, minuscoli e con i trattini",
         ),
         RifiutoDiInstradamento::Malformato => (
-            "RUNTIME_ROUTE_INVALID",
-            ErrorCategory::Protocol,
+            plenora_io_model::error_table::Situation::BindingRuntimeRouteInvalidValidate,
             "un selettore d'instradamento non e' nella forma canonica del binding",
         ),
         RifiutoDiInstradamento::NomeCapacita => (
-            "RUNTIME_CAPABILITY_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeCapabilityUnsupportedValidate,
             "la capacita' runtime non e' plenora.io-tools",
         ),
         // ERR-002: una versione non supportata e' `unsupported`.
         RifiutoDiInstradamento::VersioneCapacita => (
-            "RUNTIME_BINDING_VERSION_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeBindingVersionUnsupportedValidate,
             "questo artefatto serve soltanto la versione 1 del binding runtime",
         ),
         RifiutoDiInstradamento::Operazione => (
-            "RUNTIME_OPERATION_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeOperationUnsupportedValidate,
             "l'operazione runtime non e' fra quelle che questo artefatto serve",
         ),
         RifiutoDiInstradamento::Versione => (
-            "RUNTIME_OPERATION_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeOperationUnsupportedValidate,
             "la versione dell'operazione runtime non e' fra quelle che questo artefatto serve",
         ),
         RifiutoDiInstradamento::Contratto => (
-            "RUNTIME_INPUT_CONTRACT_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeInputContractUnsupportedValidate,
             "il contratto d'ingresso non e' quello che l'operazione annuncia",
         ),
         RifiutoDiInstradamento::ContentType => (
-            "RUNTIME_CONTENT_TYPE_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeContentTypeUnsupportedValidate,
             "il content type non e' fra quelli che l'operazione annuncia",
         ),
         RifiutoDiInstradamento::Idempotenza => (
-            "RUNTIME_CONTROL_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeControlUnsupportedValidate,
             "nessuna operazione di io-tools ammette una chiave d'idempotenza",
         ),
         RifiutoDiInstradamento::Scadenza => (
-            "RUNTIME_CONTROL_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeControlUnsupportedValidate,
             "io.catalog non ammette una scadenza: non apre nulla e non la osserverebbe",
         ),
         RifiutoDiInstradamento::Cancellazione => (
-            "RUNTIME_CONTROL_UNSUPPORTED",
-            ErrorCategory::Unsupported,
+            plenora_io_model::error_table::Situation::BindingRuntimeControlUnsupportedValidate,
             "l'operazione non ammette la cancellazione richiesta dal contesto runtime",
         ),
     };
-    local_err_doc(
-        codice,
-        categoria,
-        ErrorPhase::Validate,
-        &PublicMessage::Curated(messaggio),
-    )
-    .1["error"]
-        .clone()
+    local_err_doc(situazione, &PublicMessage::Curated(messaggio)).1["error"].clone()
 }
 
 fn errore_del_payload(messaggio: &PublicMessage) -> Value {
     local_err_doc(
-        "RUNTIME_PAYLOAD_INVALID",
-        ErrorCategory::InvalidConfiguration,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::InvalidConfiguration,
         messaggio,
     )
     .1["error"]
@@ -1853,26 +1808,17 @@ fn errore_del_payload(messaggio: &PublicMessage) -> Value {
 }
 
 fn errore_del_risolutore(rifiuto: RifiutoArtefatto) -> Value {
-    let (codice, categoria, messaggio) = match rifiuto {
+    let (situazione, messaggio) = match rifiuto {
         RifiutoArtefatto::NonTrovato => (
-            "RUNTIME_ARTIFACT_NOT_FOUND",
-            ErrorCategory::NotFound,
+            plenora_io_model::error_table::Situation::BindingRuntimeArtifactNotFoundPrepare,
             "l'applicazione non risolve il riferimento ad artefatto",
         ),
         RifiutoArtefatto::NonAutorizzato => (
-            "RUNTIME_ARTIFACT_UNAUTHORIZED",
-            ErrorCategory::Authorization,
+            plenora_io_model::error_table::Situation::BindingRuntimeArtifactUnauthorizedPrepare,
             "l'applicazione non autorizza il riferimento ad artefatto",
         ),
     };
-    local_err_doc(
-        codice,
-        categoria,
-        ErrorPhase::Prepare,
-        &PublicMessage::Curated(messaggio),
-    )
-    .1["error"]
-        .clone()
+    local_err_doc(situazione, &PublicMessage::Curated(messaggio)).1["error"].clone()
 }
 
 /// Dove la consegna di `io.read` si e' fermata.
@@ -1884,29 +1830,22 @@ enum Consegna {
 }
 
 fn errore_della_consegna(passo: Consegna) -> Value {
-    let (fase, messaggio) = match passo {
+    let (situazione, messaggio) = match passo {
         Consegna::Apertura => (
-            ErrorPhase::Prepare,
+            plenora_io_model::error_table::Situation::BindingRuntimeDeliveryFailedPrepare,
             "la directory privata della consegna non si e' potuta creare",
         ),
         Consegna::Lettura => (
-            ErrorPhase::Commit,
+            plenora_io_model::error_table::Situation::BindingRuntimeDeliveryFailedCommit,
             "il flusso Arrow consegnato non si e' potuto leggere dalla directory privata",
         ),
         Consegna::Rimozione => (
-            ErrorPhase::Cleanup,
+            plenora_io_model::error_table::Situation::BindingRuntimeDeliveryFailedCleanup,
             "la directory privata della consegna non si e' potuta rimuovere: puo' restare un \
              file temporaneo",
         ),
     };
-    local_err_doc(
-        "RUNTIME_DELIVERY_FAILED",
-        ErrorCategory::Io,
-        fase,
-        &PublicMessage::Curated(messaggio),
-    )
-    .1["error"]
-        .clone()
+    local_err_doc(situazione, &PublicMessage::Curated(messaggio)).1["error"].clone()
 }
 
 /// L'errore della busta della CLI, cioe' l'oggetto `plenora-error-v1`.
@@ -1931,9 +1870,7 @@ fn errore_della_busta(busta: Value) -> Value {
 
 fn errore_senza_forma() -> Value {
     local_err_doc(
-        "RUNTIME_ERROR_ENVELOPE_INVALID",
-        ErrorCategory::Internal,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::BindingRuntimeErrorEnvelopeInvalidValidate,
         &PublicMessage::Curated("l'operazione ha reso un errore senza la forma plenora-error-v1"),
     )
     .1["error"]

@@ -217,6 +217,13 @@ pub fn project_layer_contract(
     request: &ReadRequest,
 ) -> Result<(Vec<usize>, LayerContract)> {
     plenora_io_model::primary::validate_contract(&source.contract)?;
+    project_verified_contract(source, request)
+}
+
+pub(crate) fn project_verified_contract(
+    source: &LayerContract,
+    request: &ReadRequest,
+) -> Result<(Vec<usize>, LayerContract)> {
     let mut indices = match &request.projected_fields {
         None => (0..source.contract.schema.fields().len()).collect::<Vec<_>>(),
         Some(field_ids) => {

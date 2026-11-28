@@ -845,16 +845,27 @@ impl OpenDatasetHandle for ShpDataset {
         );
         assessment
     }
+    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+    #[cfg(test)]
+    #[allow(deprecated)]
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        if let Some(error) = self.rifiuto_del_layer(request.layer) {
-            return Err(error);
-        }
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+        let verified = plenora_io_core::driver::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+        Some(&DESCRIPTOR)
+    }
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        verified: &plenora_io_core::driver::VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
         let Some(contenuto) = self.contenuto.as_ref() else {
             return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
         };
 
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let (indices, layer) = plenora_io_core::project_layer_contract(&self.layers[0], request)?;
+        let (indices, layer) = verified.projection();
         let include_geometry = indices.binary_search(&0).is_ok();
         let cols = indices
             .iter()
@@ -882,10 +893,7 @@ impl OpenDatasetHandle for ShpDataset {
             scope: request.scope,
             cancellation: request.cancellation.clone(),
         })?;
-        Ok(plenora_io_core::with_cancellation(
-            reader,
-            request.cancellation.clone(),
-        ))
+        Ok(reader)
     }
 }
 

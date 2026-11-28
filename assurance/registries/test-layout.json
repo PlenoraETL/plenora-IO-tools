@@ -2,7 +2,7 @@
   "schema_version": 1,
   "descrizione": "Gli `#[cfg(test)]` che restano dentro i file di prodotto, e perche' restano.",
   "attributi_su_singoli_elementi": {
-    "quanti": 86,
+    "quanti": 105,
     "perche_non_sono_vietati": "sono su **singoli elementi** -- un aiutante, una fixture, un costruttore che serve solo alle prove -- e non formano un modulo. Spostarli in un file di prove vorrebbe dire renderli visibili al crate per poterli importare: si allargherebbe una superficie interna per far contento un gate, che e' il contrario di quello che il gate vuole ottenere. Restano dove sono, contati: crescono solo per decisione.",
     "crescite": [
       {
@@ -47,6 +47,16 @@
         "da": 84,
         "a": 86,
         "ragione": "Semplificazione 3 B: adattatore finish_batch SHP e import ArrayRef CSV cfg(test), per conservare invariata la suite dopo l'estrazione comune."
+      },
+      {
+        "da": 86,
+        "a": 104,
+        "ragione": "Semplificazione 4: facciate cfg(test) dei driver e alias dei reader per conservare tutte le asserzioni e gli ingressi della suite durante la centralizzazione; nessun test rimosso."
+      },
+      {
+        "da": 104,
+        "a": 105,
+        "ragione": "Semplificazione 4: facciata legacy prepare_layer conserva la sonda AST MissingLayer solo nelle prove; la regola di produzione vive in prepare_layer_index nel verificatore comune."
       }
     ]
   }

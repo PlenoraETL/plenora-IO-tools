@@ -52,19 +52,14 @@ use plenora_io_core::registry::descrittori::filegdb::DESCRIPTOR;
 
 pub struct FileGdbDriver;
 
-/// Rifiuta piu' campi geometrici: il contratto porta una geometria per layer.
-/// La verifica esiste anche nello stub; il rifiuto riguarda il singolo layer.
-#[cfg_attr(not(feature = "gdal-backend"), allow(dead_code))]
+// La suite legacy esercita la stessa regola comune anche senza GDAL.
+#[cfg(test)]
 fn rifiuta_piu_geometrie(campi_geometrici: usize) -> plenora_io_model::Result<()> {
-    if campi_geometrici > 1 {
-        return Err(plenora_io_model::PlenoraIoError::non_supportato_redatto(
-            &plenora_io_model::PublicMessage::Curated(
-                "FileGDB: il layer dichiara piu' campi geometrici, e il componente porta una \
-                 sola geometria per layer (GEO-012)",
-            ),
-        ));
+    plenora_io_core::driver::ReadConstraints {
+        native_geometry_count: Some(campi_geometrici),
+        ..Default::default()
     }
-    Ok(())
+    .verify(None)
 }
 
 /// Legge il bundle canonico GDAL, non il payload del fuzzer.
@@ -2427,7 +2422,7 @@ mod backend {
         /// letto il campo sbagliato -- o nessuno.
         ha_geometria: bool,
         /// I campi geometrici che il layer dichiara; piu' di uno rende il
-        /// layer illeggibile, vedi [`super::rifiuta_piu_geometrie`].
+        /// layer illeggibile nella verifica comune.
         campi_geometrici: usize,
     }
 
@@ -2478,12 +2473,34 @@ mod backend {
             }
             assessment
         }
+        fn read_constraints(&self, index: usize) -> plenora_io_core::driver::ReadConstraints<'_> {
+            plenora_io_core::driver::ReadConstraints {
+                native_geometry_count: Some(self.metas[index].campi_geometrici),
+                ..Default::default()
+            }
+        }
+        fn native_read_loss(&self, index: usize) -> LossReport {
+            self.metas[index].loss.clone()
+        }
+        // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+        #[cfg(test)]
+        #[allow(deprecated)]
         fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-            let idx = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+            plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+            let verified = plenora_io_core::driver::verify_layer(self, request)?;
+            self.open_verified_reader(request, &verified)
+        }
+        fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+            Some(&DESCRIPTOR)
+        }
+        fn open_verified_reader(
+            &self,
+            request: &ReadRequest,
+            verified: &plenora_io_core::driver::VerifiedLayer,
+        ) -> Result<Box<dyn LayerReader>> {
+            let idx = verified.index();
             let m = &self.metas[idx];
-            super::rifiuta_piu_geometrie(m.campi_geometrici)?;
-            let (indices, layer_contract) =
-                plenora_io_core::project_layer_contract(&self.layers[idx], request)?;
+            let (indices, layer_contract) = verified.projection();
             // In una feature class l'indice Arrow zero e' la geometria e gli
             // attributi sono spostati di uno; in una tabella non c'e' niente
             // davanti e lo scostamento e' zero.
@@ -2530,10 +2547,7 @@ mod backend {
                     layer_contract,
                 )
             })?;
-            Ok(plenora_io_core::with_cancellation(
-                plenora_io_core::loss_table::with_native_report(reader, m.loss.clone()),
-                request.cancellation.clone(),
-            ))
+            Ok(reader)
         }
     }
 

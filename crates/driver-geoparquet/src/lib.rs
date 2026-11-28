@@ -35,7 +35,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDi
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::{
-    Bbox, ProjectionMode, PruningComparison, PruningPredicate, PruningScalar, ReadRequest,
+    Bbox, PruningComparison, PruningPredicate, PruningScalar, ReadRequest,
 };
 use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
@@ -807,17 +807,6 @@ fn mappa_campi_fisici(out_schema: &SchemaRef, parquet_schema: &SchemaRef) -> Res
     Ok(visible_to_physical)
 }
 
-/// Un `field id` richiesto in projection `Required` che lo schema non ha.
-///
-/// Esce l'indice, che viene dalla richiesta del chiamante ed e' un numero
-/// strutturale; nient'altro.
-fn campo_fuori_range(fid: plenora_io_model::contract::FieldId) -> PlenoraIoError {
-    PlenoraIoError::non_supportato_redatto(&PublicMessage::CuratedWith(
-        "projection Required: field id fuori range,",
-        NumeroStrutturale::Indice(u64::from(fid.0)),
-    ))
-}
-
 fn fmt_err(reason: &PublicMessage) -> PlenoraIoError {
     PlenoraIoError::formato_redatto("geoparquet", reason)
 }
@@ -1284,7 +1273,10 @@ fn contract_from_footer(
     contract.schema = plenora_io_model::primary::emit(&contract.schema, Some(geom_idx))?;
     // Verifica il contratto contro lo schema prodotto dal mapping del footer;
     // anche i batch runtime devono usare questo schema definitivo.
-    plenora_io_model::primary::validate_contract(&contract)?;
+    #[cfg(test)]
+    {
+        plenora_io_model::primary::validate_contract(&contract)?;
+    }
     Ok((contract, altre_geometrie))
 }
 
@@ -1635,10 +1627,31 @@ impl OpenDatasetHandle for GeoParquetDataset {
         DESCRIPTOR.fidelity_assessment()
     }
 
+    fn read_constraints(&self, _index: usize) -> plenora_io_core::driver::ReadConstraints<'_> {
+        plenora_io_core::driver::ReadConstraints {
+            unsupported_fields: &self.altre_geometrie,
+            ..Default::default()
+        }
+    }
+    fn native_read_loss(&self, _index: usize) -> LossReport {
+        self.loss.clone()
+    }
+    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+    #[cfg(test)]
+    #[allow(deprecated)]
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
         plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        // Prima di riaprire il file: il rifiuto viene prima di ogni effetto.
-        rifiuta_le_altre_geometrie(&self.altre_geometrie, request.projected_fields.as_deref())?;
+        let verified = plenora_io_core::driver::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+        Some(&DESCRIPTOR)
+    }
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        verified: &plenora_io_core::driver::VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
         let (sorgente, builder) = self.apri_verificato();
 
         // Projection pushdown (Fase 2C): se richiesto, leggi SOLO quelle colonne.
@@ -1669,26 +1682,8 @@ impl OpenDatasetHandle for GeoParquetDataset {
                 self.layers[0].clone(),
                 ProjectionMask::all(),
             ),
-            Some(field_ids) => {
-                let ncols = self.out_schema.fields().len();
-                let mut logical_idx: Vec<usize> = Vec::new();
-                for fid in field_ids {
-                    let i = fid.0 as usize;
-                    if i >= ncols {
-                        if request.projection_mode == ProjectionMode::Required {
-                            return Err(campo_fuori_range(*fid));
-                        }
-                        continue;
-                    }
-                    if !logical_idx.contains(&i) {
-                        logical_idx.push(i);
-                    }
-                }
-                logical_idx.sort_unstable();
-                // Schema proiettato: sottoinsieme in ordine originale (geometria già
-                // ri-etichettata geoarrow.wkb se presente fra le colonne scelte).
-                let (_, projected_layer) =
-                    plenora_io_core::project_layer_contract(&self.layers[0], request)?;
+            Some(_) => {
+                let (logical_idx, projected_layer) = verified.projection();
                 let projected = projected_layer.contract.schema.clone();
                 // Traduce gli indici logici richiesti nei corrispondenti
                 // indici fisici prima di costruire la mask.
@@ -1756,10 +1751,7 @@ impl OpenDatasetHandle for GeoParquetDataset {
             loss: LossReport::default(),
             observed_covering: std::collections::BTreeSet::new(),
         });
-        Ok(plenora_io_core::with_cancellation(
-            loss_table::with_native_report(reader, self.loss.clone()),
-            request.cancellation.clone(),
-        ))
+        Ok(reader)
     }
 }
 
@@ -2583,26 +2575,6 @@ fn nomina_le_altre_geometrie(
     );
 }
 
-/// Rifiuta i campi marcati `GeoArrow` ma non dichiarati in `geo.columns`.
-/// La selezione esplicita puo' escluderli senza degradarli a binario.
-fn rifiuta_le_altre_geometrie(altre: &[usize], selezione: Option<&[FieldId]>) -> Result<()> {
-    // Senza projection esce tutto lo schema; con una projection, cio' che
-    // nomina.
-    let toccata = selezione.map_or(!altre.is_empty(), |campi| {
-        campi
-            .iter()
-            .any(|campo| altre.contains(&(campo.0 as usize)))
-    });
-    if toccata {
-        return Err(PlenoraIoError::non_supportato_redatto(
-            &PublicMessage::Curated(
-                "GeoParquet: la lettura comprende una geometria Arrow non dichiarata in geo.columns",
-            ),
-        ));
-    }
-    Ok(())
-}
-
 // --- bbox covering (spatial pruning, 2C) -----------------------------------
 
 /// Colonne bbox interne (covering "plenora"): 4 f64 flat per row, con statistiche
@@ -3418,3 +3390,6 @@ fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
 }
 #[cfg(test)]
 static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+use plenora_io_core::ProjectionMode;

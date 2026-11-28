@@ -572,9 +572,26 @@ impl OpenDatasetHandle for CsvDataset {
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         DESCRIPTOR.fidelity_assessment()
     }
+    fn native_read_loss(&self, _index: usize) -> LossReport {
+        self.loss.clone()
+    }
+    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+    #[cfg(test)]
+    #[allow(deprecated)]
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        let (indices, layer) =
-            plenora_io_core::driver::prepare_projected_layer(self, &DESCRIPTOR, request)?;
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+        let verified = plenora_io_core::driver::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+        Some(&DESCRIPTOR)
+    }
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        verified: &plenora_io_core::driver::VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
+        let (indices, layer) = verified.projection();
         let include_geometry = self.geom.is_some() && indices.binary_search(&0).is_ok();
         let attrs = indices
             .iter()
@@ -599,10 +616,7 @@ impl OpenDatasetHandle for CsvDataset {
             layer,
             request.scope.row_limit(),
         )?;
-        Ok(plenora_io_core::with_cancellation(
-            loss_table::with_native_report(reader, self.loss.clone()),
-            request.cancellation.clone(),
-        ))
+        Ok(reader)
     }
 }
 

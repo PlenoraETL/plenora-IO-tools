@@ -15,6 +15,38 @@ def check_ipc_prefix(source):
     expected = "valida_e_proietta(b.slice(0,b.num_rows().min(remaining)),proiezione.as_deref(),)"
     assert compact.count(expected) == 2, "IPC must limit both file and stream before value validation"
 
+def rust_body(source, declaration):
+    """Corpo delimitato da graffe per le dichiarazioni controllate del gate."""
+    start = source.index("{", source.index(declaration))
+    depth = 1
+    end = start + 1
+    while depth:
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
+    return source[start:end]
+
+
+def check_reader_routes(adapters):
+    """Ogni percorso del reader unificato raggiunge la guardia Arrow unica."""
+    assert re.findall(r"impl LayerReader for (\w+)", adapters) == [
+        "VerifiedReader", "SingleActiveLayerReader"]
+    assert "self.inner.next_batch()" not in adapters
+    assert "inner.next_batch()" not in adapters
+    assert adapters.count("super::next_external_batch(") == 2
+    pull = rust_body(adapters, "fn pull_batch(")
+    assert pull.count("super::next_external_batch(") == 1
+    assert "check_cancelled(&self.cancellation" in pull
+    assert rust_body(adapters, "fn drain_operation(").count("self.pull_batch()") == 2
+    output = rust_body(adapters, "fn next_output(")
+    assert "self.drain_operation()" in output and "self.pull_batch()" in output
+    unified = rust_body(adapters, "impl LayerReader for VerifiedReader")
+    assert "self.next_output()" in unified
+    gate = rust_body(adapters, "impl LayerReader for SingleActiveLayerReader")
+    assert gate.count("super::next_external_batch(") == 1
+    for facade in ("with_cancellation", "with_batch_target", "with_native_report"):
+        assert "VerifiedReader::direct(" in rust_body(adapters, "fn " + facade + "(")
+
+
 def main(runtime=True):
     arrow = ast.parse((ROOT / "sdk/python/src/plenora_io/_arrow.py").read_text(encoding="utf-8"))
     funcs = {n.name: n for n in arrow.body if isinstance(n, ast.FunctionDef)}
@@ -43,9 +75,7 @@ def main(runtime=True):
             writers.append(path.parent.parent.name)
     assert len(writers) == 10, writers
     adapters = (ROOT / "crates/plenora-io-core/src/driver/reader_adapters.rs").read_text(encoding="utf-8")
-    assert "self.inner.next_batch()" not in adapters
-    assert "inner.next_batch()" not in adapters
-    assert adapters.count("super::next_external_batch(") == 5
+    check_reader_routes(adapters)
     ipc = (ROOT / "crates/driver-ipc/src/lib.rs").read_text(encoding="utf-8")
     assert "File::open(&path)?, projection" not in ipc
     check_ipc_prefix(ipc)
@@ -138,7 +168,7 @@ def main(runtime=True):
     }.items():
         source = (ROOT / "crates/plenora-io-core/src" / relative).read_text(encoding="utf-8")
         assert source.count("validate_external_batch(") == count, relative
-    print("Client.write -> scrivi_ipc; 10 driver -> with_write_validation; 5 adapter -> next_external_batch; IPC file/stream -> valida_e_proietta")
+    print("Client.write -> scrivi_ipc; 10 driver -> with_write_validation; reader unificato e gate esclusivita -> next_external_batch; IPC file/stream -> valida_e_proietta")
 
 if __name__ == "__main__":
     import argparse

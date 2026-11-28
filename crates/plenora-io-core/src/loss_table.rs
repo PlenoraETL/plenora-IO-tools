@@ -939,27 +939,7 @@ pub fn with_native_report(
     inner: Box<dyn crate::LayerReader>,
     loss: crate::LossReport,
 ) -> Box<dyn crate::LayerReader> {
-    Box::new(NativeReportReader { inner, loss })
-}
-struct NativeReportReader {
-    inner: Box<dyn crate::LayerReader>,
-    loss: crate::LossReport,
-}
-impl crate::LayerReader for NativeReportReader {
-    fn contract(&self) -> &plenora_io_model::contract::LayerContract {
-        self.inner.contract()
-    }
-    fn next_batch(&mut self) -> plenora_io_model::Result<Option<arrow_array::RecordBatch>> {
-        self.inner.next_batch()
-    }
-    fn accepted_total(&self) -> Option<u64> {
-        self.inner.accepted_total()
-    }
-    fn loss_report(&self) -> crate::LossReport {
-        let mut loss = self.inner.loss_report();
-        loss.merge(&self.loss);
-        loss
-    }
+    crate::driver::with_native_report(inner, loss)
 }
 
 const SHP_NATIVE_CLASSES: [ArrowTypeClass; native_class_count(NativeDriver::Shp)] =

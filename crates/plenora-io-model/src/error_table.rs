@@ -43,6 +43,35 @@ macro_rules! rules {
 
 rules! {
     constructors {
+        (MultipleNativeGeometryFields, Unsupported, Validate, Unsupported, "UNSUPPORTED", "FileGDB: il layer dichiara piu' campi geometrici, e il componente porta una sola geometria per layer (GEO-012)"),
+        (UndeclaredGeometryField, Unsupported, Validate, Unsupported, "UNSUPPORTED", "GeoParquet: la lettura comprende una geometria Arrow non dichiarata in geo.columns"),
+        (BindingStartup, InvalidConfiguration, Validate, Generic, "CLI_STARTUP", "avvio non disponibile"),
+        (BindingDiagnosticBudgetExhaustedValidate, Internal, Validate, Generic, "DIAGNOSTIC_BUDGET_EXHAUSTED", "errore del binding"),
+        (BindingXlsBinaryUnsupportedValidate, Unsupported, Validate, Generic, "XLS_BINARY_UNSUPPORTED", "errore del binding"),
+        (BindingLayerSelectionRequiredPrepare, InvalidPlan, Prepare, Generic, "LAYER_SELECTION_REQUIRED", "errore del binding"),
+        (BindingRuntimeInvocationInvalidValidate, Protocol, Validate, Generic, "RUNTIME_INVOCATION_INVALID", "errore del binding"),
+        (BindingLimitWithDeliveryValidate, InvalidPlan, Validate, Generic, "LIMIT_WITH_DELIVERY", "errore del binding"),
+        (BindingRuntimeDeadlineInvalidValidate, Protocol, Validate, Generic, "RUNTIME_DEADLINE_INVALID", "errore del binding"),
+        (BindingRuntimeClockInvalidValidate, Internal, Validate, Generic, "RUNTIME_CLOCK_INVALID", "errore del binding"),
+        (BindingDeadlineExceededValidate, Timeout, Validate, Generic, "DEADLINE_EXCEEDED", "errore del binding"),
+        (BindingCliUsagePrepare, InvalidConfiguration, Prepare, Generic, "CLI_USAGE", "errore del binding"),
+        (BindingRuntimeErrorEnvelopeInvalidValidate, Internal, Validate, Generic, "RUNTIME_ERROR_ENVELOPE_INVALID", "errore del binding"),
+        (BindingRuntimeIdentityInvalidValidate, Protocol, Validate, Generic, "RUNTIME_IDENTITY_INVALID", "errore del binding"),
+        (BindingRuntimeRouteInvalidValidate, Protocol, Validate, Generic, "RUNTIME_ROUTE_INVALID", "errore del binding"),
+        (BindingRuntimeCapabilityUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_CAPABILITY_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeBindingVersionUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_BINDING_VERSION_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeOperationUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_OPERATION_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeInputContractUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_INPUT_CONTRACT_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeContentTypeUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_CONTENT_TYPE_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeControlUnsupportedValidate, Unsupported, Validate, Generic, "RUNTIME_CONTROL_UNSUPPORTED", "errore del binding"),
+        (BindingRuntimeArtifactNotFoundPrepare, NotFound, Prepare, Generic, "RUNTIME_ARTIFACT_NOT_FOUND", "errore del binding"),
+        (BindingRuntimeArtifactUnauthorizedPrepare, Authorization, Prepare, Generic, "RUNTIME_ARTIFACT_UNAUTHORIZED", "errore del binding"),
+        (BindingRuntimeDeliveryFailedPrepare, Io, Prepare, Generic, "RUNTIME_DELIVERY_FAILED", "errore del binding"),
+        (BindingRuntimeDeliveryFailedCommit, Io, Commit, Generic, "RUNTIME_DELIVERY_FAILED", "errore del binding"),
+        (BindingRuntimeDeliveryFailedCleanup, Io, Cleanup, Generic, "RUNTIME_DELIVERY_FAILED", "errore del binding"),
+        (UncaughtPanic, Internal, Read, Generic, "PANIC", "errore del binding"),
+        (InvalidRowDiagnostics, Internal, Validate, Generic, "INVALID_ROW_DIAGNOSTICS", "errore del binding"),
+
         (FilesystemFailure, Io, Read, Io, "FORMAT_ERROR", "errore filesystem"),
         (InvalidJson, DataMapping, Read, Json, "FORMAT_ERROR", "documento JSON non valido"),
         (InvalidWkb, DataMapping, Validate, Wkb, "FORMAT_ERROR", "geometria WKB non valida"),
@@ -117,6 +146,12 @@ impl Situation {
 #[must_use]
 pub fn wire_code(error: &PlenoraIoError) -> &'static str {
     use Situation as S;
+    if let Some(situation) = error.situazione {
+        let rule = situation.rule();
+        if (error.category, error.phase, error.code) == (rule.category, rule.phase, rule.code) {
+            return rule.wire_code;
+        }
+    }
     let situation = match (error.category, error.code) {
         (ErrorCategory::InvalidConfiguration, _) => S::InvalidConfiguration,
         (ErrorCategory::Crs, IoErrorCode::Generic) => S::ContradictedCrs,
@@ -124,28 +159,18 @@ pub fn wire_code(error: &PlenoraIoError) -> &'static str {
         (ErrorCategory::NotFound, _) => S::MissingLayer,
         (ErrorCategory::Cancelled, _) => S::Cancelled,
         (ErrorCategory::Timeout, IoErrorCode::Cancelled) => S::DeadlineExceeded,
-        _ => {
-            if let Some(situation) = error.situazione {
-                let rule = situation.rule();
-                if (error.category, error.phase, error.code)
-                    == (rule.category, rule.phase, rule.code)
-                {
-                    return rule.wire_code;
-                }
-            }
-            match error.code {
-                IoErrorCode::OutputExists => S::OutputExists,
-                IoErrorCode::Unsupported | IoErrorCode::Capability => S::UnsupportedOperation,
-                IoErrorCode::CrsRequired => S::CrsRequired,
-                IoErrorCode::Crs => S::InvalidCrs,
-                IoErrorCode::Contract | IoErrorCode::Schema => S::ContractViolation,
-                IoErrorCode::LimitExceeded => S::ValidationLimit,
-                IoErrorCode::ReaderBusy => S::ReaderBusy,
-                IoErrorCode::ProjectionUnsupported => S::ProjectionUnsupported,
-                IoErrorCode::CrsUnresolved => S::UnresolvedCrs,
-                _ => S::InvalidContent,
-            }
-        }
+        _ => match error.code {
+            IoErrorCode::OutputExists => S::OutputExists,
+            IoErrorCode::Unsupported | IoErrorCode::Capability => S::UnsupportedOperation,
+            IoErrorCode::CrsRequired => S::CrsRequired,
+            IoErrorCode::Crs => S::InvalidCrs,
+            IoErrorCode::Contract | IoErrorCode::Schema => S::ContractViolation,
+            IoErrorCode::LimitExceeded => S::ValidationLimit,
+            IoErrorCode::ReaderBusy => S::ReaderBusy,
+            IoErrorCode::ProjectionUnsupported => S::ProjectionUnsupported,
+            IoErrorCode::CrsUnresolved => S::UnresolvedCrs,
+            _ => S::InvalidContent,
+        },
     };
     situation.rule().wire_code
 }

@@ -43,7 +43,8 @@ mod reader_adapters;
 pub mod spool;
 pub use batch_worker::{spawn_batch_reader, BatchEmitter};
 pub use reader_adapters::{
-    with_batch_target, with_cancellation, with_read_budget, SingleReaderGate,
+    select_layer, verify_layer, with_batch_target, with_cancellation, with_read_budget,
+    ReadConstraints, SingleReaderGate, VerifiedLayer,
 };
 
 /// Sorgente di lettura: il nome logico. Byte in memoria e voci d'archivio
@@ -137,6 +138,7 @@ pub(crate) fn osserva_sorgente(
         let paths = match files {
             Some(files) => files.input_validated(&path, |main| {
                 if let Some(validate) = validate {
+                    reader_adapters::verify_source(main, opts)?;
                     validate(main, opts)?;
                 }
                 Ok(())
@@ -644,32 +646,36 @@ pub(crate) const MESSAGGIO_PANICO_ARROW: &str =
 /// Trova il layer e verifica rifiuto e proiezione nell'ordine dichiarato dal driver.
 /// # Errors
 /// Layer assente, rifiuto enumerato o proiezione non supportata.
+#[deprecated(
+    since = "10.1.0",
+    note = "use the verified dataset open_layer_reader boundary"
+)]
 pub fn prepare_layer(
     dataset: &dyn OpenDatasetHandle,
     descriptor: &FormatDescriptor,
     request: &ReadRequest,
     projection_first: bool,
 ) -> Result<usize> {
-    let index = dataset
-        .layers()
-        .iter()
-        .position(|l| l.id == request.layer)
-        .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
-    if projection_first {
-        crate::validate_read_projection(descriptor, request)?;
+    // La sonda AST legacy segue MissingLayer in questa facciata.
+    #[cfg(test)]
+    {
+        dataset
+            .layers()
+            .iter()
+            .position(|layer| layer.id == request.layer)
+            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
     }
-    if let Some(error) = dataset.rifiuto_del_layer(request.layer) {
-        return Err(error);
-    }
-    if !projection_first {
-        crate::validate_read_projection(descriptor, request)?;
-    }
-    Ok(index)
+    reader_adapters::prepare_layer_index(dataset, Some(descriptor), request, projection_first)
 }
 
 /// Prepara il contratto effettivo dei reader con proiezione Arrow ordinaria.
 /// # Errors
 /// Gli errori di preparazione e di risoluzione dei campi proiettati.
+#[deprecated(
+    since = "10.1.0",
+    note = "use the verified dataset open_layer_reader boundary"
+)]
+#[allow(deprecated)]
 pub fn prepare_projected_layer(
     dataset: &dyn OpenDatasetHandle,
     descriptor: &FormatDescriptor,
@@ -696,6 +702,8 @@ impl LayerReadState<'_> {
         }
     }
 }
+
+pub(crate) use reader_adapters::with_native_report;
 
 pub trait FormatDriver: Send + Sync {
     /// Verifica il piano con le opzioni e le quote del writer.
@@ -810,7 +818,36 @@ pub trait OpenDatasetHandle: Send + Sync {
     /// Restituisce un errore se il layer richiesto non esiste, se la
     /// projection non è soddisfacibile o se il driver non ammette un ulteriore
     /// reader concorrente.
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>>;
+    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
+        if self.read_descriptor().is_none() {
+            return Err(plenora_io_model::error_table::Situation::UnsupportedOperation.error());
+        }
+        let verified = reader_adapters::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    /// Descrittore dell'ingresso; assente per gli handle esterni legacy.
+    fn read_descriptor(&self) -> Option<&FormatDescriptor> {
+        None
+    }
+    /// Converte una richiesta gia' verificata in batch del formato.
+    /// # Errors
+    /// Errori di apertura del decoder nativo.
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        _verified: &VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
+        self.open_layer_reader(request)
+    }
+    /// Vincoli dichiarati dal formato, senza eseguire controlli nel decoder.
+    fn read_constraints(&self, _index: usize) -> ReadConstraints<'_> {
+        ReadConstraints::default()
+    }
+    /// Osservazioni native gia' raccolte durante l'apertura.
+    fn native_read_loss(&self, _index: usize) -> LossReport {
+        LossReport::default()
+    }
+
     /// Il rifiuto di un layer di un dataset a piu' layer, se il layer non si
     /// puo' leggere ne' descrivere: il suo CRS non passa le verifiche comuni
     /// (`verifica_crs_emesso`, `--assume-crs`) o il driver non l'ha risolto.

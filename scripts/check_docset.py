@@ -604,7 +604,8 @@ def product_blocks(binary):
     envelope_source = (ROOT / "crates/plenora-io-tools/src/busta.rs").read_text(encoding="utf-8")
     contracts = re.findall(r'"([a-z-]+)" => "(plenora-[^"]+)"\.to_owned', envelope_source)
     contracts.append(("--version", actual["contract"]))
-    error_contract = re.search(r'let busta_intera = json!\(\{.*?"contract": "([^"]+)"', source, re.S)
+    output_source = (ROOT / "crates/plenora-io-tools/src/busta/uscita.rs").read_text(encoding="utf-8")
+    error_contract = re.search(r'Err\(error\) => \("error", "([^"]+)"\.to_owned\(\), "error", error\)', output_source)
     if error_contract is None:
         raise ValueError("contratto della busta di errore non trovato")
     contracts.append(("errori", error_contract[1]))

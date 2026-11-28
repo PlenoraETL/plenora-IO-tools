@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use arrow_array::{Array, BinaryArray, LargeBinaryArray, RecordBatch};
 use plenora_io_model::budget::{
-    ConcurrencyLease, InternalMemoryLease, OperationBudget, OperationCounter,
+    ConcurrencyLease, CountedLease, InternalMemoryLease, OperationBudget, OperationCounter,
 };
 use plenora_io_model::contract::{
     CoordinateDimensions, GeometryEncoding, GeometryType, LayerContract, LayerId,
@@ -28,6 +28,165 @@ use crate::request::{effective_batch_rows, incremental_batch_memory_size, BatchT
 use super::{limite_o_scadenza, saturating_usize, LayerReader, OpenDatasetHandle};
 use crate::driver::spool::StagedSpool;
 
+/// Guardia preventiva prima dei parser strutturali: la stessa quota cumulativa
+/// viene addebitata alla scoperta delle entry, senza leggere fuori budget.
+pub(super) fn verify_source(path: &std::path::Path, opts: &crate::ReadOptions) -> Result<()> {
+    let path = crate::SourceData::from(path.to_path_buf());
+    opts.ensure_active()?;
+    if path.length().unwrap_or(0) > opts.max_input_bytes() {
+        return Err(
+            plenora_io_model::quota::Quota::InputBytes.exceeded(plenora_io_model::ErrorPhase::Read)
+        );
+    }
+    Ok(())
+}
+
+/// Vincoli nativi descritti dall'ingresso e applicati dalla verifica comune.
+#[derive(Default)]
+pub struct ReadConstraints<'a> {
+    pub unsupported_fields: &'a [usize],
+    pub native_geometry_count: Option<usize>,
+}
+impl ReadConstraints<'_> {
+    /// Verifica i vincoli sullo scope di colonne richiesto.
+    /// # Errors
+    /// Geometrie native non rappresentabili o colonne geometriche non dichiarate.
+    pub fn verify(&self, fields: Option<&[plenora_io_model::contract::FieldId]>) -> Result<()> {
+        use plenora_io_model::error_table::Situation;
+        if self.native_geometry_count.is_some_and(|count| count > 1) {
+            return Err(Situation::MultipleNativeGeometryFields.error());
+        }
+        if fields.map_or(!self.unsupported_fields.is_empty(), |fields| {
+            fields
+                .iter()
+                .any(|field| self.unsupported_fields.contains(&(field.0 as usize)))
+        }) {
+            return Err(Situation::UndeclaredGeometryField.error());
+        }
+        Ok(())
+    }
+}
+
+/// Contratto e indici prodotti dalla verifica comune, prima di aprire il decoder.
+pub struct VerifiedLayer {
+    index: usize,
+    indices: Vec<usize>,
+    layer: LayerContract,
+}
+impl VerifiedLayer {
+    #[must_use]
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+    #[must_use]
+    pub fn projection(&self) -> (Vec<usize>, LayerContract) {
+        (self.indices.clone(), self.layer.clone())
+    }
+}
+
+pub(super) fn prepare_layer_index<D: OpenDatasetHandle + ?Sized>(
+    dataset: &D,
+    descriptor: Option<&crate::FormatDescriptor>,
+    request: &crate::ReadRequest,
+    projection_first: bool,
+) -> Result<usize> {
+    let index = dataset
+        .layers()
+        .iter()
+        .position(|l| l.id == request.layer)
+        .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
+    if projection_first {
+        if let Some(descriptor) = descriptor {
+            crate::validate_read_projection(descriptor, request)?;
+        }
+    }
+    if let Some(error) = dataset.rifiuto_del_layer(request.layer) {
+        return Err(error);
+    }
+    if !projection_first {
+        if let Some(descriptor) = descriptor {
+            crate::validate_read_projection(descriptor, request)?;
+        }
+    }
+    Ok(index)
+}
+
+/// Risolve layer e proiezione prima di aprire il decoder.
+/// # Errors
+/// Layer mancante o rifiutato, selezione incoerente o proiezione non supportata.
+pub fn verify_layer<D: OpenDatasetHandle + ?Sized>(
+    dataset: &D,
+    request: &crate::ReadRequest,
+) -> Result<VerifiedLayer> {
+    select_layer(dataset, Some(request.layer))?;
+    let descriptor = dataset.read_descriptor();
+    let index = prepare_layer_index(dataset, descriptor, request, false)?;
+    dataset
+        .read_constraints(index)
+        .verify(request.projected_fields.as_deref())?;
+    let source = &dataset.layers()[index];
+    let (indices, layer) = if let Some(descriptor) = descriptor {
+        if descriptor.projection_support() == crate::ProjectionSupport::Exact {
+            crate::request::project_verified_contract(source, request).map_err(|error| {
+                // GeoParquet ha storicamente classificato l'indice fuori range come unsupported.
+                if descriptor.id() == "geoparquet" && error.code == IoErrorCode::Contract {
+                    let mut error = error;
+                    error.category = ErrorCategory::Unsupported;
+                    error.code = IoErrorCode::Unsupported;
+                    error.situazione = None;
+                    error
+                } else {
+                    error
+                }
+            })?
+        } else {
+            (
+                (0..source.contract.schema.fields().len()).collect(),
+                source.clone(),
+            )
+        }
+    } else {
+        (
+            (0..source.contract.schema.fields().len()).collect(),
+            source.clone(),
+        )
+    };
+    Ok(VerifiedLayer {
+        index,
+        indices,
+        layer,
+    })
+}
+
+/// Selezione comune per API, inspect, read e convert.
+/// # Errors
+/// Selezione esplicita in conflitto o dataset che richiede un indice.
+pub fn select_layer<D: OpenDatasetHandle + ?Sized>(
+    dataset: &D,
+    requested: Option<LayerId>,
+) -> Result<LayerId> {
+    use plenora_io_model::error_table::Situation;
+    let explicit = dataset.explicit_layer();
+    if let Some(id) = requested {
+        if explicit.is_some_and(|selected| selected != id) {
+            return Err(Situation::InvalidConfiguration.error_with(&PublicMessage::Curated(
+                "selezione oggetto in fase validate: opzione di formato e layer indicano oggetti diversi")));
+        }
+        return Ok(id);
+    }
+    if let Some(id) = explicit.or_else(|| dataset.default_layer()) {
+        return Ok(id);
+    }
+    if let [layer] = dataset.layers() {
+        return Ok(layer.id);
+    }
+    Err(
+        Situation::BindingLayerSelectionRequiredPrepare.error_with(&PublicMessage::Curated(
+            "scegliere --layer: selezione automatica richiede un solo oggetto totale e leggibile",
+        )),
+    )
+}
+
 /// Collega budget, quote condivise e verifica del CRS assunto ai reader del dataset, propagando
 /// errori strutturali e di budget.
 ///
@@ -42,90 +201,101 @@ pub fn with_read_budget(
     opts: &crate::driver::ReadOptions,
     physical_row_indices_attestable: bool,
 ) -> Result<Box<dyn OpenDatasetHandle>> {
-    if let Some(assunto) = opts.assume_crs.as_deref() {
-        plenora_io_model::crs::valida_crs_assunto(assunto)?;
-    }
-    let mut rifiuti = BTreeMap::new();
-    for layer in dataset.layers() {
-        if dataset.rifiuto_del_layer(layer.id).is_some() {
-            continue;
+    DatasetVerificato::with_read_budget(dataset, opts, physical_row_indices_attestable)
+        .map(|dataset| Box::new(dataset) as Box<dyn OpenDatasetHandle>)
+}
+
+impl DatasetVerificato {
+    fn with_read_budget(
+        dataset: Box<dyn OpenDatasetHandle>,
+        opts: &crate::driver::ReadOptions,
+        physical_row_indices_attestable: bool,
+    ) -> Result<Self> {
+        if let Some(assunto) = opts.assume_crs.as_deref() {
+            plenora_io_model::crs::valida_crs_assunto(assunto)?;
         }
-        if let Err(error) = plenora_io_model::primary::validate_contract(&layer.contract) {
-            rifiuti.insert(layer.id.0, error);
-            continue;
-        }
-        let geometrie = match layer.contract.geometries() {
-            Ok(geometrie) => geometrie,
-            Err(errore) => {
-                rifiuti.insert(layer.id.0, errore);
+        let mut rifiuti = BTreeMap::new();
+        for layer in dataset.layers() {
+            if dataset.rifiuto_del_layer(layer.id).is_some() {
                 continue;
             }
-        };
-        if geometrie.is_empty() && opts.assume_crs.is_some() {
-            rifiuti.insert(
-                layer.id.0,
-                plenora_io_model::error_table::Situation::IneffectiveCrsAssumption.error(),
-            );
-            continue;
-        }
-        for geometria in &geometrie {
-            // Il contratto nomina la colonna geometrica, e chi la cerca nei
-            // batch -- la validazione, il conteggio dei componenti, gli esempi
-            // di perdita, chi consuma l'Arrow -- la cerca per nome. Un nome
-            // che lo schema ripete fa trovare la prima occorrenza, che puo'
-            // non essere la geometria: un campo validato al posto di un altro,
-            // in silenzio. Il nome ambiguo si rifiuta qui, per ogni driver.
-            let omonimi = layer
-                .contract
-                .schema
-                .fields()
-                .iter()
-                .filter(|campo| campo.name() == &geometria.name)
-                .count();
-            if omonimi > 1 {
-                rifiuti.insert(layer.id.0, PlenoraIoError::schema_redatto(&PublicMessage::Curated(
+            if let Err(error) = plenora_io_model::primary::validate_contract(&layer.contract) {
+                rifiuti.insert(layer.id.0, error);
+                continue;
+            }
+            let geometrie = match layer.contract.geometries() {
+                Ok(geometrie) => geometrie,
+                Err(errore) => {
+                    rifiuti.insert(layer.id.0, errore);
+                    continue;
+                }
+            };
+            if geometrie.is_empty() && opts.assume_crs.is_some() {
+                rifiuti.insert(
+                    layer.id.0,
+                    plenora_io_model::error_table::Situation::IneffectiveCrsAssumption.error(),
+                );
+                continue;
+            }
+            for geometria in &geometrie {
+                // Il contratto nomina la colonna geometrica, e chi la cerca nei
+                // batch -- la validazione, il conteggio dei componenti, gli esempi
+                // di perdita, chi consuma l'Arrow -- la cerca per nome. Un nome
+                // che lo schema ripete fa trovare la prima occorrenza, che puo'
+                // non essere la geometria: un campo validato al posto di un altro,
+                // in silenzio. Il nome ambiguo si rifiuta qui, per ogni driver.
+                let omonimi = layer
+                    .contract
+                    .schema
+                    .fields()
+                    .iter()
+                    .filter(|campo| campo.name() == &geometria.name)
+                    .count();
+                if omonimi > 1 {
+                    rifiuti.insert(layer.id.0, PlenoraIoError::schema_redatto(&PublicMessage::Curated(
                     "colonna geometrica ambigua: il suo nome compare piu' volte nello schema del \
                      layer",
                 )));
-                break;
-            }
-            // GEO-005 e GEO-020 sul CRS emesso, per ogni driver: nessuno emette
-            // una definizione o un identificatore che la scrittura IPC rifiuterebbe.
-            let verifica = plenora_io_model::crs::verifica_crs_assunto(
-                opts.assume_crs.as_deref(),
-                &geometria.crs,
-            )
-            .and_then(|()| plenora_io_model::crs::verifica_crs_emesso(&geometria.crs));
-            if let Err(errore) = verifica {
-                rifiuti.insert(layer.id.0, errore);
-            }
-        }
-    }
-    // Un formato che non conserva gli oggetti illeggibili trasforma in errore
-    // d'apertura i rifiuti che **questi controlli comuni** hanno deciso. Un
-    // rifiuto che il driver stesso dichiara (`rifiuto_del_layer`) e' invece
-    // sempre uno stato enumerato: il driver ha gia' scelto di descrivere il
-    // layer e di non leggerlo -- lo Shapefile senza `.prj`, il DBF che non si
-    // decodifica, il CSV con geometria e senza CRS (L-IO3) -- e `io.inspect`
-    // lo pubblica con le proposte. Fino alla 10.0.0 anche quel rifiuto
-    // chiudeva l'apertura, e il driver non aveva modo di dire «c'e', ma».
-    if !dataset.preserves_unreadable_objects() {
-        for layer in dataset.layers() {
-            if let Some(error) = rifiuti.remove(&layer.id.0) {
-                return Err(error);
+                    break;
+                }
+                // GEO-005 e GEO-020 sul CRS emesso, per ogni driver: nessuno emette
+                // una definizione o un identificatore che la scrittura IPC rifiuterebbe.
+                let verifica = plenora_io_model::crs::verifica_crs_assunto(
+                    opts.assume_crs.as_deref(),
+                    &geometria.crs,
+                )
+                .and_then(|()| plenora_io_model::crs::verifica_crs_emesso(&geometria.crs));
+                if let Err(errore) = verifica {
+                    rifiuti.insert(layer.id.0, errore);
+                }
             }
         }
+        // Un formato che non conserva gli oggetti illeggibili trasforma in errore
+        // d'apertura i rifiuti che **questi controlli comuni** hanno deciso. Un
+        // rifiuto che il driver stesso dichiara (`rifiuto_del_layer`) e' invece
+        // sempre uno stato enumerato: il driver ha gia' scelto di descrivere il
+        // layer e di non leggerlo -- lo Shapefile senza `.prj`, il DBF che non si
+        // decodifica, il CSV con geometria e senza CRS (L-IO3) -- e `io.inspect`
+        // lo pubblica con le proposte. Fino alla 10.0.0 anche quel rifiuto
+        // chiudeva l'apertura, e il driver non aveva modo di dire «c'e', ma».
+        if !dataset.preserves_unreadable_objects() {
+            for layer in dataset.layers() {
+                if let Some(error) = rifiuti.remove(&layer.id.0) {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(Self {
+            vista: opts.vista.clone(),
+            dataset,
+            budget: opts.budget().clone(),
+            physical_row_indices_attestable,
+            rifiuti,
+        })
     }
-    Ok(Box::new(BudgetedDataset {
-        vista: opts.vista.clone(),
-        dataset,
-        budget: opts.budget().clone(),
-        physical_row_indices_attestable,
-        rifiuti,
-    }))
 }
 
-struct BudgetedDataset {
+struct DatasetVerificato {
     dataset: Box<dyn OpenDatasetHandle>,
     vista: Option<Arc<crate::archivio::Vista>>,
     budget: OperationBudget,
@@ -134,7 +304,13 @@ struct BudgetedDataset {
     rifiuti: BTreeMap<u32, PlenoraIoError>,
 }
 
-impl OpenDatasetHandle for BudgetedDataset {
+impl OpenDatasetHandle for DatasetVerificato {
+    fn read_constraints(&self, index: usize) -> ReadConstraints<'_> {
+        self.dataset.read_constraints(index)
+    }
+    fn read_descriptor(&self) -> Option<&crate::FormatDescriptor> {
+        self.dataset.read_descriptor()
+    }
     fn preserves_unreadable_objects(&self) -> bool {
         self.dataset.preserves_unreadable_objects()
     }
@@ -166,33 +342,28 @@ impl OpenDatasetHandle for BudgetedDataset {
     }
 
     fn righe_stimate(&self, layer: LayerId) -> Option<plenora_io_model::proposte::RigheStimate> {
-        self.dataset.righe_stimate(layer)
+        (!self.rifiuti.contains_key(&layer.0))
+            .then(|| self.dataset.righe_stimate(layer))
+            .flatten()
     }
 
     fn open_layer_reader(
         &self,
         request: &crate::request::ReadRequest,
     ) -> Result<Box<dyn LayerReader>> {
-        if !self
-            .dataset
-            .layers()
-            .iter()
-            .any(|layer| layer.id == request.layer)
-        {
-            return Err(plenora_io_model::error_table::Situation::MissingLayer.error());
-        }
-        if let Some(rifiuto) = self.rifiuto_del_layer(request.layer) {
-            return Err(rifiuto);
-        }
+        let verified = verify_layer(self, request)?;
         self.budget.context().ensure_active()?;
         // Il lease precede intenzionalmente la creazione del reader: diversi
         // driver avviano qui il worker parser e non devono farlo fuori quota.
         let operation_lease = self.budget.context().lease_concurrency()?;
-        let reader = self.dataset.open_layer_reader(request)?;
+        let columns = reserve_columns(&self.budget, &verified.layer)?;
+        let reader = self.dataset.open_verified_reader(request, &verified)?;
+        commit_columns(columns)?;
+        let native_loss = self.dataset.native_read_loss(verified.index);
         let physical_row_indices_attestable = self.physical_row_indices_attestable
             && request.pruning_predicate.is_none()
             && request.spatial_pruning_hint.is_none();
-        BudgetedReader::new(
+        let mut reader = VerifiedReader::verified(
             reader,
             self.budget.clone(),
             physical_row_indices_attestable,
@@ -200,11 +371,10 @@ impl OpenDatasetHandle for BudgetedDataset {
             request.batch_target,
             request.scope,
             operation_lease,
-        )
-        .map(|mut reader| {
-            reader.vista.clone_from(&self.vista);
-            Box::new(reader) as Box<dyn LayerReader>
-        })
+        );
+        reader.vista.clone_from(&self.vista);
+        reader.native_loss = native_loss;
+        Ok(Box::new(reader))
     }
 }
 
@@ -214,10 +384,24 @@ impl OpenDatasetHandle for BudgetedDataset {
 /// I batch passano dalla RAM al file IPC
 /// oltre soglia, con lease vive e picco soglia più batch corrente; la consegna Streaming resta non
 /// implementata.
-struct BudgetedReader {
-    inner: Box<dyn LayerReader>,
+#[derive(Clone, Copy)]
+enum Delivery {
+    Atomic,
+    Direct,
+    Sliced(usize),
+    Diagnostic,
+}
+
+struct VerifiedReader {
+    inner: Option<Box<dyn LayerReader>>,
+    contract: LayerContract,
+    loss: LossReport,
+    native_loss: LossReport,
+    delivery: Delivery,
+    pending: Option<(RecordBatch, usize)>,
+    forwarded_total: Option<u64>,
     vista: Option<Arc<crate::archivio::Vista>>,
-    budget: OperationBudget,
+    budget: Option<OperationBudget>,
     rows_scanned: u64,
     physical_row_indices_attestable: bool,
     /// Costruito al primo batch, con lo schema effettivo di lettura: prima
@@ -228,10 +412,34 @@ struct BudgetedReader {
     cancellation: CancellationToken,
     batch_target: BatchTarget,
     scope: ReadScope,
-    _operation_lease: ConcurrencyLease,
+    operation_lease: Option<ConcurrencyLease>,
 }
 
-impl BudgetedReader {
+fn reserve_columns(
+    budget: &OperationBudget,
+    contract: &LayerContract,
+) -> Result<Option<CountedLease>> {
+    let columns = u64::try_from(contract.contract.schema.fields().len())
+        .map_err(|_| plenora_io_model::quota::Quota::Columns.exceeded(ErrorPhase::Read))?;
+    if columns == 0 {
+        Ok(None)
+    } else {
+        budget
+            .try_lease(OperationCounter::Columns, columns)
+            .map(Some)
+    }
+}
+
+fn commit_columns(columns: Option<CountedLease>) -> Result<()> {
+    if let Some(lease) = columns {
+        let amount = lease.amount();
+        lease.commit(amount)?;
+    }
+    Ok(())
+}
+
+impl VerifiedReader {
+    #[cfg(test)]
     fn new(
         inner: Box<dyn LayerReader>,
         budget: OperationBudget,
@@ -241,29 +449,121 @@ impl BudgetedReader {
         scope: ReadScope,
         operation_lease: ConcurrencyLease,
     ) -> Result<Self> {
-        let columns =
-            u64::try_from(inner.contract().contract.schema.fields().len()).map_err(|_| {
-                plenora_io_model::quota::Quota::Columns.exceeded(plenora_io_model::ErrorPhase::Read)
-            })?;
-        if columns > 0 {
-            budget
-                .try_lease(OperationCounter::Columns, columns)?
-                .commit(columns)?;
-        }
-        Ok(Self {
-            vista: None,
+        commit_columns(reserve_columns(&budget, inner.contract())?)?;
+        Ok(Self::verified(
             inner,
             budget,
-            rows_scanned: 0,
             physical_row_indices_attestable,
+            cancellation,
+            batch_target,
+            scope,
+            operation_lease,
+        ))
+    }
+
+    fn verified(
+        inner: Box<dyn LayerReader>,
+        budget: OperationBudget,
+        physical_row_indices_attestable: bool,
+        cancellation: CancellationToken,
+        batch_target: BatchTarget,
+        scope: ReadScope,
+        operation_lease: ConcurrencyLease,
+    ) -> Self {
+        let mut reader = Self::direct(inner, cancellation, Delivery::Atomic);
+        reader.budget = Some(budget);
+        reader.physical_row_indices_attestable = physical_row_indices_attestable;
+        reader.batch_target = batch_target;
+        reader.scope = scope;
+        reader.operation_lease = Some(operation_lease);
+        reader
+    }
+
+    fn direct(
+        inner: Box<dyn LayerReader>,
+        cancellation: CancellationToken,
+        delivery: Delivery,
+    ) -> Self {
+        Self {
+            contract: inner.contract().clone(),
+            loss: reader_loss(inner.as_ref()),
+            inner: Some(inner),
+            native_loss: LossReport::default(),
+            delivery,
+            pending: None,
+            forwarded_total: None,
+            vista: None,
+            budget: None,
+            rows_scanned: 0,
+            physical_row_indices_attestable: false,
             spool: None,
             drained: false,
             terminal_error: None,
             cancellation,
-            batch_target,
-            scope,
-            _operation_lease: operation_lease,
-        })
+            batch_target: BatchTarget::default(),
+            scope: ReadScope::Complete,
+            operation_lease: None,
+        }
+    }
+
+    fn pull_batch(&mut self) -> Result<Option<RecordBatch>> {
+        super::check_cancelled(&self.cancellation, ErrorPhase::Read)?;
+        let Some(inner) = self.inner.as_mut() else {
+            return Ok(None);
+        };
+        let result = super::next_external_batch(inner.as_mut());
+        self.loss = reader_loss(inner.as_ref());
+        self.forwarded_total = inner.accepted_total();
+        if !matches!(result, Ok(Some(_))) {
+            self.inner = None;
+            if matches!(self.delivery, Delivery::Direct) {
+                self.forwarded_total = None;
+            }
+        }
+        result
+    }
+
+    fn next_output(&mut self) -> Result<Option<RecordBatch>> {
+        if matches!(self.delivery, Delivery::Atomic) && !self.drained {
+            self.drained = true;
+            let result = self.drain_operation();
+            // Anche uno scope limitato rilascia il decoder quando e' stato verificato.
+            self.inner = None;
+            result?;
+        }
+        loop {
+            if let Some((batch, offset)) = self.pending.take() {
+                let rows = match self.delivery {
+                    Delivery::Sliced(rows) => rows,
+                    Delivery::Atomic => effective_batch_rows(
+                        self.contract.contract.schema.as_ref(),
+                        self.batch_target,
+                    ),
+                    _ => batch.num_rows(),
+                };
+                let take = (batch.num_rows() - offset).min(rows);
+                let output = batch.slice(offset, take);
+                if offset + take < batch.num_rows() {
+                    self.pending = Some((batch, offset + take));
+                }
+                return Ok(Some(output));
+            }
+            let next = if matches!(self.delivery, Delivery::Atomic) {
+                self.spool
+                    .as_mut()
+                    .map_or(Ok(None), StagedSpool::next_batch)
+            } else {
+                self.pull_batch()
+            };
+            let Some(batch) = next? else {
+                return Ok(None);
+            };
+            if matches!(self.delivery, Delivery::Atomic | Delivery::Sliced(_)) {
+                self.pending = Some((batch, 0));
+            } else {
+                return Ok(Some(batch));
+            }
+        }
     }
 
     // Ciclo di drenaggio con contabilizzazione, diagnostica e stati terminali
@@ -271,6 +571,11 @@ impl BudgetedReader {
     // logica.
     #[allow(clippy::too_many_lines)]
     fn drain_operation(&mut self) -> Result<()> {
+        let budget = self.budget.clone().ok_or_else(|| {
+            PlenoraIoError::contratto_redatto(&PublicMessage::Curated(
+                "reader atomico senza budget",
+            ))
+        })?;
         if self.scope == ReadScope::AcceptedRows(0) {
             return Ok(());
         }
@@ -279,9 +584,9 @@ impl BudgetedReader {
             READ_DIAGNOSTIC_EXAMPLES_LIMIT,
         );
         loop {
-            self.budget.context().ensure_active().map_err(|error| {
+            budget.context().ensure_active().map_err(|error| {
                 terminal_scan_error(
-                    limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                    limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                     &violations,
                     self.physical_row_indices_attestable,
                 )
@@ -300,24 +605,23 @@ impl BudgetedReader {
             // riduce, non allarga, e il ramo che la chiama scatta solo nel
             // verso opposto.
             let target_batch = u64::try_from(self.batch_target.target_bytes).unwrap_or(u64::MAX);
-            let batch_bytes_output =
-                target_batch.saturating_add(cell_bytes_u64(self.budget.context()));
+            let batch_bytes_output = target_batch.saturating_add(cell_bytes_u64(budget.context()));
             let batch_bytes_memoria =
                 batch_bytes_output.saturating_add(crate::driver::spool::PER_BATCH_OVERHEAD_BYTES);
             let batch_rows = u64::try_from(self.batch_target.max_rows).unwrap_or(u64::MAX);
             let available_memory = bounded(
-                self.budget.context().effective_remaining_memory(),
+                budget.context().effective_remaining_memory(),
                 batch_bytes_memoria,
             );
-            let available_rows = bounded(self.budget.remaining(OperationCounter::Rows), batch_rows);
-            let available_output = bounded(output_disponibile(&self.budget), batch_bytes_output);
+            let available_rows = bounded(budget.remaining(OperationCounter::Rows), batch_rows);
+            let available_output = bounded(output_disponibile(&budget), batch_bytes_output);
             if available_memory == 0 {
                 // Senza memoria non si puo' materializzare nulla, nemmeno per
                 // scoprire la fine della sorgente: una sonda qui leggerebbe
                 // fuori quota, che e' esattamente cio' che il budget vieta.
                 return Err(terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         plenora_io_model::quota::Quota::MemoryBytes
                             .exceeded(plenora_io_model::ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -332,8 +636,7 @@ impl BudgetedReader {
                 // riuscire. La sonda pero' avviene **dentro** quota — la lease
                 // di memoria bounda cio' che il driver puo' materializzare
                 // mentre scopriamo se ha finito.
-                let probe = self
-                    .budget
+                let probe = budget
                     .context()
                     .lease_memory_internal(available_memory)
                     .map_err(|error| {
@@ -343,9 +646,9 @@ impl BudgetedReader {
                             self.physical_row_indices_attestable,
                         )
                     })?;
-                let next = super::next_external_batch(self.inner.as_mut()).map_err(|error| {
+                let next = self.pull_batch().map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -354,11 +657,11 @@ impl BudgetedReader {
                 if next.is_some() {
                     return Err(terminal_scan_error(
                         limite_o_scadenza(
-                            self.budget.context(),
+                            budget.context(),
                             (if available_rows == 0 {
                                 plenora_io_model::quota::Quota::Rows
                             } else {
-                                self.budget.output_quota()
+                                budget.output_quota()
                             })
                             .exceeded(ErrorPhase::Read),
                             ErrorPhase::Read,
@@ -376,41 +679,38 @@ impl BudgetedReader {
             // memoria del batch: da questa riga fino allo spool c'e' un solo
             // titolare, e il nome lo rende leggibile senza risalire al
             // context.
-            let mut memory_lease: InternalMemoryLease = self
-                .budget
+            let mut memory_lease: InternalMemoryLease = budget
                 .context()
                 .lease_memory_internal(available_memory)
                 .map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
                 })?;
-            let rows_lease = self
-                .budget
+            let rows_lease = budget
                 .try_lease(OperationCounter::Rows, available_rows)
                 .map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
                 })?;
-            let output_lease = self
-                .budget
+            let output_lease = budget
                 .try_lease(OperationCounter::OutputBytes, available_output)
                 .map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
                 })?;
-            let next = super::next_external_batch(self.inner.as_mut());
+            let next = self.pull_batch();
             let Some(batch) = next.map_err(|error| {
                 terminal_scan_error(
-                    limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                    limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                     &violations,
                     self.physical_row_indices_attestable,
                 )
@@ -423,7 +723,7 @@ impl BudgetedReader {
             let rows = u64::try_from(batch.num_rows()).map_err(|_| {
                 terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         plenora_io_model::quota::Quota::Rows
                             .exceeded(plenora_io_model::ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -435,7 +735,7 @@ impl BudgetedReader {
             let bytes = u64::try_from(incremental_batch_memory_size(&batch)).map_err(|_| {
                 terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         plenora_io_model::quota::Quota::MemoryBytes
                             .exceeded(plenora_io_model::ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -450,13 +750,13 @@ impl BudgetedReader {
             {
                 return Err(terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         (if rows > rows_lease.amount() {
                             plenora_io_model::quota::Quota::Rows
                         } else if bytes > memory_lease.bytes() {
                             plenora_io_model::quota::Quota::MemoryBytes
                         } else {
-                            self.budget.output_quota()
+                            budget.output_quota()
                         })
                         .exceeded(ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -466,55 +766,47 @@ impl BudgetedReader {
                 ));
             }
             let batch_violations = collect_read_violations(
-                self.inner.contract(),
+                &self.contract,
                 &batch,
                 self.rows_scanned,
-                &self.budget.context().limits().wkb_limits(),
+                &budget.context().limits().wkb_limits(),
             )
             .map_err(|error| {
                 terminal_scan_error(
-                    limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                    limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                     &violations,
                     self.physical_row_indices_attestable,
                 )
             })?;
-            let batch =
-                with_effective_read_schema(self.inner.contract(), batch).map_err(|error| {
-                    terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
-                        &violations,
-                        self.physical_row_indices_attestable,
-                    )
-                })?;
+            let batch = with_effective_read_schema(&self.contract, batch).map_err(|error| {
+                terminal_scan_error(
+                    limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
+                    &violations,
+                    self.physical_row_indices_attestable,
+                )
+            })?;
             violations.record_all(batch_violations).map_err(|error| {
                 terminal_scan_error(
-                    limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                    limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                     &violations,
                     self.physical_row_indices_attestable,
                 )
             })?;
             let geometry_components = if violations.is_empty() {
-                geometry_components(self.inner.contract(), &batch, &self.budget).map_err(
-                    |error| {
-                        terminal_scan_error(
-                            error,
-                            &violations,
-                            self.physical_row_indices_attestable,
-                        )
-                    },
-                )?
+                geometry_components(&self.contract, &batch, &budget).map_err(|error| {
+                    terminal_scan_error(error, &violations, self.physical_row_indices_attestable)
+                })?
             } else {
                 0
             };
             let geometry_lease = (geometry_components > 0)
                 .then(|| {
-                    self.budget
-                        .try_lease(OperationCounter::GeometryComponents, geometry_components)
+                    budget.try_lease(OperationCounter::GeometryComponents, geometry_components)
                 })
                 .transpose()
                 .map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -522,7 +814,7 @@ impl BudgetedReader {
             if rows > 0 {
                 rows_lease.commit(rows).map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -542,7 +834,7 @@ impl BudgetedReader {
             if bytes > 0 {
                 output_lease.commit(bytes).map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -553,7 +845,7 @@ impl BudgetedReader {
             if let Some(lease) = geometry_lease {
                 lease.commit(geometry_components).map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -562,7 +854,7 @@ impl BudgetedReader {
             self.rows_scanned = self.rows_scanned.checked_add(rows).ok_or_else(|| {
                 terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         plenora_io_model::quota::Quota::Rows
                             .exceeded(plenora_io_model::ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -597,7 +889,7 @@ impl BudgetedReader {
             if accounted > memory_lease.bytes() {
                 return Err(terminal_scan_error(
                     limite_o_scadenza(
-                        self.budget.context(),
+                        budget.context(),
                         plenora_io_model::quota::Quota::MemoryBytes
                             .exceeded(plenora_io_model::ErrorPhase::Read),
                         ErrorPhase::Read,
@@ -609,7 +901,7 @@ impl BudgetedReader {
             if accounted < memory_lease.bytes() {
                 memory_lease.shrink_to(accounted).map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -620,13 +912,13 @@ impl BudgetedReader {
                     Some(spool) => spool,
                     None => self.spool.insert(StagedSpool::new(
                         batch.schema(),
-                        self.budget.clone(),
+                        budget.clone(),
                         self.cancellation.clone(),
                     )),
                 };
                 spool.push(batch, memory_lease).map_err(|error| {
                     terminal_scan_error(
-                        limite_o_scadenza(self.budget.context(), error, ErrorPhase::Read),
+                        limite_o_scadenza(budget.context(), error, ErrorPhase::Read),
                         &violations,
                         self.physical_row_indices_attestable,
                     )
@@ -695,7 +987,7 @@ fn cell_bytes_u64(context: &plenora_io_model::budget::PipelineContext) -> u64 {
 }
 
 #[cfg(test)]
-impl BudgetedReader {
+impl VerifiedReader {
     /// Vero se lo spool ha migrato su disco almeno una volta.
     ///
     /// Lo spool e' privato, e a rilettura conclusa il suo stato corrente non
@@ -707,55 +999,42 @@ impl BudgetedReader {
     }
 }
 
-impl LayerReader for BudgetedReader {
+impl LayerReader for VerifiedReader {
     fn contract(&self) -> &LayerContract {
-        self.inner.contract()
+        &self.contract
     }
-
     fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
         if let Some(error) = &self.terminal_error {
             return Err(error.clone());
         }
-        if let Err(error) = super::check_cancelled(&self.cancellation, ErrorPhase::Read) {
+        let result = super::check_cancelled(&self.cancellation, ErrorPhase::Read)
+            .and_then(|()| self.next_output());
+        if let Err(error) = &result {
+            self.inner = None;
+            self.pending = None;
             self.spool = None;
+            self.forwarded_total = None;
             self.terminal_error = Some(error.clone());
-            return Err(error);
         }
-        if !self.drained {
-            self.drained = true;
-            if let Err(error) = self.drain_operation() {
-                self.spool = None;
-                self.terminal_error = Some(error.clone());
-                return Err(error);
-            }
-        }
-        match self.spool.as_mut() {
-            None => Ok(None),
-            Some(spool) => match spool.next_batch() {
-                Ok(batch) => Ok(batch),
-                Err(error) => {
-                    // Un errore di replay dopo la validazione e' terminale e
-                    // tipizzato: il consumer non deve poter proseguire su uno
-                    // spool che non sa piu' rileggere (INV-8).
-                    self.spool = None;
-                    self.terminal_error = Some(error.clone());
-                    Err(error)
-                }
-            },
-        }
+        result
     }
-
-    /// Restituisce il totale accettato solo dopo un drenaggio completo senza errore terminale,
-    /// inclusi i batch già consegnati.
-    ///
-    /// Una sorgente vuota rende `Some(0)`; prima del completamento
-    /// o dopo un errore rende `None`.
     fn accepted_total(&self) -> Option<u64> {
-        (self.drained && self.terminal_error.is_none()).then_some(self.rows_scanned)
+        if matches!(self.delivery, Delivery::Atomic) {
+            (self.drained && self.terminal_error.is_none()).then_some(self.rows_scanned)
+        } else {
+            self.inner
+                .as_ref()
+                .and_then(|inner| inner.accepted_total())
+                .or(self.forwarded_total)
+        }
     }
-
     fn loss_report(&self) -> LossReport {
-        reader_loss(self.inner.as_ref())
+        let mut loss = self
+            .inner
+            .as_ref()
+            .map_or_else(|| self.loss.clone(), |inner| reader_loss(inner.as_ref()));
+        loss.merge(&self.native_loss);
+        loss
     }
 }
 
@@ -1430,137 +1709,31 @@ pub fn with_batch_target(
     cancellation: CancellationToken,
 ) -> Box<dyn LayerReader> {
     let rows_per_batch = effective_batch_rows(reader.contract().contract.schema.as_ref(), target);
-    Box::new(BatchTargetReader {
-        inner: reader,
-        rows_per_batch,
-        pending: None,
+    Box::new(VerifiedReader::direct(
+        reader,
         cancellation,
-        terminal_error: None,
-    })
+        Delivery::Sliced(rows_per_batch),
+    ))
 }
 
-/// Collega il token R11 a un reader e rilascia immediatamente il reader
-/// sottostante quando la cancellazione viene osservata.
+/// Facciata di compatibilita' del reader comune per cancellazione e stato terminale.
 #[must_use]
 pub fn with_cancellation(
     reader: Box<dyn LayerReader>,
     cancellation: CancellationToken,
 ) -> Box<dyn LayerReader> {
-    let loss = reader_loss(reader.as_ref());
-    Box::new(CancellationReader {
-        contract: reader.contract().clone(),
-        inner: Some(reader),
-        loss,
+    Box::new(VerifiedReader::direct(
+        reader,
         cancellation,
-        terminal_error: None,
-    })
+        Delivery::Direct,
+    ))
 }
 
-struct CancellationReader {
-    contract: LayerContract,
-    inner: Option<Box<dyn LayerReader>>,
-    loss: LossReport,
-    cancellation: CancellationToken,
-    terminal_error: Option<PlenoraIoError>,
-}
-
-impl LayerReader for CancellationReader {
-    fn contract(&self) -> &LayerContract {
-        &self.contract
-    }
-
-    fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
-        if let Some(error) = &self.terminal_error {
-            return Err(error.clone());
-        }
-        if let Err(error) = super::check_cancelled(&self.cancellation, ErrorPhase::Read) {
-            self.inner = None;
-            self.terminal_error = Some(error.clone());
-            return Err(error);
-        }
-        let Some(inner) = self.inner.as_mut() else {
-            return Ok(None);
-        };
-        let result = super::next_external_batch(inner.as_mut());
-        self.loss = reader_loss(inner.as_ref());
-        if !matches!(result, Ok(Some(_))) {
-            self.inner = None;
-        }
-        if let Err(error) = &result {
-            self.terminal_error = Some(error.clone());
-        }
-        result
-    }
-
-    /// Inoltra: questo adapter non cambia quante righe passano, e un totale
-    /// inventato qui sarebbe una seconda verita'. Dopo la cancellazione il
-    /// reader sottostante non c'e' piu' e la risposta torna `None`, che e'
-    /// esatta — quel totale non descrive piu' nulla che verra' consegnato.
-    fn accepted_total(&self) -> Option<u64> {
-        self.inner.as_ref().and_then(|inner| inner.accepted_total())
-    }
-
-    fn loss_report(&self) -> LossReport {
-        self.loss.clone()
-    }
-}
-
-struct BatchTargetReader {
-    inner: Box<dyn LayerReader>,
-    rows_per_batch: usize,
-    pending: Option<(RecordBatch, usize)>,
-    cancellation: CancellationToken,
-    terminal_error: Option<PlenoraIoError>,
-}
-
-impl LayerReader for BatchTargetReader {
-    fn contract(&self) -> &LayerContract {
-        self.inner.contract()
-    }
-
-    fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
-        if let Some(error) = &self.terminal_error {
-            return Err(error.clone());
-        }
-        if let Err(error) = super::check_cancelled(&self.cancellation, ErrorPhase::Read) {
-            self.pending = None;
-            self.terminal_error = Some(error.clone());
-            return Err(error);
-        }
-        loop {
-            if let Some((batch, offset)) = self.pending.take() {
-                let remaining = batch.num_rows() - offset;
-                let take = remaining.min(self.rows_per_batch);
-                let output = batch.slice(offset, take);
-                if take < remaining {
-                    self.pending = Some((batch, offset + take));
-                }
-                return Ok(Some(output));
-            }
-
-            let next = super::next_external_batch(self.inner.as_mut());
-            let Some(batch) = next.inspect_err(|error| {
-                self.pending = None;
-                self.terminal_error = Some(error.clone());
-            })?
-            else {
-                return Ok(None);
-            };
-            if batch.num_rows() <= self.rows_per_batch {
-                return Ok(Some(batch));
-            }
-            self.pending = Some((batch, 0));
-        }
-    }
-
-    /// Inoltra: il ritaglio cambia **quanti batch** escono, non quante righe.
-    fn accepted_total(&self) -> Option<u64> {
-        self.inner.accepted_total()
-    }
-
-    fn loss_report(&self) -> LossReport {
-        reader_loss(self.inner.as_ref())
-    }
+pub fn with_native_report(reader: Box<dyn LayerReader>, loss: LossReport) -> Box<dyn LayerReader> {
+    let mut reader =
+        VerifiedReader::direct(reader, CancellationToken::default(), Delivery::Diagnostic);
+    reader.native_loss = loss;
+    Box::new(reader)
 }
 
 fn reader_loss(reader: &dyn LayerReader) -> LossReport {
@@ -1664,3 +1837,9 @@ impl LayerReader for SingleActiveLayerReader {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+type BudgetedDataset = DatasetVerificato;
+
+#[cfg(test)]
+type BudgetedReader = VerifiedReader;

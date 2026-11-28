@@ -148,9 +148,6 @@
       "Crs/Validate/CrsUnresolved/Never",
       "Crs/Validate/CrsUnresolved/Never"
     ],
-    "rifiuta_piu_geometrie": [
-      "Unsupported/Validate/Unsupported/Never"
-    ],
     "schema_timezone_flag": [
       "Unsupported/Validate/Unsupported/Never"
     ]
@@ -175,9 +172,6 @@
     ]
   },
   "crates/driver-geoparquet/src/lib.rs": {
-    "campo_fuori_range": [
-      "Unsupported/Validate/Unsupported/Never"
-    ],
     "compression_from": [
       "esplicito/esplicito/Generic/esplicito"
     ],
@@ -218,9 +212,6 @@
     ],
     "resolve_geometry_and_crs": [
       "Schema/Validate/Schema/Never",
-      "Unsupported/Validate/Unsupported/Never"
-    ],
-    "rifiuta_le_altre_geometrie": [
       "Unsupported/Validate/Unsupported/Never"
     ]
   },
@@ -287,7 +278,7 @@
     "err": [
       "DataMapping/Read/Format/Never"
     ],
-    "open_layer_reader": [
+    "open_verified_reader": [
       "Schema/Validate/Schema/Never"
     ]
   },
@@ -455,6 +446,9 @@
     "column_geometry_components": [
       "ResourceLimit/Validate/LimitExceeded/Never"
     ],
+    "drain_operation": [
+      "InvalidPlan/Validate/Contract/Never"
+    ],
     "into_error": [
       "esplicito/esplicito/Generic/esplicito"
     ],
@@ -565,7 +559,7 @@
     ]
   },
   "crates/plenora-io-core/src/request.rs": {
-    "project_layer_contract": [
+    "project_verified_contract": [
       "InvalidPlan/Validate/Contract/Never"
     ]
   },
@@ -681,9 +675,6 @@
     ],
     "cmd_write_inner": [
       "ResourceLimit/Validate/LimitExceeded/Never"
-    ],
-    "local_err_doc": [
-      "esplicito/esplicito/Generic/esplicito"
     ],
     "trasferisci_layer": [
       "InvalidPlan/Validate/Contract/Never",

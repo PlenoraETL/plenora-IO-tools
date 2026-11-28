@@ -8,6 +8,30 @@
 - La tabella degli errori classifica anche i costruttori redatti e proietta il codice di filo. Il riconoscimento di codifica DBF, quota, sorgente directory e varint Parquet usa l'identità della situazione, senza confrontare messaggi. La normalizzazione della quota di uscita di `io.write` viene scelta dal valore tipizzato prima di costruire la busta.
 - Snapshot del quartetto rigenerato con `scripts/check_quartetto_sito.py --aggiorna`: i due siti `Quota::exceeded/exceeded_measured` delegano ora al costruttore in `error_table.rs`; nessun quartetto cambia. Le prove enumerano tutte le quote e le fasi ammesse e confrontano la serializzazione con la costruzione esplicita precedente.
 
+### Semplificazione 4: verifica e output comuni
+
+- Lo stato aperto dei dieci driver entra nel `DatasetVerificato` del core:
+  contratto, nomi geometrici, CRS, rifiuti, selezione, proiezione e quote
+  precedono l'apertura dei decoder. `VerifiedLayer` porta indici e contratto
+  effettivo a `open_verified_reader`; `ReadConstraints` descrive i limiti nativi.
+  Preflight e parser controllano ancora la struttura fisica necessaria a
+  costruire lo stato aperto e a contenere le allocazioni prima della decodifica.
+- `VerifiedReader` riunisce budget, cancellazione, slicing, diagnostica,
+  rilascio del decoder e stato terminale. Restano le facciate pubbliche
+  `with_read_budget`, `with_cancellation`, `with_batch_target` e
+  `loss_table::with_native_report`; i driver non concatenano questi adapter.
+- Deprecate `driver::prepare_layer` e `driver::prepare_projected_layer`:
+  usare `OpenDatasetHandle::open_layer_reader` sul dataset verificato.
+  Le implementazioni esterne del metodo storico restano compatibili.
+- Successi, errori e panici passano dal costruttore `busta::uscita::costruisci`;
+  i codici degli errori CLI/runtime sono regole della tabella comune.
+  Gli assi degli errori esistenti e i messaggi curati restano conservati.
+- Le facciate `cfg(test)` conservano gli ingressi e le verifiche strutturali
+  della suite; nessuna asserzione e' stata rimossa o indebolita.
+- Gli inventari dei siti d'errore e della superficie Arrow vengono rigenerati
+  per gli spostamenti di funzione e i nuovi tipi verificati, senza cambiare
+  il tetto delle righe o le esclusioni del prodotto.
+
 ### Semplificazione 3: contratti nei sorgenti
 
 - La documentazione di prodotto descrive il comportamento corrente; esempi eseguibili e contratti di errore restano conservati.

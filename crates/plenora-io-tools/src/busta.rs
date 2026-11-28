@@ -8,6 +8,8 @@
 //! Dichiara separatamente i tagli di
 //! categorie, ragioni, esempi e byte e fallisce se la struttura minima non entra.
 
+pub(crate) mod uscita;
+
 use serde_json::{json, Map, Value};
 
 use plenora_io_core::descriptor::{ArrowTypeClass, Fidelity};

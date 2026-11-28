@@ -337,7 +337,6 @@ impl FormatDriver for GpkgDriver {
                 let mut crs = crs_for(&conn, table_meta.srs_id)?;
                 if matches!(table_meta.srs_id, 0 | -1) {
                     if let Some(id) = opts.assume_crs.as_deref() {
-                        plenora_io_model::crs::valida_crs_assunto(id)?;
                         crs = ResolvedCrs::new(
                             Some(id.to_owned()),
                             plenora_io_model::crs::crs_kind_for(Some(id), None, "gpkg")?,
@@ -406,7 +405,10 @@ impl FormatDriver for GpkgDriver {
                     plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry),
                     Some(geometry),
                 );
-                plenora_io_model::primary::validate_contract(&contract)?;
+                #[cfg(test)]
+                {
+                    plenora_io_model::primary::validate_contract(&contract)?;
+                }
                 plenora_io_core::property_plan::validate_gpkg_read_schema(&contract.schema)?;
                 let runtime_schema = contract.schema.clone();
                 let layer = LayerContract {
@@ -440,14 +442,7 @@ impl FormatDriver for GpkgDriver {
             let (layer, meta) = match result {
                 Ok(value) => {
                     // I rifiuti CRS comuni conservano lo schema, ma non una stima.
-                    if value.0.contract.geometries()?.iter().all(|g| {
-                        plenora_io_model::crs::verifica_crs_assunto(
-                            opts.assume_crs.as_deref(),
-                            &g.crs,
-                        )
-                        .and_then(|()| plenora_io_model::crs::verifica_crs_emesso(&g.crs))
-                        .is_ok()
-                    }) {
+                    if !value.0.contract.geometries()?.is_empty() {
                         // COUNT(*) usa il conteggio SQLite del B-tree, senza leggere le feature.
                         let table = table_meta.table.replace('"', "\"\"");
                         let rows: i64 = conn
@@ -682,14 +677,29 @@ impl OpenDatasetHandle for GpkgDataset {
         assessment
     }
 
+    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+    #[cfg(test)]
+    #[allow(deprecated)]
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        let idx = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+        let verified = plenora_io_core::driver::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+        Some(&DESCRIPTOR)
+    }
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        verified: &plenora_io_core::driver::VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
+        let idx = verified.index();
         let m = &self.metas[idx];
         let sqlite_path = percorso_sqlite(&self.path)?;
         controlla_companion(&sqlite_path)?;
         let conn = apri_percorso_sqlite(&sqlite_path)?;
         let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
-        let (selected, schema, layer) = project_gpkg_layer(m, &self.layers[idx], request)?;
+        let (selected, schema, layer) = project_gpkg_layer(m, verified);
         let attr_cols: Vec<String> = selected
             .attrs
             .iter()
@@ -771,10 +781,7 @@ impl OpenDatasetHandle for GpkgDataset {
             },
             reported: BTreeSet::new(),
         });
-        Ok(plenora_io_core::with_cancellation(
-            reader,
-            request.cancellation.clone(),
-        ))
+        Ok(reader)
     }
 }
 
@@ -785,10 +792,9 @@ struct ProjectedGpkgColumns {
 
 fn project_gpkg_layer(
     meta: &LayerRead,
-    source_layer: &LayerContract,
-    request: &ReadRequest,
-) -> Result<(ProjectedGpkgColumns, SchemaRef, LayerContract)> {
-    let (indices, layer) = plenora_io_core::request::project_layer_contract(source_layer, request)?;
+    verified: &plenora_io_core::driver::VerifiedLayer,
+) -> (ProjectedGpkgColumns, SchemaRef, LayerContract) {
+    let (indices, layer) = verified.projection();
     let runtime_schema = layer.contract.schema.clone();
     let geometry = indices.first() == Some(&0);
     let attrs = indices
@@ -800,11 +806,11 @@ fn project_gpkg_layer(
                 .cloned()
         })
         .collect();
-    Ok((
+    (
         ProjectedGpkgColumns { geometry, attrs },
         runtime_schema,
         layer,
-    ))
+    )
 }
 
 struct GpkgReader {

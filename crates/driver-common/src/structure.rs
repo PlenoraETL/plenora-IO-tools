@@ -117,12 +117,6 @@ const fn le64(b: &[u8]) -> u64 {
 }
 
 fn validate(id: &str, path: &SourceData, opts: &ReadOptions) -> Result<()> {
-    opts.ensure_active()?;
-    if path.length().unwrap_or(0) > opts.max_input_bytes() {
-        return Err(
-            plenora_io_model::quota::Quota::InputBytes.exceeded(plenora_io_model::ErrorPhase::Read)
-        );
-    }
     if opts.row_limit.is_some() && matches!(id, "geojson" | "dxf") {
         return Ok(()); // The bounded decoder validates the observed prefix.
     }

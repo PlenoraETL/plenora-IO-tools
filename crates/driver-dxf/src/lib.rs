@@ -1561,8 +1561,23 @@ impl OpenDatasetHandle for DxfDataset {
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         DESCRIPTOR.fidelity_assessment()
     }
+    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
+    #[cfg(test)]
+    #[allow(deprecated)]
     fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        let index = plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, true)?;
+        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
+        let verified = plenora_io_core::driver::verify_layer(self, request)?;
+        self.open_verified_reader(request, &verified)
+    }
+    fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
+        Some(&DESCRIPTOR)
+    }
+    fn open_verified_reader(
+        &self,
+        request: &ReadRequest,
+        verified: &plenora_io_core::driver::VerifiedLayer,
+    ) -> Result<Box<dyn LayerReader>> {
+        let index = verified.index();
         let (spool, rows, loss) = self.objects[index]
             .as_ref()
             .ok_or_else(|| err(&PublicMessage::Curated("blocco DXF non leggibile")))?;
@@ -1577,11 +1592,7 @@ impl OpenDatasetHandle for DxfDataset {
                 cancellation: request.cancellation.clone(),
             }))
         })?;
-        Ok(plenora_io_core::with_batch_target(
-            reader,
-            request.batch_target,
-            request.cancellation.clone(),
-        ))
+        Ok(reader)
     }
 }
 

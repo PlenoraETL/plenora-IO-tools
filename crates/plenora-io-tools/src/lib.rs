@@ -29,7 +29,6 @@ use plenora_io_model::contract::{DataContract, LayerContract};
 use plenora_io_model::geometry::is_geometry_field;
 use plenora_io_model::{
     CancellationToken, ErrorCategory, ErrorPhase, NumeroStrutturale, PlenoraIoError, PublicMessage,
-    RemoteEffect, RetryDisposition,
 };
 
 /// Errore CLI: (exit code, documento JSON d'errore).
@@ -81,72 +80,7 @@ fn content_type_della_sorgente(
 }
 
 fn err_doc(code: &str, error: &PlenoraIoError) -> Value {
-    let mut error_document = json!({
-        "category": error.category,
-        "phase": error.phase,
-        "remote_effect": error.remote_effect,
-        "retry": error.retry,
-        "code": code,
-        "message": error.message,
-    });
-    if let Some(diagnostics) = &error.row_diagnostics {
-        match serde_json::to_value(diagnostics.as_ref()) {
-            // `details.row_diagnostics`, e non `error.row_diagnostics`.
-            //
-            // ROW-DIAGNOSTICS-1.0 lo dice per esteso: «When the enclosing
-            // serialized error uses `error-v1.schema.json`, the complete
-            // document is placed at `details.row_diagnostics`». Al primo
-            // livello la chiave rendeva il documento d'errore **invalido**
-            // contro quello schema, che dichiara `additionalProperties:
-            // false` e non prevede `row_diagnostics`: una busta che nessun
-            // consumatore poteva validare senza sapere che noi la scriviamo
-            // diversa.
-            //
-            // Sotto `details` il documento entra anche nei tetti strutturali
-            // di ERR-012, che al primo livello non lo toccavano affatto. Il
-            // caso peggiore che il prodotto sa emettere -- 64 esempi, 64
-            // categorie, stringhe ai loro tetti -- misura 53 531 byte, 601
-            // nodi, profondita' 5 e 64 proprieta' per oggetto, contro tetti
-            // di 262 144, 2 048, 8 e 128: ci sta per costruzione, e la
-            // costruzione sono i tetti che il prodotto gia' applica.
-            Ok(document) => error_document["details"] = json!({"row_diagnostics": document}),
-            Err(_) => {
-                error_document = json!({
-                    "category": ErrorCategory::Internal,
-                    "phase": ErrorPhase::Validate,
-                    "remote_effect": RemoteEffect::None,
-                    "retry": RetryDisposition::Never,
-                    "code": "INVALID_ROW_DIAGNOSTICS",
-                    "message": "diagnostica row-scoped interna non conforme e non emessa",
-                });
-            }
-        }
-    }
-    if let Some(quota) = &error.quota_details {
-        if error_document.get("details").is_none() {
-            error_document["details"] = json!({});
-        }
-        error_document["details"]["quota"] = json!(quota.quota);
-        error_document["details"]["observed"] = json!(quota.observed);
-        error_document["details"]["limit"] = json!(quota.limit);
-    }
-    if let Some(reason) = error.capability_reason {
-        if error_document.get("details").is_none() {
-            error_document["details"] = json!({});
-        }
-        error_document["details"]["capability_reason"] = json!(reason);
-    }
-    let busta_intera = json!({
-        "status": "error",
-        "protocol_version": busta::PROTOCOLLO,
-        "contract": "plenora-error-v1",
-        "error": error_document,
-    });
-    // ERR-011 misura la busta **intera**, e qui e' dove ogni busta d'errore
-    // della libreria nasce. La riserva tiene conto dei campi d'identita' che il
-    // binding aggiungera' dopo: senza, una busta al limite passerebbe di qui e
-    // sforerebbe nel punto in cui nessuno guarda piu'.
-    busta::entro_il_tetto_dell_errore(busta_intera, busta::RISERVA_IDENTITA).0
+    busta::uscita::errore(code, error)
 }
 
 /// Un errore costruito qui, col codice d'uscita **derivato dalla categoria**.
@@ -162,35 +96,14 @@ fn err_doc(code: &str, error: &PlenoraIoError) -> Value {
 /// il settimo sito sarebbe nato con lo stesso difetto. Rendendo la coppia, il
 /// codice non e' piu' una cosa che un sito puo' scrivere.
 fn local_err_doc(
-    code: &str,
-    category: ErrorCategory,
-    phase: ErrorPhase,
+    situation: plenora_io_model::error_table::Situation,
     message: &PublicMessage,
 ) -> (i32, Value) {
-    let code = if category == ErrorCategory::InvalidConfiguration {
-        plenora_io_model::error_table::Situation::InvalidConfiguration
-            .rule()
-            .wire_code
-    } else {
-        code
-    };
-    let documento = err_doc(
-        code,
-        // `redatto` con `Generic`, non un costruttore di famiglia: il sito
-        // usava `PlenoraIoError::new`, che imposta `code = Generic`. Un
-        // costruttore di famiglia imporrebbe il proprio, cambiando il
-        // quartetto — ed e' la regressione che il gate dei quartetti esiste
-        // per fermare.
-        &PlenoraIoError::redatto(
-            plenora_io_model::IoErrorCode::Generic,
-            category,
-            phase,
-            RemoteEffect::None,
-            RetryDisposition::Never,
-            message,
-        ),
-    );
-    (uscita_della_categoria(category), documento)
+    let error = situation.error_with(message);
+    (
+        uscita_della_categoria(error.category),
+        err_doc(situation.rule().wire_code, &error),
+    )
 }
 
 /// L'identificatore pubblico del componente.
@@ -215,21 +128,7 @@ pub const COMANDO_IGNOTO: &str = "unknown";
 /// tutti e due.
 #[must_use]
 pub fn busta_di_successo(comando: &str, risultato: Value) -> Value {
-    // La costruzione e' esplicita e non col macro: `json!` serializza il
-    // risultato per riferimento, e il corpo di una conversione porta cinque
-    // sezioni diagnostiche. Qui si **muove**.
-    let mut busta = serde_json::Map::new();
-    busta.insert("status".to_owned(), json!("ok"));
-    busta.insert("protocol_version".to_owned(), json!(busta::PROTOCOLLO));
-    busta.insert("component".to_owned(), json!(COMPONENTE));
-    busta.insert(
-        "component_version".to_owned(),
-        json!(env!("CARGO_PKG_VERSION")),
-    );
-    busta.insert("contract".to_owned(), json!(busta::contratto(comando)));
-    busta.insert("command".to_owned(), json!(comando));
-    busta.insert("result".to_owned(), risultato);
-    Value::Object(busta)
+    busta::uscita::costruisci(Some(comando), Ok(risultato))
 }
 
 /// I campi d'identita' su una busta d'errore gia' costruita.
@@ -239,19 +138,7 @@ pub fn busta_di_successo(comando: &str, risultato: Value) -> Value {
 /// nome non lo sanno.
 #[must_use]
 pub fn con_identita(mut documento: Value, comando: &str) -> Value {
-    if let Value::Object(campi) = &mut documento {
-        campi.insert("component".to_owned(), json!(COMPONENTE));
-        campi.insert(
-            "component_version".to_owned(),
-            json!(env!("CARGO_PKG_VERSION")),
-        );
-        campi.insert("command".to_owned(), json!(comando));
-    }
-    // Il secondo passaggio, ed e' quello che chiude il cerchio: qui la busta e'
-    // **completa**, identita' compresa, ed e' l'oggetto che ERR-011 misura. Il
-    // primo passaggio in `err_doc` lavora con una riserva, quindi normalmente
-    // qui non resta niente da fare -- ma le buste che non passano da li',
-    // come quella di un panico, passano da qui.
+    busta::uscita::identita(&mut documento, comando);
     busta::entro_il_tetto_dell_errore(documento, 0).0
 }
 
@@ -300,15 +187,18 @@ pub const fn uscita_della_categoria(categoria: ErrorCategory) -> i32 {
 fn errore_di_avvio(errore: &PlenoraIoError) -> (i32, Value) {
     (
         uscita_della_categoria(errore.category),
-        err_doc("CLI_STARTUP", errore),
+        err_doc(
+            plenora_io_model::error_table::Situation::BindingStartup
+                .rule()
+                .wire_code,
+            errore,
+        ),
     )
 }
 
 pub(crate) fn usage_err(message: &PublicMessage) -> (i32, Value) {
     local_err_doc(
-        "CLI_USAGE",
-        ErrorCategory::InvalidConfiguration,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::InvalidConfiguration,
         message,
     )
 }
@@ -365,9 +255,7 @@ fn fidelity_doc(fidelity: &FidelityAssessment) -> Result<Value, (i32, Value)> {
 /// Il budget della sezione non basta nemmeno alla dichiarazione.
 fn budget_err() -> (i32, Value) {
     local_err_doc(
-        "DIAGNOSTIC_BUDGET_EXHAUSTED",
-        ErrorCategory::Internal,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::BindingDiagnosticBudgetExhaustedValidate,
         &PublicMessage::Curated(
             "il budget della diagnostica non basta nemmeno alla dichiarazione di troncamento",
         ),
@@ -388,10 +276,7 @@ fn driver_for_path(path: &Path) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
     {
-        return Err(local_err_doc(
-                    "XLS_BINARY_UNSUPPORTED",
-                    ErrorCategory::Unsupported,
-                    ErrorPhase::Validate,
+        return Err(local_err_doc(plenora_io_model::error_table::Situation::BindingXlsBinaryUnsupportedValidate,
                     &PublicMessage::Curated(
                         "capability drop esplicita: il contenitore binario BIFF .xls non e' supportato; usare .xlsx",
                     ),
@@ -399,9 +284,7 @@ fn driver_for_path(path: &Path) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
             );
     }
     Err(local_err_doc(
-        "CLI_USAGE",
-        ErrorCategory::InvalidConfiguration,
-        ErrorPhase::Validate,
+        plenora_io_model::error_table::Situation::InvalidConfiguration,
         &PublicMessage::CuratedList(
             "estensione non riconosciuta; ammesse:",
             capability::driver_registry()
@@ -572,46 +455,22 @@ fn selected_layer_id(
     cli: &Cli,
     dataset: &dyn plenora_io_core::driver::OpenDatasetHandle,
 ) -> Result<u32, (i32, Value)> {
-    let explicit = dataset.explicit_layer();
-    if let Some(id) = cli.layer {
-        if explicit.is_some_and(|selected| selected.0 != id) {
-            return Err(usage_err(&PublicMessage::Curated(
-                "selezione oggetto in fase validate: opzione di formato e layer indicano oggetti diversi",
-            )));
+    plenora_io_core::driver::select_layer(
+        dataset,
+        cli.layer.map(plenora_io_model::contract::LayerId),
+    )
+    .map(|id| id.0)
+    .map_err(|error| {
+        let selection_required = error.situazione
+            == Some(plenora_io_model::error_table::Situation::BindingLayerSelectionRequiredPrepare);
+        let mut error = map_err(error);
+        if selection_required {
+            error.1["error"]["details"] = json!({"objects": dataset.layers().iter().map(|layer|
+                    json!({"index": layer.id.0, "status": layer_status(dataset, layer.id)})
+                ).collect::<Vec<_>>()});
         }
-        return Ok(id);
-    }
-    if let Some(id) = explicit.or_else(|| dataset.default_layer()) {
-        return Ok(id.0);
-    }
-    // Un solo oggetto in tutto: e' quello, leggibile o no. Se e' rifiutato,
-    // `open_layer_reader` restituisce il rifiuto -- `CRS_REQUIRED`,
-    // `DBF_ENCODING_REQUIRED` -- che e' la risposta utile. Fino alla 10.0.0 un
-    // oggetto unico rifiutato cadeva in «scegliere --layer», che non c'era da
-    // scegliere e nascondeva la causa.
-    if let [unico] = dataset.layers() {
-        return Ok(unico.id.0);
-    }
-    let readable: Vec<_> = dataset
-        .layers()
-        .iter()
-        .filter(|layer| dataset.rifiuto_del_layer(layer.id).is_none())
-        .collect();
-    if readable.len() == 1 && dataset.layers().len() == 1 {
-        return Ok(readable[0].id.0);
-    }
-    let mut error = local_err_doc(
-        "LAYER_SELECTION_REQUIRED",
-        ErrorCategory::InvalidPlan,
-        ErrorPhase::Prepare,
-        &PublicMessage::Curated(
-            "scegliere --layer: selezione automatica richiede un solo oggetto totale e leggibile",
-        ),
-    );
-    error.1["error"]["details"] = json!({"objects": dataset.layers().iter().map(|layer|
-        json!({"index": layer.id.0, "status": layer_status(dataset, layer.id)})
-    ).collect::<Vec<_>>()});
-    Err(error)
+        error
+    })
 }
 
 fn layer_status(
@@ -803,9 +662,7 @@ fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
     // crede di aver cambiato qualcosa.
     if cli.output.is_none() && (!cli.out_opts.is_empty() || cli.durable) {
         return Err(local_err_doc(
-            "SINK_OPTIONS_WITHOUT_SINK",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "--out-opt e --durable descrivono la destinazione, e senza \
                  --output non c'e' destinazione da descrivere. Con --output \
@@ -816,9 +673,7 @@ fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
 
     if cli.limit.is_some() && cli.output.is_some() {
         return Err(local_err_doc(
-            "CLI_USAGE",
-            ErrorCategory::InvalidConfiguration,
-            ErrorPhase::Validate,
+            plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
                 "--limit e --output insieme non sono ammessi: io.read non \
                  consegna dataset parziali, e le due semantiche possibili del \
@@ -850,9 +705,7 @@ fn driver_per_formato(id: &str) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
         // porta invece l'elenco chiuso di cio' che si puo' chiedere.
         _ => {
             return Err(local_err_doc(
-                "CLI_USAGE",
-                ErrorCategory::InvalidConfiguration,
-                ErrorPhase::Validate,
+                plenora_io_model::error_table::Situation::InvalidConfiguration,
                 &PublicMessage::CuratedPair(
                     "formato non riconosciuto; gli identificatori sono quelli di \
                      io.catalog:",
@@ -884,9 +737,7 @@ fn strati_da_pubblicare(
         .map(|l| vec![l])
         .ok_or_else(|| {
             local_err_doc(
-                "NO_LAYER",
-                ErrorCategory::NotFound,
-                ErrorPhase::Prepare,
+                plenora_io_model::error_table::Situation::MissingLayer,
                 &PublicMessage::Curated("il layer richiesto non esiste nell'ingresso"),
             )
         })
@@ -1098,9 +949,7 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
         .find(|l| l.id.0 == layer_id)
         .ok_or_else(|| {
             local_err_doc(
-                "NO_LAYER",
-                ErrorCategory::NotFound,
-                ErrorPhase::Prepare,
+                plenora_io_model::error_table::Situation::MissingLayer,
                 &PublicMessage::CuratedWith(
                     "layer inesistente all'indice",
                     NumeroStrutturale::Indice(u64::from(layer_id)),
@@ -1788,23 +1637,10 @@ pub fn installa_hook_silenzioso() {
 pub fn envelope_panico(payload: &(dyn std::any::Any + Send)) -> Value {
     let messaggio = messaggio_del_panico(payload);
     let impronta = impronta_del_panico(&messaggio);
-    let error = json!({
-        "category": ErrorCategory::Internal,
-        "phase": ErrorPhase::Read,
-        "remote_effect": RemoteEffect::None,
-        "retry": RetryDisposition::Never,
-        "code": "PANIC",
-        // Il messaggio NON contiene il payload del panico: solo l'impronta
-        // FNV-1a a 64 bit del messaggio e la conferma testuale che questo
-        // e' un panico non catturato dalla barriera della libreria.
-        "message": format!("panico non catturato (impronta {impronta})"),
-    });
-    json!({
-        "status": "error",
-        "protocol_version": busta::PROTOCOLLO,
-        "contract": "plenora-error-v1",
-        "error": error,
-    })
+    let situation = plenora_io_model::error_table::Situation::UncaughtPanic;
+    let mut error = situation.error();
+    error.message = format!("panico non catturato (impronta {impronta})");
+    err_doc(situation.rule().wire_code, &error)
 }
 
 /// Inventario corrente dei codici e dei limiti per i contratti di famiglia.
@@ -1963,3 +1799,6 @@ fn cmd_recognize(cli: &Cli) -> CliResult {
         "name": dal_nome.as_ref().map(|driver| driver.descriptor()),
     }))
 }
+
+#[cfg(test)]
+use plenora_io_model::{RemoteEffect, RetryDisposition};
