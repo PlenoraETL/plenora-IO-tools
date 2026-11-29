@@ -286,7 +286,10 @@ fn filegdb_cli_multilayer_selection_is_explicit() {
         "gpkg",
     ]);
     assert!(ok, "{doc}");
-    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        doc["result"]["layers"].as_array().unwrap().len(),
+        plan.layers.len()
+    );
     assert_eq!(doc["result"]["total_rows"], rows * 2);
     assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 0);
 }

@@ -871,7 +871,7 @@ fn gpkg_proiettato_a_kml_rifiuta_il_crs() {
     );
 }
 
-/// La tabella FileGDB si scrive come Parquet puro.
+/// La tabella `FileGDB` si scrive come Parquet puro.
 #[cfg(feature = "gdal-backend")]
 #[test]
 fn tabella_non_spaziale_a_geoparquet_conserva_attributi() {
