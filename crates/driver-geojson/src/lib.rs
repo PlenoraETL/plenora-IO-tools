@@ -115,8 +115,26 @@ impl FormatDriver for GeoJsonDriver {
         // faceva sembrare ignoranza. Una FeatureCollection vuota veniva
         // rifiutata verso ogni sink che pretende i tipi in anticipo.
         geometria.set_exact_geometry_types(tipi);
-        let contract =
-            driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometria));
+        let contract = plenora_io_model::contract::DataContract::new(
+            plenora_io_model::geometry::with_contract_version(Arc::new(Schema::new_with_metadata(
+                schema
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        if i == 0 {
+                            plenora_io_model::geometry::with_geometry_contract_metadata(
+                                f, &geometria,
+                            )
+                        } else {
+                            f.as_ref().clone()
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                schema.metadata().clone(),
+            ))),
+            Some(geometria),
+        );
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -412,7 +430,11 @@ impl SchemaAccumulators {
     }
 
     fn into_columns(self) -> Vec<(String, ColType)> {
-        self.columns.into_columns(DESCRIPTOR.column_order())
+        {
+            let mut columns = self.columns.into_columns();
+            columns.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            columns
+        }
     }
 }
 

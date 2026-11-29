@@ -1,43 +1,19 @@
 //! Assemblaggio del contratto e dei batch, senza mapping o parser nativi.
 use arrow_array::{ArrayRef, RecordBatch, RecordBatchOptions};
-use arrow_schema::{Schema, SchemaRef};
-use plenora_io_core::{descriptor::SchemaAssembly, FormatDescriptor};
+use arrow_schema::SchemaRef;
 use plenora_io_model::{
     contract::{DataContract, GeometryColumnContract},
     geometry, PlenoraIoError, PublicMessage, Result,
 };
-use std::sync::Arc;
 
 #[must_use]
 pub fn contract(
-    descriptor: &FormatDescriptor,
     schema: SchemaRef,
     geometry_contract: Option<GeometryColumnContract>,
 ) -> DataContract {
-    let schema = match descriptor.schema_assembly() {
-        SchemaAssembly::Native => geometry_contract.as_ref().map_or_else(
-            || schema.clone(),
-            |g| geometry::schema_from_native_fields(&schema, g),
-        ),
-        SchemaAssembly::FirstGeometry => {
-            let fields = schema
-                .fields()
-                .iter()
-                .enumerate()
-                .map(|(i, f)| {
-                    geometry_contract.as_ref().filter(|_| i == 0).map_or_else(
-                        || f.as_ref().clone(),
-                        |g| geometry::with_geometry_contract_metadata(f, g),
-                    )
-                })
-                .collect::<Vec<_>>();
-            geometry::with_contract_version(Arc::new(Schema::new_with_metadata(
-                fields,
-                schema.metadata().clone(),
-            )))
-        }
-        SchemaAssembly::Versioned => geometry::with_contract_version(schema),
-        SchemaAssembly::Canonical => schema,
+    let schema = match geometry_contract.as_ref() {
+        Some(g) => geometry::schema_from_native_fields(&schema, g),
+        None => schema,
     };
     DataContract::new(schema, geometry_contract)
 }

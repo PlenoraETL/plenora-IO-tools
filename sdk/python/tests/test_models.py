@@ -664,7 +664,7 @@ def busta_errore_sana(codice: str, categoria: str) -> dict:
 
 
 class ProposteERigheStimate(unittest.TestCase):
-    """L-IO3 (10.1.0): `proposals` e `row_estimate` per layer.
+    """L-IO3 (11.0.0): `proposals` e `row_estimate` per layer.
 
     Sono chiavi nuove e opzionali del contratto `plenora-io-inspect-v1`: una
     busta di una 10.0.x non le porta, e il modello le riempie con il vuoto

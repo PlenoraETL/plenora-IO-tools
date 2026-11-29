@@ -2,9 +2,7 @@
 //! Lettura a pagine su rowid; scrittura transazionale su file di staging.
 #![forbid(unsafe_code)]
 
-use plenora_io_core::crs_output::{self, CrsOutput};
-
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -342,8 +340,13 @@ impl FormatDriver for GpkgDriver {
                 let mut crs = crs_for(&conn, table_meta.srs_id)?;
                 if matches!(table_meta.srs_id, 0 | -1) {
                     if let Some(id) = opts.assume_crs.as_deref() {
-                        crs = NativeCrsEvidence::new(Some(id.to_owned()), None)
-                            .resolve(&DESCRIPTOR, true)?;
+                        crs = crs_evidence::resolve(
+                            Some(id.to_owned()),
+                            None,
+                            None,
+                            DESCRIPTOR.id(),
+                            true,
+                        )?;
                     }
                 }
                 let rtree_table = registered_rtree(&conn, &table_meta.table, &table_meta.geom_col)?;
@@ -400,8 +403,7 @@ impl FormatDriver for GpkgDriver {
                     "gpkg.rtree_index".to_owned(),
                     rtree_table.is_some().to_string(),
                 );
-                let contract =
-                    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometry));
+                let contract = driver_common::schema_assembly::contract(schema, Some(geometry));
                 #[cfg(test)]
                 {
                     plenora_io_model::primary::validate_contract(&contract)?;
@@ -1440,10 +1442,7 @@ fn sql_scalar<'a>(
 // --- helpers comuni --------------------------------------------------------
 
 fn real_to_sql_ref(value: f64) -> Result<BorrowedSqlValue<'static>> {
-    if DESCRIPTOR.scalar_constraints().reject_negative_zero
-        && value == 0.0
-        && value.is_sign_negative()
-    {
+    if value == 0.0 && value.is_sign_negative() {
         return Err(err(&PublicMessage::Curated(
             "zero negativo non rappresentabile senza perdita del segno in REAL GeoPackage",
         )));
@@ -1707,7 +1706,7 @@ fn tipi_geometrici_osservati(
         let Ok(payload) = strip_gpkg_header(&blob) else {
             continue;
         };
-        // 10.1.0: i difetti strutturali si rilevano gia' durante inspect.
+        // 11.0.0: i difetti strutturali si rilevano gia' durante inspect.
         // Le quote configurate mantengono invece la precedenza e la fase del reader.
         match driver_common::wkb_visit::visit(payload, limiti, DESCRIPTOR.wkb_visit_policy()) {
             Err(VisitError::Quota(_)) => continue,
@@ -1841,7 +1840,7 @@ fn crs_for(conn: &Connection, srs_id: i64) -> Result<ResolvedCrs> {
             // GeoPackage memorizza x = easting o longitudine, y = northing o
             // latitudine, qualunque sia il CRS (GPKG 1.3, 2.1.3.1.1): l'ordine
             // si dichiara dal formato, non dal registro (GEO-002).
-            NativeCrsEvidence::new(Some(id), definition).resolve(&DESCRIPTOR, true)
+            crs_evidence::resolve(Some(id), definition, None, DESCRIPTOR.id(), true)
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             let raw = RawCrs::new(format!("GeoPackage srs_id={srs_id}"), None);
@@ -2028,16 +2027,14 @@ fn layer_crs(layer: &plenora_io_core::WriteLayer, geom_idx: usize) -> Result<Lay
     if let Some(g) = &layer.contract.geometry {
         // La colonna `definition` porta un WKT 1: un PROJJSON o un WKT 2 non
         // ci vanno (la capability ne dichiara la perdita, `verbatim_solo`).
-        let definition = match crs_output::plan(
-            &DESCRIPTOR,
-            g.crs.id(),
-            g.crs.definition(),
-            g.resolved_crs().and_then(|crs| crs.definition_format),
-            false,
-        ) {
-            CrsOutput::Verbatim(text) => Some(text.to_owned()),
-            _ => None,
-        };
+        let definition = g
+            .crs
+            .definition()
+            .filter(|_| {
+                g.resolved_crs().and_then(|crs| crs.definition_format)
+                    == Some(plenora_io_model::crs::CrsDefinitionFormat::Wkt)
+            })
+            .map(str::to_owned);
         return Ok(LayerCrs {
             id: g.crs.id().map(str::to_owned),
             definition,

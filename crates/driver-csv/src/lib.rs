@@ -12,7 +12,7 @@
 //! per righe (niente buffering dei batch).
 #![forbid(unsafe_code)]
 
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 #[cfg(test)]
 use plenora_io_model::contract::DataContract;
@@ -315,10 +315,13 @@ impl FormatDriver for CsvDriver {
                 // con `x_column`/`y_column` la x e' l'est, e i valori escono
                 // (x, y). Una colonna WKT non fissa l'ordine e la richiesta
                 // non lo dice: il produttore non lo sa, e dichiara `unknown`.
-                CrsResolution::from(
-                    NativeCrsEvidence::new(Some(crs), None)
-                        .resolve(&DESCRIPTOR, matches!(geom, GeomSpec::Xy(_, _)))?,
-                )
+                CrsResolution::from(crs_evidence::resolve(
+                    Some(crs),
+                    None,
+                    None,
+                    DESCRIPTOR.id(),
+                    matches!(geom, GeomSpec::Xy(_, _)),
+                )?)
             } else {
                 let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
                 errore.driver = Some("csv".to_owned());
@@ -364,8 +367,7 @@ impl FormatDriver for CsvDriver {
         }
         let loss = native_read_loss(&path, delim, &headers, geom, &opts)?;
         let schema: SchemaRef = Arc::new(Schema::new(fields));
-        let contract =
-            driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry_contract);
+        let contract = driver_common::schema_assembly::contract(schema, geometry_contract);
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -641,7 +643,7 @@ fn infer_types(
             });
         }
     }
-    Ok(accs.into_columns(DESCRIPTOR.column_order()))
+    Ok(accs.into_columns())
 }
 
 fn infer_wkt_geometry(

@@ -38,13 +38,15 @@ def check_reader_routes(adapters):
     assert "check_cancelled(&self.cancellation" in pull
     assert rust_body(adapters, "fn drain_operation(").count("self.pull_batch()") == 2
     output = rust_body(adapters, "fn next_output(")
-    assert "self.drain_operation()" in output and "self.pull_batch()" in output
+    assert "self.drain_operation()" in output and "StagedSpool::next_batch" in output
+    assert "self.pull_batch()" not in output
     unified = rust_body(adapters, "impl LayerReader for VerifiedReader")
     assert "self.next_output()" in unified
     gate = rust_body(adapters, "impl LayerReader for SingleActiveLayerReader")
     assert gate.count("super::next_external_batch(") == 1
     for facade in ("with_cancellation", "with_batch_target", "with_native_report"):
-        assert "VerifiedReader::direct(" in rust_body(adapters, "fn " + facade + "(")
+        assert "fn " + facade + "(" not in adapters
+    assert "enum Delivery" not in adapters
 
 
 def main(runtime=True):

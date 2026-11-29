@@ -1092,8 +1092,8 @@ fn read_all_batches(
     source: impl Into<plenora_io_core::Sorgente>,
 ) -> Vec<RecordBatch> {
     let descriptor = driver.descriptor();
-    let mut opts = read_options(descriptor.id());
-    let source = source.into().per_lettura(&mut opts);
+    let opts = read_options(descriptor.id());
+    let source = source.into();
     let dataset = require_ok(
         driver.open(source, opts),
         descriptor.id(),
@@ -2670,8 +2670,8 @@ fn l_io1_open(
     driver: &dyn FormatDriver,
     sorgente: plenora_io_core::Sorgente,
 ) -> plenora_io_model::Result<Box<dyn plenora_io_core::driver::OpenDatasetHandle>> {
-    let mut opts = read_options(driver.descriptor().id());
-    let source = sorgente.per_lettura(&mut opts);
+    let opts = read_options(driver.descriptor().id());
+    let source = sorgente;
     driver.open(source, opts)
 }
 

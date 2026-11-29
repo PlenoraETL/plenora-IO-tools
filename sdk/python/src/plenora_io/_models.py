@@ -838,7 +838,7 @@ class Layer:
     geometry: Geometry | None
     #: Metadati Arrow dello schema: alias del layer, domini e sottotipi nativi.
     metadata: dict[str, str] = field(default_factory=FrozenDict)
-    #: Le proposte del driver (L-IO3, 10.1.0); vuote nelle buste piu' vecchie.
+    #: Le proposte del driver (L-IO3, 11.0.0); vuote nelle buste piu' vecchie.
     proposals: Proposals = field(default_factory=Proposals)
     #: Le righe dichiarate dal formato; `None` se non le dichiara o la busta e'
     #: piu' vecchia.

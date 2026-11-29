@@ -66,7 +66,7 @@
     {
       "export": "plenora_io_tools::operazioni::Richiesta",
       "ruolo": "l'ingresso delle cinque operazioni che ne hanno uno, con i campi che gli schemi `*-input-v1` dichiarano.",
-      "nota": "`#[non_exhaustive]`: il letterale `Richiesta { .. }` non compila da fuori, e non e' una limitazione ma il punto -- un campo aggiunto in futuro non rompe chi la costruisce. Si costruisce con `sulla_sorgente` e i metodi `con_*`, che si concatenano. La prima stesura di questa riga documentava `..Default::default()` come idioma, e non compilava nemmeno nelle prove d'integrazione del crate stesso, che per Rust sono gia' «fuori». Dalla 10.1.0 porta anche le sorgenti senza percorso, con campi e metodi in piu' e nessuna rottura: `source` resta un `PathBuf` (il nome logico), `con_byte_sorgente` affida i byte in memoria (`--source-stdin`), `con_voce_archivio` sceglie una voce ZIP (`--archive-entry`), `con_limiti_archivio` i limiti."
+      "nota": "`#[non_exhaustive]`: il letterale `Richiesta { .. }` non compila da fuori, e non e' una limitazione ma il punto -- un campo aggiunto in futuro non rompe chi la costruisce. Si costruisce con `sulla_sorgente` e i metodi `con_*`, che si concatenano. La prima stesura di questa riga documentava `..Default::default()` come idioma, e non compilava nemmeno nelle prove d'integrazione del crate stesso, che per Rust sono gia' «fuori». Dalla 11.0.0 porta anche le sorgenti senza percorso, con campi e metodi in piu' e nessuna rottura: `source` resta un `PathBuf` (il nome logico), `con_byte_sorgente` affida i byte in memoria (`--source-stdin`), `con_voce_archivio` sceglie una voce ZIP (`--archive-entry`), `con_limiti_archivio` i limiti."
     },
     {
       "export": "plenora_io_tools::operazioni::Esito",

@@ -1,6 +1,5 @@
 //! Colonne inferite: identita', inizializzazione e ordinamento condivisi.
 use crate::{ColType, ObservedValueClass, TypeAccumulator};
-use plenora_io_core::descriptor::ColumnOrder;
 use std::{
     collections::HashMap,
     hash::Hash,
@@ -69,16 +68,13 @@ impl<K: Clone + Eq + Hash + Ord> InferredColumns<K> {
         self.values.is_empty()
     }
     #[must_use]
-    pub fn into_columns(self, order: ColumnOrder) -> Vec<(K, ColType)> {
-        let mut columns: Vec<_> = self
+    pub fn into_columns(self) -> Vec<(K, ColType)> {
+        let columns: Vec<_> = self
             .names
             .into_iter()
             .zip(self.values)
             .map(|(key, value)| (key, value.column_type()))
             .collect();
-        if order == ColumnOrder::Name {
-            columns.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        }
         columns
     }
 }

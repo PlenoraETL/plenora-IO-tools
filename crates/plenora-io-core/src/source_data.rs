@@ -165,8 +165,8 @@ impl Source {
         opts: &mut ReadOptions,
         validate: impl Fn(&SourceData, &ReadOptions) -> Result<()>,
     ) -> Result<SourceData> {
-        let (nome, dati) = match opts.sorgente_di(self)? {
-            crate::Sorgente::Byte { nome, dati } => (nome, dati),
+        let (nome, dati) = match self {
+            Self::Byte { nome, dati } => (nome, dati),
             altra => {
                 let path = crate::driver::osserva_sorgente(
                     altra,

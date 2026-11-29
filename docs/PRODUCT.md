@@ -4,12 +4,12 @@ Regola di famiglia (decisione del titolare, passo 9): niente registri o inventar
 
 <!-- generato da codice/versione: inizio -->
 
-Versione del prodotto: **10.1.0**.
+Versione del prodotto: **11.0.0**.
 
 | Artefatto Python | Nome |
 | --- | --- |
-| wheel | plenora_io-10.1.0-py3-none-any.whl |
-| sdist | plenora_io-10.1.0.tar.gz |
+| wheel | plenora_io-11.0.0-py3-none-any.whl |
+| sdist | plenora_io-11.0.0.tar.gz |
 
 <!-- generato da codice/versione: fine -->
 
@@ -1033,7 +1033,7 @@ geometria ai fini di validazione, quote e perdite. I sink singoli rifiutano
 per i nuovi rifiuti e la migrazione dalla 7.x. La matrice interop e le campagne
 8.0.0 richiedono esecuzione sul nuovo congelamento.
 
-## Sorgenti da byte e da archivio ZIP (10.1.0)
+## Sorgenti da byte e da archivio ZIP (11.0.0)
 
 Ogni comando che legge (`inspect`, `layers`, `read`, `write`, `convert`)
 accetta, oltre a un percorso, byte in memoria e la voce di uno ZIP, con gli
@@ -1042,7 +1042,7 @@ stessi driver e gli stessi risultati di un file.
 | Superficie | Byte in memoria | Voce d'archivio | Elenco |
 |---|---|---|---|
 | CLI | `--source-stdin`: il posizionale e' il nome logico, i byte su stdin | `--archive-entry VOCE` | `archive-list ARCHIVIO` |
-| Rust | `Richiesta::con_byte_sorgente`; `Sorgente::byte` + `per_lettura` | `con_voce_archivio`; `Sorgente::voce` | `operazioni::elenca_archivio` |
+| Rust | `Richiesta::con_byte_sorgente`; `Sorgente::byte` direttamente a `FormatDriver::open` | `con_voce_archivio`; `Sorgente::voce` | `operazioni::elenca_archivio` |
 | SDK | `Bytes(nome, dati)`: stdin del processo, memoria nel modulo nativo | `Archivio(archivio, voce)` | `Client.elenca_archivio` |
 
 I byte non passano mai negli argomenti. Il nome logico sceglie il driver
@@ -2626,7 +2626,7 @@ Il gate delle buste esegue casi distinti per le posizioni delle perdite native e
 per le coercizioni di tipo; il manifesto viene confrontato con le forme osservate.
 
 
-### Novita di lettura e scoperta nella 10.1.0
+### Novita di lettura e scoperta nella 11.0.0
 
 | Superficie | Comportamento e limite |
 |---|---|

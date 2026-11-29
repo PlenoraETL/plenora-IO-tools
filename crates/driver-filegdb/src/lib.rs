@@ -378,8 +378,7 @@ impl FormatDriver for FileGdbDriver {
 #[cfg(feature = "gdal-backend")]
 mod backend {
     use super::DESCRIPTOR;
-    use plenora_io_core::crs_evidence::NativeCrsEvidence;
-    use plenora_io_core::crs_output::{self, CrsOutput};
+    use plenora_io_core::crs_evidence;
 
     use std::collections::{HashMap, HashSet};
     #[cfg(test)]
@@ -692,25 +691,20 @@ mod backend {
                     "FileGDB richiede un CRS risolto per ogni layer",
                 ))
             })?;
-        let definition = match crs_output::plan(
-            &DESCRIPTOR,
-            resolved.id.as_deref(),
-            resolved.definition.as_deref(),
-            resolved.definition_format,
-            false,
-        ) {
-            CrsOutput::Verbatim(text) | CrsOutput::Identifier(text) => Some(text),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            PlenoraIoError::crs_non_risolto_redatto(
-                "filegdb",
-                &RawCrs::new(
-                    "ResolvedCrs senza identificatore o definizione".to_owned(),
-                    None,
-                ),
-            )
-        })?;
+        let definition = resolved
+            .definition
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or(resolved.id.as_deref())
+            .ok_or_else(|| {
+                PlenoraIoError::crs_non_risolto_redatto(
+                    "filegdb",
+                    &RawCrs::new(
+                        "ResolvedCrs senza identificatore o definizione".to_owned(),
+                        None,
+                    ),
+                )
+            })?;
         let spatial_ref = SpatialRef::from_definition(definition).map_err(|_| {
             PlenoraIoError::crs_non_risolto_redatto(
                 "filegdb",
@@ -1566,7 +1560,7 @@ mod backend {
         // leggeva da `axis_name`, e un EPSG:4326 usciva `lat_lon` con i
         // valori in longitudine prima. Il WKT di GDAL dice ancora se gli assi
         // sono una coppia est/nord: una polare (EPSG:3031) e' `other`.
-        NativeCrsEvidence::known(id, kind, Some(definition)).resolve(&DESCRIPTOR, true)
+        crs_evidence::resolve(id, Some(definition), Some(kind), DESCRIPTOR.id(), true)
     }
 
     fn geometry_contract_from_ogr(
@@ -2034,8 +2028,10 @@ mod backend {
                 let schema: SchemaRef =
                     Arc::new(Schema::new_with_metadata(arrow_fields, schema_metadata));
                 let ha_geometria = geometry.is_some();
-                let contract =
-                    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry);
+                let contract = plenora_io_model::contract::DataContract::new(
+                    plenora_io_model::geometry::with_contract_version(schema),
+                    geometry,
+                );
                 plenora_io_model::primary::reconcile_schema_contract(&contract)?;
                 // Indice di layer di un FileGDB: il formato ne ammette al piu'
                 // qualche migliaio, il cast a u32 non puo' troncare.

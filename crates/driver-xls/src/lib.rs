@@ -4,7 +4,7 @@
 //! `format_options["sheet"]` o il primo worksheet visibile; tutti i fogli sono enumerati.
 #![forbid(unsafe_code)]
 
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 use driver_common::observations::AttributeObservations;
 
@@ -800,12 +800,7 @@ fn write_cell(
                 .as_i64()
                 .map(i128::from)
                 .or_else(|| n.as_u64().map(i128::from));
-            if integer.is_some_and(|original| {
-                DESCRIPTOR
-                    .scalar_constraints()
-                    .integer_magnitude
-                    .is_some_and(|limit| original.abs() > limit)
-            }) {
+            if integer.is_some_and(|original| original.abs() > (1_i128 << 53)) {
                 return Err(err(&PublicMessage::Curated(
                     "intero fuori dal dominio esatto supportato da XLSX",
                 ))
@@ -1593,10 +1588,13 @@ where
             // Come il CSV: con le colonne di coordinate la x e' l'est; una
             // colonna WKT non fissa l'ordine e la richiesta non lo dice
             // (GEO-002).
-            CrsResolution::from(
-                NativeCrsEvidence::new(Some(crs.to_owned()), None)
-                    .resolve(&DESCRIPTOR, matches!(geom, XlsxGeomSpec::Xy(_, _)))?,
-            )
+            CrsResolution::from(crs_evidence::resolve(
+                Some(crs.to_owned()),
+                None,
+                None,
+                DESCRIPTOR.id(),
+                matches!(geom, XlsxGeomSpec::Xy(_, _)),
+            )?)
         } else {
             // Geometria senza CRS: il foglio si descrive, non si legge, e il
             // codice dice che cosa manca.
@@ -1689,7 +1687,7 @@ where
         Proposte::default()
     };
     let schema: SchemaRef = Arc::new(Schema::new(fields));
-    let contract = driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry_contract);
+    let contract = driver_common::schema_assembly::contract(schema, geometry_contract);
     let schema = contract.schema.clone();
     Ok((
         XlsxLayout {

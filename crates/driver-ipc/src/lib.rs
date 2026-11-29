@@ -215,11 +215,7 @@ impl FormatDriver for IpcDriver {
                 layers: vec![LayerContract {
                     id: LayerId(0),
                     name,
-                    contract: driver_common::schema_assembly::contract(
-                        &DESCRIPTOR,
-                        schema,
-                        geometry,
-                    ),
+                    contract: plenora_io_model::contract::DataContract::new(schema, geometry),
                 }],
             }),
             &opts,

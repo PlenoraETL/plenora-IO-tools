@@ -203,7 +203,7 @@ pub fn parse_capabilities(argomenti: &[String]) -> Result<(), (i32, Value)> {
 }
 
 pub fn driver_registry() -> DriverRegistry {
-    crate::DriverRegistry::predefinito().into_inner()
+    crate::driver_registry()
 }
 
 pub fn catalog_document_con(filegdb_available: bool) -> Value {

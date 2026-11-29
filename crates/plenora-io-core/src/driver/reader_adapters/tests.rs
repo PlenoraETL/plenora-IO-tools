@@ -141,45 +141,38 @@ impl LayerReader for ReaderConTotale {
     }
 }
 
-/// I tre adapter di passaggio inoltrano il totale, e non lo inventano.
-///
-/// Erano tre righe di produzione che **nessuna prova raggiungeva**, e la
-/// diagnostica differenziale del checkpoint le ha nominate. Non le raggiunge
-/// una conversione vera perche' `BudgetedReader` e' l'adapter piu' esterno e
-/// risponde da se': questi tre stanno sotto di lui e nessuno li interroga.
-///
-/// Che non siano interrogati **oggi** non li rende inerti: il giorno in cui
-/// l'ordine di composizione cambia, un inoltro che restituisse `None`
-/// farebbe fallire chiuso una conversione con un errore che parla d'altro.
-///
-/// La sonda verifica i due versi: un totale dichiarato passa, e l'assenza
-/// resta assenza. Con il solo primo verso, un inoltro sostituito da
-/// `Some(0)` resterebbe verde.
+/// Il reader atomico non anticipa totali non verificati; il gate inoltra
+/// invece il totale nativo, compresa la sua assenza.
 #[test]
 fn gli_adapter_di_passaggio_inoltrano_il_totale_accettato() {
     let cancellazione = CancellationToken::new();
     for atteso in [Some(7_u64), None] {
-        let con_cancellazione = with_cancellation(
+        let mut con_cancellazione = reader_verificato_di_prova(
             Box::new(ReaderConTotale::nuovo(atteso)),
+            BatchTarget::default(),
             cancellazione.clone(),
         );
         assert_eq!(
             con_cancellazione.accepted_total(),
-            atteso,
-            "CancellationReader non inoltra {atteso:?}"
+            None,
+            "Reader atomico prima del drenaggio non inoltra {atteso:?}"
         );
 
-        let con_target = with_batch_target(
+        let mut con_target = reader_verificato_di_prova(
             Box::new(ReaderConTotale::nuovo(atteso)),
             BatchTarget::default(),
             cancellazione.clone(),
         );
         assert_eq!(
             con_target.accepted_total(),
-            atteso,
-            "BatchTargetReader non inoltra {atteso:?}"
+            None,
+            "Reader atomico prima del drenaggio non inoltra {atteso:?}"
         );
 
+        assert!(con_cancellazione.next_batch().unwrap().is_none());
+        assert_eq!(con_cancellazione.accepted_total(), Some(0));
+        assert!(con_target.next_batch().unwrap().is_none());
+        assert_eq!(con_target.accepted_total(), Some(0));
         let gate = SingleReaderGate::new("prova");
         let con_gate = gate
             .open(LayerId(0), || Ok(Box::new(ReaderConTotale::nuovo(atteso))))
@@ -207,11 +200,12 @@ fn un_reader_che_non_dichiara_il_totale_risponde_none() {
 #[test]
 fn il_totale_sparisce_quando_la_cancellazione_rilascia_il_reader() {
     let cancellazione = CancellationToken::new();
-    let mut reader = with_cancellation(
+    let mut reader = reader_verificato_di_prova(
         Box::new(ReaderConTotale::nuovo(Some(3))),
+        BatchTarget::default(),
         cancellazione.clone(),
     );
-    assert_eq!(reader.accepted_total(), Some(3));
+    assert_eq!(reader.accepted_total(), None);
 
     cancellazione.cancel();
     assert!(reader.next_batch().is_err());
@@ -616,11 +610,15 @@ fn standalone_reader_adapters_keep_underlying_errors_sticky() {
         })
     }
 
-    let mut cancellation = with_cancellation(failing_reader(), CancellationToken::default());
+    let mut cancellation = reader_verificato_di_prova(
+        failing_reader(),
+        BatchTarget::default(),
+        CancellationToken::default(),
+    );
     let first = cancellation.next_batch().unwrap_err();
     assert_eq!(cancellation.next_batch().unwrap_err(), first);
 
-    let mut targeted = with_batch_target(
+    let mut targeted = reader_verificato_di_prova(
         failing_reader(),
         BatchTarget::default(),
         CancellationToken::default(),
@@ -2061,4 +2059,57 @@ fn with_read_budget_rifiuta_una_definizione_che_geo_005_rifiuta() {
         assert!(!errore.message.contains("4258"), "{}", errore.message);
     }
     assert!(apri("EPSG:4326", r#"GEOGCS["x",AUTHORITY["EPSG","4326"]]"#).is_ok());
+}
+
+#[test]
+fn rapporto_nativo_del_dataset_sopravvive_a_batch_e_fine() {
+    struct NativeDataset(Vec<LayerContract>);
+    impl OpenDatasetHandle for NativeDataset {
+        fn layers(&self) -> &[LayerContract] {
+            &self.0
+        }
+        fn fidelity_assessment(&self) -> crate::loss::FidelityAssessment {
+            crate::loss::FidelityAssessment::lossless()
+        }
+        fn native_read_loss(&self, index: usize) -> LossReport {
+            assert_eq!(index, 0);
+            let mut loss = LossReport::default();
+            loss.record("native_curve_linearized", 2);
+            loss
+        }
+        fn open_verified_reader(
+            &self,
+            _: &crate::ReadRequest,
+            _: &VerifiedLayer,
+        ) -> Result<Box<dyn LayerReader>> {
+            Ok(Box::new(OneBatchReader::new(vec![1, 2, 3])))
+        }
+    }
+    let native = NativeDataset(vec![OneBatchReader::new(vec![]).contract]);
+    let dataset = DatasetVerificato {
+        dataset: Box::new(native),
+        vista: None,
+        budget: budget_con(PipelineLimits::default()),
+        physical_row_indices_attestable: true,
+        rifiuti: BTreeMap::new(),
+    };
+    let mut request = richiesta_completa();
+    request.batch_target.target_bytes = 16;
+    let mut reader = dataset.open_layer_reader(&request).unwrap();
+    assert_eq!(
+        reader.loss_report().counts.get("native_curve_linearized"),
+        Some(&2)
+    );
+    assert_eq!(reader.next_batch().unwrap().unwrap().num_rows(), 2);
+    assert_eq!(
+        reader.loss_report().counts.get("native_curve_linearized"),
+        Some(&2)
+    );
+    assert_eq!(reader.next_batch().unwrap().unwrap().num_rows(), 1);
+    assert!(reader.next_batch().unwrap().is_none());
+    assert_eq!(
+        reader.loss_report().counts.get("native_curve_linearized"),
+        Some(&2)
+    );
+    assert_eq!(reader.accepted_total(), Some(3));
 }

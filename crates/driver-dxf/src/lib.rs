@@ -11,7 +11,7 @@
 
 use plenora_io_core::crs_output::{self, CrsOutput};
 
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 use plenora_io_model::diagnostics::DiagnosticCause;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -226,7 +226,7 @@ fn resolve_dxf_crs(drawing: &Drawing, options: &ReadOptions) -> Result<ResolvedC
             ))
         })?;
 
-        return NativeCrsEvidence::new(Some(id.to_owned()), None).resolve(&DESCRIPTOR, true);
+        return crs_evidence::resolve(Some(id.to_owned()), None, None, DESCRIPTOR.id(), true);
     };
     // Il BOM iniziale l'ha gia' tolto `embedded_crs_definition`, prima del
     // confronto fra i `GEODATA`: toglierlo di nuovo qui ne toglierebbe un
@@ -267,7 +267,7 @@ fn resolve_dxf_crs(drawing: &Drawing, options: &ReadOptions) -> Result<ResolvedC
 
     // Le coordinate di disegno sono x poi y, e x e' easting o longitudine:
     // l'ordine viene dal formato, non dal registro (GEO-002).
-    NativeCrsEvidence::new(Some(id), Some(definition)).resolve(&DESCRIPTOR, true)
+    crs_evidence::resolve(Some(id), Some(definition), None, DESCRIPTOR.id(), true)
 }
 
 /// Riconosce EPSG, URN OGC, OGC:CRS84 completi e XML Autodesk con alias EPSG del sistema di
@@ -314,7 +314,7 @@ fn resolve_dxf_crs_testuale(definition: &str, assunta: Option<&str>) -> Result<R
         return Err(PlenoraIoError::crs_non_risolto_redatto("dxf", &raw));
     }
 
-    NativeCrsEvidence::new(Some(dichiarato), None).resolve(&DESCRIPTOR, true)
+    crs_evidence::resolve(Some(dichiarato), None, None, DESCRIPTOR.id(), true)
 }
 
 /// Gli identificatori per cui il writer sintetizza la definizione.
@@ -329,12 +329,13 @@ fn definition_for_write(geometry: &GeometryColumnContract) -> Result<String> {
             "DXF richiede un CRS risolto nel contratto",
         ))
     })?;
-    let plan = crs_output::plan(
-        &DESCRIPTOR,
+    let plan = crs_output::plan_wkt(
         resolved.id.as_deref(),
         resolved.definition.as_deref(),
         resolved.definition_format,
         false,
+        plenora_io_core::registry::descrittori::dxf::GRAMMATICHE_DEL_GEODATA,
+        plenora_io_core::registry::descrittori::dxf::CRS_CON_DEFINIZIONE_SINTETIZZATA,
     );
     match plan {
         CrsOutput::Verbatim(text) => return Ok(text.to_owned()),
@@ -342,9 +343,9 @@ fn definition_for_write(geometry: &GeometryColumnContract) -> Result<String> {
         _ => {}
     }
     if resolved.definition.is_some()
-        && !resolved
-            .definition_format
-            .is_some_and(|grammar| DESCRIPTOR.crs_verbatim_grammars().contains(&grammar))
+        && !resolved.definition_format.is_some_and(|grammar| {
+            plenora_io_core::registry::descrittori::dxf::GRAMMATICHE_DEL_GEODATA.contains(&grammar)
+        })
     {
         return Err(PlenoraIoError::non_supportato_redatto(
             &PublicMessage::Curated(
@@ -2428,7 +2429,6 @@ fn dxf_contract(
     ];
     let schema: SchemaRef = Arc::new(Schema::new(fields));
     Ok(driver_common::schema_assembly::contract(
-        &DESCRIPTOR,
         schema,
         Some(geometry_contract),
     ))

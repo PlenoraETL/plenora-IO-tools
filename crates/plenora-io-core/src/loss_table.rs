@@ -934,15 +934,6 @@ pub fn native_write_report(_driver: NativeDriver, _plan: &crate::WritePlan) -> c
     crate::LossReport::default()
 }
 
-/// Attach observations from a complete native inference pass to its reader.
-#[must_use]
-pub fn with_native_report(
-    inner: Box<dyn crate::LayerReader>,
-    loss: crate::LossReport,
-) -> Box<dyn crate::LayerReader> {
-    crate::driver::with_native_report(inner, loss)
-}
-
 const SHP_NATIVE_CLASSES: [ArrowTypeClass; native_class_count(NativeDriver::Shp)] =
     native_classes(NativeDriver::Shp);
 

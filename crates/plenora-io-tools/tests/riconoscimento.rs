@@ -1,6 +1,6 @@
 //! L-IO2: firme, tabella pubblica e riconoscimento locale attraverso il binario.
 use plenora_io_core::registry::{riconosci, FIRME};
-use plenora_io_tools::DriverRegistry;
+use plenora_io_tools::{driver_registry, recognize_driver_for_path};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -20,7 +20,7 @@ fn esegui(args: &[&str]) -> (bool, Value) {
 
 #[test]
 fn ogni_driver_ha_una_firma_o_e_solo_dal_nome() {
-    let registro = DriverRegistry::predefinito();
+    let registro = driver_registry();
     for descriptor in registro.descriptors() {
         let righe: Vec<_> = FIRME
             .iter()
@@ -48,11 +48,11 @@ fn ogni_driver_ha_una_firma_o_e_solo_dal_nome() {
 
 #[test]
 fn selezione_pubblica_conserva_tutti_i_suffissi() {
-    for descriptor in DriverRegistry::predefinito().descriptors() {
+    for descriptor in driver_registry().descriptors() {
         for suffix in descriptor.recognised_suffixes() {
             let path = format!("dato.{}", suffix.to_ascii_uppercase());
             assert_eq!(
-                DriverRegistry::driver_for_path(Path::new(&path))
+                recognize_driver_for_path(Path::new(&path))
                     .unwrap()
                     .descriptor()
                     .id(),
@@ -62,7 +62,7 @@ fn selezione_pubblica_conserva_tutti_i_suffissi() {
     }
     for name in ["x.xls", "x.zip", "x.ignoto", ".csv", "nessuno"] {
         assert!(
-            DriverRegistry::driver_for_path(Path::new(name)).is_none(),
+            recognize_driver_for_path(Path::new(name)).is_none(),
             "{name}"
         );
     }

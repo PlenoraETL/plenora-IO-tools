@@ -402,7 +402,7 @@ struct Archive {
 }
 fn source_reader(source: &Sorgente) -> Result<Box<dyn ReadSeek>> {
     match source {
-        Sorgente::Percorso(path) => {
+        Sorgente::Path(path) => {
             if !std::fs::symlink_metadata(path)?.is_file() {
                 return Err(Situation::DirectoryInsteadOfFile.error());
             }
@@ -787,7 +787,7 @@ pub fn leggi_voce(
 pub fn prefisso(src: &Sorgente, limiti: &LimitiArchivio, n: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     match src {
-        Sorgente::Percorso(path) => {
+        Sorgente::Path(path) => {
             std::fs::File::open(path)?
                 .take(n as u64)
                 .read_to_end(&mut out)?;
@@ -933,7 +933,7 @@ pub(crate) fn prepara_percorso(
     opts: &ReadOptions,
 ) -> Result<(PathBuf, Option<Arc<Vista>>)> {
     let (nome, contenuto) = match source {
-        Sorgente::Percorso(path) => return Ok((path, None)),
+        Sorgente::Path(path) => return Ok((path, None)),
         Sorgente::Byte { nome, dati } => (nome, Ok(dati)),
         Sorgente::Archivio { archivio, voce } => (voce, Err(archivio)),
     };

@@ -20,9 +20,11 @@ pub mod radici;
 
 use serde_json::{json, Value};
 
-use plenora_io_core::driver::{FormatDriver, ReadOptions, Sink, Source, WriteOptions};
+use plenora_io_core::driver::{FormatDriver, ReadOptions, Sink, WriteOptions};
 use plenora_io_core::publish::PublishOutcome;
 use plenora_io_core::request::{BatchTarget, ProjectionMode, ReadRequest, ReadScope};
+#[cfg(test)]
+use plenora_io_core::Source;
 use plenora_io_core::{Fidelity, FidelityAssessment, LossReport, WriteLayer, WritePlan};
 use plenora_io_model::budget::PipelineBudget;
 use plenora_io_model::contract::{DataContract, LayerContract};
@@ -266,10 +268,10 @@ fn budget_err() -> (i32, Value) {
 
 /// Registro concreto condiviso dalla CLI e dai consumatori Rust.
 pub mod registry;
-pub use registry::DriverRegistry;
+pub use registry::{driver_for_path as recognize_driver_for_path, predefinito as driver_registry};
 
 fn driver_for_path(path: &Path) -> Result<Box<dyn FormatDriver>, (i32, Value)> {
-    if let Some(driver) = DriverRegistry::driver_for_path(path) {
+    if let Some(driver) = recognize_driver_for_path(path) {
         return Ok(driver);
     }
     if path
@@ -514,9 +516,9 @@ type DescrizioneAperta = (
 
 fn apri_descrizione(cli: &operazioni::Richiesta) -> Result<DescrizioneAperta, (i32, Value)> {
     let (driver, path) = open_source(cli)?;
-    let mut ropts = read_options(cli).map_err(map_err)?;
+    let ropts = read_options(cli).map_err(map_err)?;
     let ds = driver
-        .open(cli_source(cli, path, &mut ropts)?, ropts)
+        .open(cli_sorgente(cli, path)?, ropts)
         .map_err(map_err)?;
     Ok((driver, ds))
 }
@@ -866,7 +868,7 @@ fn esegui_write(cli: &operazioni::Richiesta) -> CliResult {
     ropts.assume_crs.clone_from(&cli.assume_crs);
     ropts.format_options = opts_uniti(&cli.options, &cli.input_options);
     let ds = sorgente
-        .open(cli_source(cli, in_path, &mut ropts)?, ropts)
+        .open(cli_sorgente(cli, in_path)?, ropts)
         .map_err(map_err)?;
 
     let selezionati =
@@ -935,10 +937,10 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
 
 fn esegui_read(cli: &operazioni::Richiesta) -> CliResult {
     let (driver, path) = open_source(cli)?;
-    let mut ropts = read_options(cli).map_err(map_err)?;
+    let ropts = read_options(cli).map_err(map_err)?;
     let ds = driver
         .open_selected(
-            cli_source(cli, path, &mut ropts)?,
+            cli_sorgente(cli, path)?,
             ropts,
             cli.layer.map(plenora_io_model::contract::LayerId),
         )
@@ -1296,7 +1298,7 @@ fn esegui_convert(cli: &operazioni::Richiesta) -> CliResult {
     ropts.format_options = opts_uniti(&cli.options, &cli.input_options);
     let ds = src
         .open_selected(
-            cli_source(cli, in_path, &mut ropts)?,
+            cli_sorgente(cli, in_path)?,
             ropts,
             cli.layer.map(plenora_io_model::contract::LayerId),
         )
@@ -1764,21 +1766,12 @@ fn cli_sorgente(
                 .to_owned(),
             dati: std::sync::Arc::clone(dati),
         },
-        None => plenora_io_core::Sorgente::Percorso(path),
+        None => plenora_io_core::Sorgente::Path(path),
     };
     Ok(match &cli.archive_entry {
         Some(voce) => base.voce(voce.clone()),
         None => base,
     })
-}
-
-/// La `Source` da passare al driver, con i byte affidati a `ropts`.
-fn cli_source(
-    cli: &operazioni::Richiesta,
-    path: PathBuf,
-    ropts: &mut ReadOptions,
-) -> Result<Source, (i32, Value)> {
-    Ok(cli_sorgente(cli, path)?.per_lettura(ropts))
 }
 
 fn cmd_archive_list(cli: &Cli) -> CliResult {
@@ -1867,12 +1860,12 @@ fn cmd_recognize(cli: &Cli) -> CliResult {
         .first()
         .ok_or_else(|| usage_err(&PublicMessage::Curated("manca il percorso da riconoscere")))?;
     let inizio = plenora_io_core::archivio::prefisso(
-        &plenora_io_core::Sorgente::Percorso(path.into()),
+        &plenora_io_core::Sorgente::Path(path.into()),
         &cli.archive_limits,
         128 * 1024,
     )
     .map_err(map_err)?;
-    let dal_nome = DriverRegistry::driver_for_path(Path::new(path));
+    let dal_nome = recognize_driver_for_path(Path::new(path));
     Ok(json!({
         "content": plenora_io_core::registry::riconosci(&inizio, Some(path)),
         "name": dal_nome.as_ref().map(|driver| driver.descriptor()),

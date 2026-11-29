@@ -145,19 +145,19 @@
   },
   "regola_release_9": "Il replay finito non sostituisce questa misura: requisiti, impronta e confine GDAL restano obbligatori. Nessuna nuova misura attestata dalla modifica di policy.",
   "rimisurazione_dovuta": {
-    "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 10.1.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
+    "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 11.0.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
     "impronta_della_misura": "4b1d1bb8c5bf4e95ac5779372def90ad84d96c46e5148c10be8117516fa5fb45",
-    "impronta_attesa": "1a06d50be7444d396e043dbe8a27134b48740627b24393cfec45ecdd25a2d08b",
+    "impronta_attesa": "0e4b8bb8fd2349e3c0041a4dc346806603d8802abb09c60632a2bc73fb49d292",
     "non_promette": "La misura della 10.0.0 non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
-    "quando": "Al congelamento della 10.1.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
+    "quando": "Al congelamento della 11.0.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
     "comando": "scripts/fuzz-profondita.sh filegdb_reader"
   },
   "rimisurazione_asan_dovuta": {
-    "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 10.1.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
+    "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 11.0.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
     "impronta_della_misura": "4b1d1bb8c5bf4e95ac5779372def90ad84d96c46e5148c10be8117516fa5fb45",
-    "impronta_attesa": "1a06d50be7444d396e043dbe8a27134b48740627b24393cfec45ecdd25a2d08b",
+    "impronta_attesa": "0e4b8bb8fd2349e3c0041a4dc346806603d8802abb09c60632a2bc73fb49d292",
     "non_promette": "La misura della 10.0.0 non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
-    "quando": "Al congelamento della 10.1.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
+    "quando": "Al congelamento della 11.0.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
     "comando": "bash scripts/asan-filegdb.sh"
   }
 }

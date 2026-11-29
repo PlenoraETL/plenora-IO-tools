@@ -34,7 +34,7 @@ La versione dello SDK e' quella del workspace, cioe' del CLI:
 * i comandi -- `--version`, `catalog`, `inspect`, `layers`, `validate`,
   `read`, `write`, `convert` -- con i modelli tipizzati e i tetti in `Limits`;
 * con l'extra `pyarrow`, `read_table()` e `write()` da un oggetto Arrow;
-* sorgenti senza percorso (10.1.0): `Bytes(nome, dati)` e
+* sorgenti senza percorso (11.0.0): `Bytes(nome, dati)` e
   `Archivio(archivio, voce, limiti)` in ogni metodo che legge, e
   `elenca_archivio()` per le voci di uno ZIP (`ElencoArchivio`, `VoceArchivio`,
   `LimiteArchivio`; comando locale `archive-list`, non un'operazione del
@@ -806,7 +806,7 @@ inesistente, `BinaryNotFound` interrompe la ricerca; anche una variabile vuota
 l’albero installato e infine PATH. Il backend nativo non ha MANIFEST.json:
 `require_profile()` solleva `ProfileError`; per le capacità usare `catalog()`.
 
-## Scoperta e lettura nella 10.1.0
+## Scoperta e lettura nella 11.0.0
 
 `Client.inspect` puo' descrivere un layer non leggibile: controllare lo stato
 prima di leggere. `Layer.proposals` espone `crs`, `dbf_encoding` e `geometry`;

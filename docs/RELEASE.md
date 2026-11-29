@@ -1,8 +1,8 @@
 # Rilascio - processo e stato
 
-La 10.1.0 e' in preparazione. L'ultima release registrata e' la 10.0.0,
+La 11.0.0 e' in preparazione. L'ultima release registrata e' la 10.0.0,
 pubblicata il 21 novembre 2026; il blocco generato e i verbali piu' sotto
-conservano quelle evidenze. Non qualificano automaticamente la 10.1.0.
+conservano quelle evidenze. Non qualificano automaticamente la 11.0.0.
 
 ## Qualifica con un comando
 
@@ -81,22 +81,34 @@ la candidate, e non pubblica.
 
 **Scelta conservativa:** il gate esistente richiede evidenze, autorizzazione
 e digest gia congelati. Il workflow non li sostituisce con i risultati di
-una build appena fatta. Se mancano le registrazioni della candidate 10.1.0,
+una build appena fatta. Se mancano le registrazioni della candidate 11.0.0,
 o se i nuovi artefatti non coincidono con quelli qualificati, si ferma.
 Non si riusano le attestazioni 10.0.0 e non si cambia il gate per far passare
 uno stato storico. Il congelamento del tag registra un'identita, non crea
 un'evidenza di qualifica mancante.
 
-### Decisioni esplicite del titolare
+### Passi del titolare per v11.0.0
 
 - Approvare la candidate e la decisione scritta di release, dopo aver chiuso
-  i rossi e le misure dovute. L'eventuale aumento del tetto e' una decisione
-  separata: per questo lotto e' proposto 69.000, non applicato automaticamente.
-- Creare e inviare il tag annotato `v10.1.0` sullo SHA qualificato. Un push su
+  i rossi e le misure dovute. Il tetto resta 67.000 righe.
+- Registrare sullo SHA finale le nuove evidenze, i digest degli artefatti e
+  l’autorizzazione 11.0.0; rieseguire i gate di release sul checkout pulito.
+- Creare e inviare il tag annotato `v11.0.0` sullo SHA qualificato. Un push su
   un ramo non avvia il rilascio; PR e merge su `main` eseguono la CI ordinaria.
 - Approvare il job nell'ambiente GitHub `release`. Tale ambiente deve avere
   required reviewers e impedire l'auto-approvazione; questa configurazione
   del server va verificata dal titolare e non e' attestata dal file YAML.
+
+Dopo il commit finale qualificato, il titolare esegue:
+
+```sh
+git tag -a v11.0.0 <SHA-qualificato> -m "IO 11.0.0"
+git push origin v11.0.0
+```
+
+Seguire il run `release.yml`, approvare l'ambiente protetto solo dopo i gate
+verdi e verificare versione, digest e download degli asset pubblicati.
+Il passo 10 non crea commit, tag, autorizzazioni o pubblicazioni.
 
 Una release o bozza gia esistente fa fallire la nuova creazione: niente
 sovrascritture o `--clobber`. Se una corsa si ferma dopo la creazione della

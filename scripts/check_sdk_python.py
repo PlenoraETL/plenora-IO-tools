@@ -175,8 +175,8 @@ POSTI: dict[str, tuple[str, str]] = {
 #: regola generale: un'eccezione che si estende da sola smetterebbe di vedere
 #: un campo davvero obbligatorio che il modello ha dimenticato.
 OPZIONALI_PER_ELEMENTO: dict[str, str] = {
-    ".result.layers[].proposals": "Aggiunto in 10.1.0: il parser SDK conserva la compatibilita con le buste precedenti; il campo viene letto e modellato quando presente.",
-    ".result.layers[].row_estimate": "Aggiunto in 10.1.0: assenza nelle buste precedenti equivale a nessuna stima, non a zero righe.",
+    ".result.layers[].proposals": "Aggiunto in 11.0.0: il parser SDK conserva la compatibilita con le buste precedenti; il campo viene letto e modellato quando presente.",
+    ".result.layers[].row_estimate": "Aggiunto in 11.0.0: assenza nelle buste precedenti equivale a nessuna stima, non a zero righe.",
     ".result.write_loss.esempi[].field_index": (
         "Posizione omette gli indici assenti; le normalizzazioni dello schema "
         "GeoPackage riguardano il layer, senza un campo specifico."

@@ -29,17 +29,17 @@ class Rilascio(unittest.TestCase):
 
     def test_byte_cambiati_o_extra_non_si_pubblicano(self):
         data = b'archivio qualificato'
-        candidate = dict(versione_manifesto='10.1.0', release_action_allowed=True,
+        candidate = dict(versione_manifesto='11.0.0', release_action_allowed=True,
                          artefatti=[dict(nome='io.zip', dimensione=len(data), sha256=hashlib.sha256(data).hexdigest())])
         actual = {'io.zip': (len(data), hashlib.sha256(data).hexdigest())}
-        pubblica_release.verify_frozen(candidate, actual, 'v10.1.0')
+        pubblica_release.verify_frozen(candidate, actual, 'v11.0.0')
         for wrong in ({'io.zip': (1, 'cambiato')}, {**actual, 'extra.whl': (1, 'altro')}, {}):
             with self.assertRaises(ValueError):
-                pubblica_release.verify_frozen(candidate, wrong, 'v10.1.0')
+                pubblica_release.verify_frozen(candidate, wrong, 'v11.0.0')
         denied = copy.deepcopy(candidate)
         denied['release_action_allowed'] = False
         with self.assertRaises(ValueError):
-            pubblica_release.verify_frozen(denied, actual, 'v10.1.0')
+            pubblica_release.verify_frozen(denied, actual, 'v11.0.0')
 
     def test_download_vuoto_non_e_una_verifica(self):
         with tempfile.TemporaryDirectory() as directory:

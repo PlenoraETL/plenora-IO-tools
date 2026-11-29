@@ -1765,7 +1765,6 @@ mod sealed {
 
     impl Sealed for super::ReadBudgetParts {}
     impl Sealed for super::ScanBudgetParts {}
-    impl Sealed for super::WriteBudgetParts {}
 }
 
 /// Parti opache che alimentano la factory di lettura del core.
@@ -1777,13 +1776,6 @@ mod sealed {
 pub trait IntoReadParts: sealed::Sealed {
     #[doc(hidden)]
     fn into_read_budget_parts(self) -> ReadBudgetParts;
-}
-
-/// Parti opache che alimentano la factory di scrittura del core. Sealed:
-/// implementato **solo** da [`WriteBudgetParts`].
-pub trait IntoWriteParts: sealed::Sealed {
-    #[doc(hidden)]
-    fn into_write_budget_parts(self) -> WriteBudgetParts;
 }
 
 /// Parti di un `open`. Opaco, non `Clone`.
@@ -1885,13 +1877,6 @@ impl WriteBudgetParts {
     #[must_use]
     pub fn into_budget(self) -> OperationBudget {
         self.budget
-    }
-}
-
-impl IntoWriteParts for WriteBudgetParts {
-    /// Identita'.
-    fn into_write_budget_parts(self) -> Self {
-        self
     }
 }
 

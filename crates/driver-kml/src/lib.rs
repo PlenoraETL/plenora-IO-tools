@@ -282,7 +282,7 @@ impl FormatDriver for KmlDriver {
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         // KMZ: il primo `.kml` alla radice, per qualunque origine. Dentro uno ZIP
         // la riscrittura produce un archivio annidato, rifiutato come tale.
-        let mut sorgente = opts.sorgente_di(source)?;
+        let mut sorgente = source;
         let mut kml_non_letti = 0;
         if sorgente
             .nome()
@@ -294,7 +294,7 @@ impl FormatDriver for KmlDriver {
             kml_non_letti = altri;
             sorgente = sorgente.voce(voce);
         }
-        let source = sorgente.per_lettura(&mut opts);
+        let source = sorgente;
         let path = driver_common::structure::preflight_aperto(
             self.descriptor(),
             source,
@@ -1959,7 +1959,7 @@ fn kml_contract(
         Field::new("description", DataType::Utf8, true),
     ];
     let schema: SchemaRef = Arc::new(Schema::new(fields));
-    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometry_contract))
+    driver_common::schema_assembly::contract(schema, Some(geometry_contract))
 }
 
 fn build_batch_cancellable(

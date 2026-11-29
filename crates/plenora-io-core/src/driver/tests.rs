@@ -65,6 +65,7 @@ use plenora_io_model::geometry::{
 };
 use plenora_io_model::wkb::{encode_wkb, WkbCoordinate, WkbFlavor, WkbGeometry, WkbValue};
 
+use super::reader_adapters::reader_verificato_di_prova;
 use super::*;
 use crate::descriptor::WKB_XY_GEOMETRY;
 
@@ -688,7 +689,7 @@ fn batch_target_slices_without_reordering_and_releases_gate_at_eof() {
     let inner = gate
         .open(LayerId(0), || Ok(fixed_batch_reader(vec![0, 1, 2, 3, 4])))
         .unwrap();
-    let mut reader = with_batch_target(
+    let mut reader = reader_verificato_di_prova(
         inner,
         BatchTarget {
             target_bytes: 16,
@@ -754,7 +755,7 @@ fn cancelled_reader_releases_single_reader_lease() {
     let gate = SingleReaderGate::new("test");
     let inner = gate.open(LayerId(0), || Ok(test_reader(1, false))).unwrap();
     let token = CancellationToken::new();
-    let mut reader = with_cancellation(inner, token.clone());
+    let mut reader = reader_verificato_di_prova(inner, BatchTarget::default(), token.clone());
     token.cancel();
 
     assert!(matches!(
@@ -792,7 +793,11 @@ fn crs_reader(crs_id: &str, srid: i32) -> Box<dyn LayerReader> {
 
 #[test]
 fn read_boundary_preserves_and_reports_conflicting_crs_representations() {
-    let reader = with_cancellation(crs_reader("EPSG:4326", 3003), CancellationToken::new());
+    let reader = reader_verificato_di_prova(
+        crs_reader("EPSG:4326", 3003),
+        BatchTarget::default(),
+        CancellationToken::new(),
+    );
 
     assert_eq!(
         reader.contract().contract.geometry.as_ref().unwrap().srid,
@@ -826,7 +831,7 @@ fn read_boundary_preserves_and_reports_conflicting_crs_representations() {
 
 #[test]
 fn read_boundary_does_not_report_matching_crs_representations() {
-    let reader = with_batch_target(
+    let reader = reader_verificato_di_prova(
         crs_reader("EPSG:4326", 4326),
         BatchTarget::default(),
         CancellationToken::new(),

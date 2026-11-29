@@ -89,25 +89,17 @@ pub(super) fn prepare_layer_index<D: OpenDatasetHandle + ?Sized>(
     dataset: &D,
     descriptor: Option<&crate::FormatDescriptor>,
     request: &crate::ReadRequest,
-    projection_first: bool,
 ) -> Result<usize> {
     let index = dataset
         .layers()
         .iter()
         .position(|l| l.id == request.layer)
         .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
-    if projection_first {
-        if let Some(descriptor) = descriptor {
-            crate::validate_read_projection(descriptor, request)?;
-        }
-    }
     if let Some(error) = dataset.rifiuto_del_layer(request.layer) {
         return Err(error);
     }
-    if !projection_first {
-        if let Some(descriptor) = descriptor {
-            crate::validate_read_projection(descriptor, request)?;
-        }
+    if let Some(descriptor) = descriptor {
+        crate::validate_read_projection(descriptor, request)?;
     }
     Ok(index)
 }
@@ -121,7 +113,7 @@ pub fn verify_layer<D: OpenDatasetHandle + ?Sized>(
 ) -> Result<VerifiedLayer> {
     select_layer(dataset, Some(request.layer))?;
     let descriptor = dataset.read_descriptor();
-    let index = prepare_layer_index(dataset, descriptor, request, false)?;
+    let index = prepare_layer_index(dataset, descriptor, request)?;
     dataset
         .read_constraints(index)
         .verify(request.projected_fields.as_deref())?;
@@ -385,24 +377,14 @@ impl OpenDatasetHandle for DatasetVerificato {
 /// I batch passano dalla RAM al file IPC
 /// oltre soglia, con lease vive e picco soglia più batch corrente; la consegna Streaming resta non
 /// implementata.
-#[derive(Clone, Copy)]
-enum Delivery {
-    Atomic,
-    Direct,
-    Sliced(usize),
-    Diagnostic,
-}
-
 struct VerifiedReader {
     inner: Option<Box<dyn LayerReader>>,
     contract: LayerContract,
     loss: LossReport,
     native_loss: LossReport,
-    delivery: Delivery,
     pending: Option<(RecordBatch, usize)>,
-    forwarded_total: Option<u64>,
     vista: Option<Arc<crate::archivio::Vista>>,
-    budget: Option<OperationBudget>,
+    budget: OperationBudget,
     rows_scanned: u64,
     physical_row_indices_attestable: bool,
     /// Costruito al primo batch, con lo schema effettivo di lettura: prima
@@ -413,7 +395,7 @@ struct VerifiedReader {
     cancellation: CancellationToken,
     batch_target: BatchTarget,
     scope: ReadScope,
-    operation_lease: Option<ConcurrencyLease>,
+    _operation_lease: ConcurrencyLease,
 }
 
 fn reserve_columns(
@@ -471,39 +453,23 @@ impl VerifiedReader {
         scope: ReadScope,
         operation_lease: ConcurrencyLease,
     ) -> Self {
-        let mut reader = Self::direct(inner, cancellation, Delivery::Atomic);
-        reader.budget = Some(budget);
-        reader.physical_row_indices_attestable = physical_row_indices_attestable;
-        reader.batch_target = batch_target;
-        reader.scope = scope;
-        reader.operation_lease = Some(operation_lease);
-        reader
-    }
-
-    fn direct(
-        inner: Box<dyn LayerReader>,
-        cancellation: CancellationToken,
-        delivery: Delivery,
-    ) -> Self {
         Self {
             contract: inner.contract().clone(),
             loss: reader_loss(inner.as_ref()),
             inner: Some(inner),
             native_loss: LossReport::default(),
-            delivery,
             pending: None,
-            forwarded_total: None,
             vista: None,
-            budget: None,
+            budget,
             rows_scanned: 0,
-            physical_row_indices_attestable: false,
+            physical_row_indices_attestable,
             spool: None,
             drained: false,
             terminal_error: None,
             cancellation,
-            batch_target: BatchTarget::default(),
-            scope: ReadScope::Complete,
-            operation_lease: None,
+            batch_target,
+            scope,
+            _operation_lease: operation_lease,
         }
     }
 
@@ -514,18 +480,14 @@ impl VerifiedReader {
         };
         let result = super::next_external_batch(inner.as_mut());
         self.loss = reader_loss(inner.as_ref());
-        self.forwarded_total = inner.accepted_total();
         if !matches!(result, Ok(Some(_))) {
             self.inner = None;
-            if matches!(self.delivery, Delivery::Direct) {
-                self.forwarded_total = None;
-            }
         }
         result
     }
 
     fn next_output(&mut self) -> Result<Option<RecordBatch>> {
-        if matches!(self.delivery, Delivery::Atomic) && !self.drained {
+        if !self.drained {
             self.drained = true;
             let result = self.drain_operation();
             // Anche uno scope limitato rilascia il decoder quando e' stato verificato.
@@ -534,14 +496,8 @@ impl VerifiedReader {
         }
         loop {
             if let Some((batch, offset)) = self.pending.take() {
-                let rows = match self.delivery {
-                    Delivery::Sliced(rows) => rows,
-                    Delivery::Atomic => effective_batch_rows(
-                        self.contract.contract.schema.as_ref(),
-                        self.batch_target,
-                    ),
-                    _ => batch.num_rows(),
-                };
+                let rows =
+                    effective_batch_rows(self.contract.contract.schema.as_ref(), self.batch_target);
                 let take = (batch.num_rows() - offset).min(rows);
                 let output = batch.slice(offset, take);
                 if offset + take < batch.num_rows() {
@@ -549,21 +505,14 @@ impl VerifiedReader {
                 }
                 return Ok(Some(output));
             }
-            let next = if matches!(self.delivery, Delivery::Atomic) {
-                self.spool
-                    .as_mut()
-                    .map_or(Ok(None), StagedSpool::next_batch)
-            } else {
-                self.pull_batch()
-            };
+            let next = self
+                .spool
+                .as_mut()
+                .map_or(Ok(None), StagedSpool::next_batch);
             let Some(batch) = next? else {
                 return Ok(None);
             };
-            if matches!(self.delivery, Delivery::Atomic | Delivery::Sliced(_)) {
-                self.pending = Some((batch, 0));
-            } else {
-                return Ok(Some(batch));
-            }
+            self.pending = Some((batch, 0));
         }
     }
 
@@ -572,11 +521,7 @@ impl VerifiedReader {
     // logica.
     #[allow(clippy::too_many_lines)]
     fn drain_operation(&mut self) -> Result<()> {
-        let budget = self.budget.clone().ok_or_else(|| {
-            PlenoraIoError::contratto_redatto(&PublicMessage::Curated(
-                "reader atomico senza budget",
-            ))
-        })?;
+        let budget = self.budget.clone();
         if self.scope == ReadScope::AcceptedRows(0) {
             return Ok(());
         }
@@ -1017,20 +962,12 @@ impl LayerReader for VerifiedReader {
             self.inner = None;
             self.pending = None;
             self.spool = None;
-            self.forwarded_total = None;
             self.terminal_error = Some(error.clone());
         }
         result
     }
     fn accepted_total(&self) -> Option<u64> {
-        if matches!(self.delivery, Delivery::Atomic) {
-            (self.drained && self.terminal_error.is_none()).then_some(self.rows_scanned)
-        } else {
-            self.inner
-                .as_ref()
-                .and_then(|inner| inner.accepted_total())
-                .or(self.forwarded_total)
-        }
+        (self.drained && self.terminal_error.is_none()).then_some(self.rows_scanned)
     }
     fn loss_report(&self) -> LossReport {
         let mut loss = self
@@ -1707,44 +1644,6 @@ fn column_geometry_components(
     )))
 }
 
-/// Adatta i batch prodotti da un reader al target comune di `ENGINEERING.md § Projection e pruning`.
-///
-/// Lo slicing Arrow non copia i buffer e quindi limita la cardinalità esposta,
-/// non la memoria già allocata dal reader sottostante.
-#[must_use]
-pub fn with_batch_target(
-    reader: Box<dyn LayerReader>,
-    target: BatchTarget,
-    cancellation: CancellationToken,
-) -> Box<dyn LayerReader> {
-    let rows_per_batch = effective_batch_rows(reader.contract().contract.schema.as_ref(), target);
-    Box::new(VerifiedReader::direct(
-        reader,
-        cancellation,
-        Delivery::Sliced(rows_per_batch),
-    ))
-}
-
-/// Facciata di compatibilita' del reader comune per cancellazione e stato terminale.
-#[must_use]
-pub fn with_cancellation(
-    reader: Box<dyn LayerReader>,
-    cancellation: CancellationToken,
-) -> Box<dyn LayerReader> {
-    Box::new(VerifiedReader::direct(
-        reader,
-        cancellation,
-        Delivery::Direct,
-    ))
-}
-
-pub fn with_native_report(reader: Box<dyn LayerReader>, loss: LossReport) -> Box<dyn LayerReader> {
-    let mut reader =
-        VerifiedReader::direct(reader, CancellationToken::default(), Delivery::Diagnostic);
-    reader.native_loss = loss;
-    Box::new(reader)
-}
-
 fn reader_loss(reader: &dyn LayerReader) -> LossReport {
     let mut loss = reader.loss_report();
     declare_crs_inconsistency(reader.contract(), &mut loss);
@@ -1852,3 +1751,29 @@ type BudgetedDataset = DatasetVerificato;
 
 #[cfg(test)]
 type BudgetedReader = VerifiedReader;
+
+#[cfg(test)]
+pub(super) fn reader_verificato_di_prova(
+    reader: Box<dyn LayerReader>,
+    target: BatchTarget,
+    cancellation: CancellationToken,
+) -> Box<dyn LayerReader> {
+    let budget = plenora_io_model::budget::PipelineBudget::builder()
+        .build()
+        .unwrap()
+        .into_write_parts()
+        .into_budget();
+    let lease = budget.context().lease_concurrency().unwrap();
+    Box::new(
+        VerifiedReader::new(
+            reader,
+            budget,
+            true,
+            cancellation,
+            target,
+            ReadScope::Complete,
+            lease,
+        )
+        .unwrap(),
+    )
+}

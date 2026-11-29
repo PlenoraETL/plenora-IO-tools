@@ -5,9 +5,7 @@
 //! snappy default, oppure zstd/gzip/brotli/lz4) — zstd via zstd-sys.
 #![forbid(unsafe_code)]
 
-use plenora_io_core::crs_output::{self, CrsOutput};
-
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 use plenora_io_core::options::FormatOptions;
 
@@ -853,7 +851,7 @@ fn open_arrow_parquet(
         })
         .transpose()?;
     let schema = plenora_io_model::primary::emit(schema, primary)?;
-    let contract = driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry);
+    let contract = plenora_io_model::contract::DataContract::new(schema, geometry);
     let out_schema = contract.schema.clone();
     let name = path
         .file_stem()
@@ -1277,8 +1275,7 @@ fn contract_from_footer(
     let out_schema = plenora_io_model::geometry::with_contract_version(Arc::new(
         Schema::new_with_metadata(fields, out_schema.metadata().clone()),
     ));
-    let mut contract =
-        driver_common::schema_assembly::contract(&DESCRIPTOR, out_schema, Some(geometry));
+    let mut contract = plenora_io_model::contract::DataContract::new(out_schema, Some(geometry));
     contract.schema = plenora_io_model::primary::emit(&contract.schema, Some(geom_idx))?;
     // Verifica il contratto contro lo schema prodotto dal mapping del footer;
     // anche i batch runtime devono usare questo schema definitivo.
@@ -1418,16 +1415,7 @@ fn crs_da_scrivere(
             serde_json::from_str::<serde_json::Value>(testo)
         {
             let documento = serde_json::Value::Object(oggetto);
-            if matches!(
-                crs_output::plan(
-                    &DESCRIPTOR,
-                    identificatore_risolto,
-                    Some(testo),
-                    None,
-                    schema_ufficiale::e_projjson(&documento)?
-                ),
-                CrsOutput::Verbatim(_)
-            ) {
+            if schema_ufficiale::e_projjson(&documento)? {
                 return documento_da_scrivere(testo, &documento, identificatore_risolto);
             }
             // Si nomina il campo, mai il contenuto: il documento arriva dal
@@ -1447,7 +1435,7 @@ fn crs_da_scrivere(
         // «CRS ignoto» per un CRS che il contratto conosceva, in una
         // conversione `lossless`.
         match identificatore_risolto {
-            Some(id) if DESCRIPTOR.crs_omitted_ids().contains(&id) => {
+            Some(id) if ["OGC:CRS84", "EPSG:4326"].contains(&id) => {
                 plenora_io_model::crs::crs_kind_for(Some(id), Some(testo), "geoparquet")?;
                 return Ok(CrsDaScrivere::Omesso);
             }
@@ -1469,9 +1457,9 @@ fn crs_da_scrivere(
         None => legacy_crs_meta,
     };
 
-    match crs_output::plan(&DESCRIPTOR, identificatore.as_deref(), None, None, false) {
-        CrsOutput::Unknown => Ok(CrsDaScrivere::Nullo),
-        CrsOutput::Omit => Ok(CrsDaScrivere::Omesso),
+    match identificatore.as_deref() {
+        None => Ok(CrsDaScrivere::Nullo),
+        Some("OGC:CRS84" | "EPSG:4326") => Ok(CrsDaScrivere::Omesso),
         // Conosciuto per identificatore e non rappresentabile: rifiuto. La
         // tentazione sarebbe scrivere `null` -- «CRS sconosciuto» -- ma noi lo
         // conosciamo, e dichiarare di non saperlo sarebbe una perdita semantica
@@ -2381,9 +2369,14 @@ fn resolve_geometry_and_crs(
         return Ok((primary, declared.crs));
     }
     let crs = assume_crs.map_or(Ok(CrsResolution::Missing), |id| {
-        NativeCrsEvidence::known(Some(id.to_owned()), crs_kind_for_authority_id(id), None)
-            .resolve(&DESCRIPTOR, false)
-            .map(CrsResolution::Resolved)
+        crs_evidence::resolve(
+            Some(id.to_owned()),
+            None,
+            Some(crs_kind_for_authority_id(id)),
+            DESCRIPTOR.id(),
+            false,
+        )
+        .map(CrsResolution::Resolved)
     })?;
     Ok((primary, crs))
 }
@@ -2426,9 +2419,10 @@ fn crs_della_colonna(colonna: &metadati::ColonnaGeo) -> Result<CrsResolution> {
             // GeoParquet memorizza longitudine o easting prima qualunque sia
             // l'ordine che il PROJJSON elenca (GeoParquet 1.1, «crs»): EPSG:4326
             // qui e' `lon_lat`, non l'ordine del registro (GEO-002).
-            Ok(NativeCrsEvidence::new(Some(id), Some(definition))
-                .resolve(&DESCRIPTOR, true)?
-                .into())
+            Ok(
+                crs_evidence::resolve(Some(id), Some(definition), None, DESCRIPTOR.id(), true)?
+                    .into(),
+            )
         }
     }
 }

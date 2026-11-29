@@ -43,48 +43,12 @@ mod reader_adapters;
 pub mod spool;
 pub use batch_worker::{spawn_batch_reader, BatchEmitter};
 pub use reader_adapters::{
-    select_layer, verify_layer, with_batch_target, with_cancellation, with_read_budget,
-    ReadConstraints, SingleReaderGate, VerifiedLayer,
+    select_layer, verify_layer, with_read_budget, ReadConstraints, SingleReaderGate, VerifiedLayer,
 };
 
-/// Sorgente di lettura: il nome logico. Byte in memoria e voci d'archivio
-/// passano da [`crate::Sorgente::per_lettura`], che lascia questo enum com'era.
-pub enum Source {
-    Path(PathBuf),
-}
+pub use crate::Sorgente as Source;
 
-impl From<PathBuf> for Source {
-    fn from(path: PathBuf) -> Self {
-        Self::Path(path)
-    }
-}
-impl From<&std::path::Path> for Source {
-    fn from(path: &std::path::Path) -> Self {
-        Self::Path(path.to_owned())
-    }
-}
-impl From<&PathBuf> for Source {
-    fn from(path: &PathBuf) -> Self {
-        Self::Path(path.clone())
-    }
-}
-impl From<&str> for Source {
-    fn from(path: &str) -> Self {
-        Self::Path(path.into())
-    }
-}
-impl From<String> for Source {
-    fn from(path: String) -> Self {
-        Self::Path(path.into())
-    }
-}
 impl Source {
-    /// Il nome logico della sorgente.
-    #[must_use]
-    pub fn nome(&self) -> &std::path::Path {
-        let Self::Path(path) = self;
-        path
-    }
     /// Enumera la sorgente addebitando ogni entry alla scoperta con `note_entry_visited`, quindi
     /// consuma il permit e pubblica il footprint con `observe_input`.
     ///
@@ -107,7 +71,7 @@ impl Source {
         files: Option<&crate::dataset_files::FileSet>,
         validate: Option<&StructureValidator<'_>>,
     ) -> Result<PathBuf> {
-        let sorgente = opts.sorgente_di(self)?;
+        let sorgente = self;
         osserva_sorgente(sorgente, opts, files, validate)
     }
 }
@@ -296,8 +260,6 @@ pub struct ReadOptions {
     /// Limiti degli archivi ZIP, stretti dalle quote della pipeline.
     pub limiti_archivio: crate::LimitiArchivio,
     pub(crate) vista: Option<std::sync::Arc<crate::archivio::Vista>>,
-    /// I byte dietro il nome logico della `Source`, affidati da `per_lettura`.
-    pub(crate) sorgente: Option<crate::Sorgente>,
     /// Optional prefix to inspect and decode, including schema inference.
     pub row_limit: Option<u64>,
     /// CRS dichiarato per i formati che non lo portano (CSV/XLSX) — `PRODUCT.md § CRS`.
@@ -333,7 +295,6 @@ impl ReadOptions {
             curve: Curve::default(),
             limiti_archivio: crate::LimitiArchivio::default(),
             vista: None,
-            sorgente: None,
             row_limit: None,
             assume_crs: None,
             format_options: BTreeMap::new(),
@@ -646,39 +607,6 @@ pub fn leggendo_arrow<T>(
 pub(crate) const MESSAGGIO_PANICO_ARROW: &str =
     "arrow e' andata in panico decodificando un input non conforme";
 
-/// Trova il layer e verifica rifiuto e proiezione nell'ordine dichiarato dal driver.
-/// # Errors
-/// Layer assente, rifiuto enumerato o proiezione non supportata.
-#[deprecated(
-    since = "10.1.0",
-    note = "use the verified dataset open_layer_reader boundary"
-)]
-pub fn prepare_layer(
-    dataset: &dyn OpenDatasetHandle,
-    descriptor: &FormatDescriptor,
-    request: &ReadRequest,
-    projection_first: bool,
-) -> Result<usize> {
-    reader_adapters::prepare_layer_index(dataset, Some(descriptor), request, projection_first)
-}
-
-/// Prepara il contratto effettivo dei reader con proiezione Arrow ordinaria.
-/// # Errors
-/// Gli errori di preparazione e di risoluzione dei campi proiettati.
-#[deprecated(
-    since = "10.1.0",
-    note = "use the verified dataset open_layer_reader boundary"
-)]
-#[allow(deprecated)]
-pub fn prepare_projected_layer(
-    dataset: &dyn OpenDatasetHandle,
-    descriptor: &FormatDescriptor,
-    request: &ReadRequest,
-) -> Result<(Vec<usize>, LayerContract)> {
-    let index = prepare_layer(dataset, descriptor, request, false)?;
-    crate::project_layer_contract(&dataset.layers()[index], request)
-}
-
 /// Vista comune dello stato descrittivo di un layer, senza riaprire la sorgente.
 #[derive(Default)]
 pub struct LayerReadState<'a> {
@@ -696,8 +624,6 @@ impl LayerReadState<'_> {
         }
     }
 }
-
-pub(crate) use reader_adapters::with_native_report;
 
 pub trait FormatDriver: Send + Sync {
     /// Verifica il piano con le opzioni e le quote del writer.

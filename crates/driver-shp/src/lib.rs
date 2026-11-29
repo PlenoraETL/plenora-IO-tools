@@ -13,7 +13,7 @@
 
 use plenora_io_core::crs_output::{self, CrsOutput};
 
-use plenora_io_core::crs_evidence::NativeCrsEvidence;
+use plenora_io_core::crs_evidence;
 
 use driver_common::inferred_columns::InferredColumns;
 
@@ -499,14 +499,12 @@ impl FormatDriver for ShpDriver {
     )]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         // Il nome logico, anche per byte e voci d'archivio (`x.shp.d` in uno ZIP).
-        let source_name = match &source {
-            Source::Path(p) => p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|n| n.to_ascii_lowercase().ends_with(".shp.d"))
-                .map(|n| &n[..n.len() - 6])
-                .map(str::to_owned),
-        };
+        let source_name = source
+            .nome()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| n.to_ascii_lowercase().ends_with(".shp.d"))
+            .map(|n| n[..n.len() - 6].to_owned());
         let sorgenti = std::cell::RefCell::new(None);
         let path = shapefile_source_path(
             plenora_io_core::driver::preflight_source_validated(
@@ -629,11 +627,8 @@ impl FormatDriver for ShpDriver {
             ));
         }
         let schema: SchemaRef = Arc::new(Schema::new(fields));
-        let contract = driver_common::schema_assembly::contract(
-            &DESCRIPTOR,
-            schema,
-            Some(geometry_contract.clone()),
-        );
+        let contract =
+            driver_common::schema_assembly::contract(schema, Some(geometry_contract.clone()));
         plenora_io_core::with_read_budget(
             Box::new(ShpDataset {
                 layers: vec![LayerContract {
@@ -1538,10 +1533,7 @@ fn cell_to_field(array: &ValidatedArray, row: usize, kind: DbfKind) -> Result<Fi
                 };
                 // UTF-8 esplicito nel builder: len misura i byte codificati,
                 // non i caratteri. Mai lasciare il taglio a dbase.
-                if DESCRIPTOR
-                    .scalar_constraints()
-                    .text_bytes
-                    .is_some_and(|limit| text.len() > limit)
+                if text.len() > 254
                     || text.is_empty()
                     || text.starts_with(' ')
                     || text.ends_with(' ')
@@ -1589,7 +1581,14 @@ fn cell_to_field(array: &ValidatedArray, row: usize, kind: DbfKind) -> Result<Fi
 
 fn wkt_for_id(id: Option<&str>) -> Option<String> {
     id.filter(|id| {
-        crs_output::plan(&DESCRIPTOR, Some(id), None, None, false) == CrsOutput::Synthesize
+        crs_output::plan_wkt(
+            Some(id),
+            None,
+            None,
+            true,
+            plenora_io_core::registry::descrittori::shp::GRAMMATICHE_DEL_PRJ,
+            plenora_io_core::registry::descrittori::shp::CRS_CON_DEFINIZIONE_SINTETIZZATA,
+        ) == CrsOutput::Synthesize
     })
     .map(|_| WGS84_WKT.to_owned())
 }
@@ -1604,7 +1603,14 @@ fn resolve_prj(
         if let Some(def) = g.crs.definition() {
             let grammatica = g.resolved_crs().and_then(|crs| crs.definition_format);
             if matches!(
-                crs_output::plan(&DESCRIPTOR, g.crs.id(), Some(def), grammatica, false),
+                crs_output::plan_wkt(
+                    g.crs.id(),
+                    Some(def),
+                    grammatica,
+                    true,
+                    plenora_io_core::registry::descrittori::shp::GRAMMATICHE_DEL_PRJ,
+                    plenora_io_core::registry::descrittori::shp::CRS_CON_DEFINIZIONE_SINTETIZZATA
+                ),
                 CrsOutput::Verbatim(_)
             ) {
                 return Ok(Some(def.to_owned()));
@@ -1651,17 +1657,13 @@ fn risolvi_crs(prj: Option<String>, opts: &ReadOptions) -> Result<CrsResolution>
             return Err(PlenoraIoError::crs_non_risolto_redatto("shp", &raw));
         };
 
-        return Ok(NativeCrsEvidence::new(Some(id), Some(wkt))
-            .resolve(&DESCRIPTOR, true)?
-            .into());
+        return Ok(crs_evidence::resolve(Some(id), Some(wkt), None, DESCRIPTOR.id(), true)?.into());
     }
     let Some(id) = opts.assume_crs.as_deref() else {
         return Ok(CrsResolution::Missing);
     };
 
-    Ok(NativeCrsEvidence::new(Some(id.to_owned()), None)
-        .resolve(&DESCRIPTOR, true)?
-        .into())
+    Ok(crs_evidence::resolve(Some(id.to_owned()), None, None, DESCRIPTOR.id(), true)?.into())
 }
 
 /// Legge il PRJ come UTF-8 entro `MAX_BYTE_DEFINIZIONE_CRS`; solo `NotFound` vale assenza.
