@@ -23,9 +23,9 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 
 try:
-    from .piano_gate import STATIC, gruppi_invocati, gate_invocati, piano
+    from .piano_gate import STATIC, gruppi_invocati, gate_invocati, piano, selezioni_invocate
 except ImportError:
-    from piano_gate import STATIC, gruppi_invocati, gate_invocati, piano
+    from piano_gate import STATIC, gruppi_invocati, gate_invocati, piano, selezioni_invocate
 
 
 def python_tests(root: Path, native: bool = False) -> list[Path]:
@@ -230,7 +230,7 @@ def verify(root: Path, data: dict) -> list[str]:
                     if not (root / script).is_file():
                         errors.append(f"{name}:{job_name}: script assente {script}")
     ci = data["workflows"].get(".github/workflows/ci.yml", {})
-    job = ci.get("jobs", {}).get("prove-fonte-unica", {})
+    job = ci.get("jobs", {}).get("qualifica", {})
     if ("pull_request" not in ci.get("on", {}) or ci["on"]["pull_request"]
             or "if" in job or job.get("needs")):
         errors.append("il gate fonte unica deve essere indipendente su ogni PR")
@@ -238,17 +238,19 @@ def verify(root: Path, data: dict) -> list[str]:
     if not any("statici" in gruppi_invocati(s) for s in runs):
         errors.append("job PR senza esecuzione completa del gate fonte unica")
     def invokes(step, command):
-        return any(named.get(name) == command for name in gate_invocati(step.get('run', '')))
+        return (any(value[:len(command)] == command for value in named.values())
+                and 'completo' in {a.gruppo for a in selezioni_invocate(step.get('run', '')) if not a.gate}
+                or any(named.get(name) == command for name in gate_invocati(step.get('run', ''))))
 
-    native_steps = ci.get("jobs", {}).get("rust", {}).get("steps", [])
+    native_steps = ci.get("jobs", {}).get("qualifica", {}).get("steps", [])
     if not any(invokes(s, ['scripts/check_prove_fonte_unica.py', '--native-tests'])
-               and s.get("if") == "${{ !cancelled() }}" for s in native_steps):
+                for s in native_steps):
         errors.append("prove native senza discovery indipendente nel job Rust su PR")
     # I runner di sonde non possono tornare a vivere soltanto nei registri.
-    for script, job_id in (("check_footer_field_conflicts.py", "profilo-pubblico"),
-                           ("check_fixture_generators.py", "prove-fonte-unica")):
+    for script, job_id in (("check_footer_field_conflicts.py", "qualifica"),
+                           ("check_fixture_generators.py", "qualifica")):
         target = ci.get("jobs", {}).get(job_id, {})
-        if "if" in target or not any(("scripts/" + script in s.get("run", "") or any(named.get(name, [])[:1] == ["scripts/" + script] for name in gate_invocati(s.get("run", ""))) or (script == "check_fixture_generators.py" and "statici" in gruppi_invocati(s.get("run", ""))))
+        if "if" in target or not any(("scripts/" + script in s.get("run", "") or any(named.get(name, [])[:1] == ["scripts/" + script] for name in gate_invocati(s.get("run", ""))) or invokes(s, ["scripts/" + script]))
                                     for s in target.get("steps", [])):
             errors.append(f"{script}: esecuzione PR assente")
     return errors

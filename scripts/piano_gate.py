@@ -81,21 +81,19 @@ EXTRA = [
 
 # Rinvii per ambiente; matrici, provisioning e passi sono espansi da ci_locale.
 AMBIENTI_CI = (
-    '.github/workflows/ci.yml:dependency-policy[0]',
-    '.github/workflows/ci.yml:prove-fonte-unica[0]',
-    '.github/workflows/ci.yml:rust[0]',
-    '.github/workflows/ci.yml:fuzz[0]',
+    '.github/workflows/ci.yml:qualifica[0]',
     '.github/workflows/ci.yml:windows[0]',
-    '.github/workflows/ci.yml:gdal-linux-matrix[0]',
-    '.github/workflows/ci.yml:gdal-linux-matrix[1]',
-    '.github/workflows/ci.yml:coverage[0]',
-    '.github/workflows/ci.yml:python-wheel-abi3[0]',
-    '.github/workflows/ci.yml:python-wheel-abi3[1]',
-    '.github/workflows/ci.yml:python-abi3-runtime[0]',
-    '.github/workflows/ci.yml:python-abi3-runtime[1]',
-    '.github/workflows/ci.yml:profilo-pubblico[0]',
-    '.github/workflows/ci.yml:superficie-rust[0]',
-    '.github/workflows/ci.yml:python-sdk[0]',
+    '.github/workflows/ci.yml:gdal[0]',
+    '.github/workflows/notturno.yml:fuzz[0]',
+    '.github/workflows/notturno.yml:coverage[0]',
+    '.github/workflows/notturno.yml:dependency-policy[0]',
+    '.github/workflows/notturno.yml:supply-chain[0]',
+    '.github/workflows/notturno.yml:gdal-linux-matrix[0]',
+    '.github/workflows/notturno.yml:gdal-linux-matrix[1]',
+    '.github/workflows/release.yml:python-wheel-abi3[0]',
+    '.github/workflows/release.yml:python-wheel-abi3[1]',
+    '.github/workflows/release.yml:python-abi3-runtime[0]',
+    '.github/workflows/release.yml:python-abi3-runtime[1]',
 )
 
 
@@ -167,19 +165,40 @@ def piano(rigenera=False):
     add('grafo-fuzz', ['cargo', 'metadata', '--manifest-path', 'fuzz/Cargo.toml', '--locked', '--format-version', '1'])
     add('prove-fonte-unica', [py, 'scripts/check_prove_fonte_unica.py', '--run'])
     add('fixture-generators', [py, 'scripts/check_fixture_generators.py'])
-    add('deny', [py, 'scripts/check_cargo_deny.py', '--esegui'])
-    add('audit', [py, 'scripts/audit_ignores.py', '--esegui'])
+    add('deny', [py, 'scripts/check_cargo_deny.py', '--esegui'], deferred='Workflow notturno: supply-chain')
+    add('audit', [py, 'scripts/audit_ignores.py', '--esegui'], deferred='Workflow notturno: supply-chain')
     add('fmt', ['cargo', 'fmt', '--all', '--', '--check'])
     add('clippy', ['cargo', 'clippy', '--workspace', '--all-targets', '--all-features', '--locked', '--', '-D', 'warnings'])
     add('clippy-safety', ['cargo', 'clippy', '--workspace', '--lib', '--bins', '--all-features', '--locked',
                          '--exclude', 'plenora-bench', '--exclude', 'plenora-fuzz', '--', '-D', 'warnings',
                          '-D', 'unsafe-code', *sum((['-D', 'clippy::' + x] for x in
                          ('unwrap_used', 'expect_used', 'panic', 'unreachable', 'todo', 'unimplemented')), [])])
+    add('build-cli', ['cargo', 'build', '--locked', '-p', 'plenora-io-tools'])
     add('sdk-python', [py, '-m', 'unittest', 'discover', '-s', 'sdk/python/tests', '-p', 'test_*.py'],
-        {'PYTHONPATH': str(ROOT / 'sdk/python/src'), 'PLENORA_INVENTARIO_STRETTO': '1'})
+        {'PYTHONPATH': str(ROOT / 'sdk/python/src'), 'PLENORA_INVENTARIO_STRETTO': '1',
+         'PLENORA_IO_BIN': str(ROOT / 'target/debug' / ('plenora-io.exe' if sys.platform == 'win32' else 'plenora-io'))})
+    add('catalogo-filegdb', ['bash', '-e', '-o', 'pipefail', '-c',
+        'ogrinfo --formats | grep -F OpenFileGDB; cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog | python3 scripts/check_filegdb_catalog.py'],
+        deferred='Richiede Linux e GDAL' if sys.platform == 'win32' else None)
+    add('licenze-fork', [py, 'scripts/audit-fork.py', '--scarico', 'target/crate-upstream'])
+    add('publish-cross-fs', ['cargo', 'test', '-p', 'plenora-io-core',
+        'cross_filesystem_publish_is_rejected_before_any_output_is_visible', '--locked'],
+        {'PLENORA_CROSS_FS_TEST_ROOT': '/dev/shm'},
+        deferred='Richiede tmpfs Linux' if sys.platform == 'win32' else None)
+    for script in ('vettori_arrow_data', 'vettori_primary_geometry'):
+        add(script, [py, 'scripts/' + script + '.py', '--contracts', '.plenora-contracts',
+            '--cli', 'target/debug/plenora-io', '--referto', 'target/' + script + '.json'])
     for name, argv, motivo, motivo_windows in EXTRA:
-        add(name, [py if x == 'PY' else x for x in argv],
-            deferred=motivo_windows if sys.platform == 'win32' else motivo)
+        deferred = motivo_windows if sys.platform == 'win32' else motivo
+        if name.startswith(('fuzz/', 'coverage/', 'gdal-linux-matrix/')):
+            deferred = 'Workflow notturno: misura dedicata'
+        add(name, [py if x == 'PY' else x for x in argv], deferred=deferred)
+    for name, script, args in (
+        ('sdk-riproducibilita', 'verifica-riproducibilita-python.sh', []),
+        ('sdk-installato', 'smoke-pacchetto-python.sh', ['target/qualifica-pacchetti']),
+    ):
+        add(name, ['bash', 'scripts/' + script, *args],
+            deferred='Smoke venv POSIX: Linux' if sys.platform == 'win32' else None)
     for job in AMBIENTI_CI:
         commands.append(dict(gate='ambiente/' + job, ambiente={},
             motivo='Matrice/provisioning/artefatti: ' + job,

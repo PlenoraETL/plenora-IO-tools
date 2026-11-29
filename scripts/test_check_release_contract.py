@@ -4916,7 +4916,7 @@ class PolicyProveRelease(unittest.TestCase):
         import shutil
         paths = ['assurance/registries/prove-release.json',
                  'assurance/registries/release-contract-current.json',
-                 'scripts/s9-checkpoint.sh', '.github/workflows/ci.yml']
+                 'scripts/s9-checkpoint.sh', '.github/workflows/notturno.yml']
         for mutation in ('oracolo', 'campagna', 'benchmark', 'replay'):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
@@ -4925,11 +4925,11 @@ class PolicyProveRelease(unittest.TestCase):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(gate.ROOT / relative, dest)
                 if mutation == 'replay':
-                    path = root / '.github/workflows/ci.yml'
+                    path = root / '.github/workflows/notturno.yml'
                     path.write_text(path.read_text(encoding='utf-8').replace(
                         'fuzz/Replay every versioned seed under AddressSanitizer', 'gate-assente'), encoding='utf-8')
                 elif mutation == 'benchmark':
-                    path = root / '.github/workflows/ci.yml'
+                    path = root / '.github/workflows/notturno.yml'
                     path.write_text(path.read_text(encoding='utf-8') + '\nrun: ./scripts/check-windows-filegdb-benchmark.ps1\n', encoding='utf-8')
                 else:
                     path = root / paths[0 if mutation == 'oracolo' else 1]

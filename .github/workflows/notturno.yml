@@ -1,0 +1,227 @@
+name: Controlli settimanali
+concurrency:
+  group: notturno-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  PLENORA_ENUM_PYTHON: python
+  CANDIDATE_SHA: ${{ inputs.candidate_sha || github.event_name == 'pull_request' && github.event.pull_request.head.sha
+    || github.sha }}
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-21
+      PLENORA_FUZZ_SECONDS: '300'
+      PLENORA_VERBALE_CAMPAGNA: target/fuzz-release/fuzz-smoke-ultima.json
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: nightly-2026-07-21
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      with:
+        workspaces: fuzz
+    - name: Install pinned cargo-fuzz
+      run: cargo install cargo-fuzz --locked --version 0.13.2
+    - name: Verify locked fuzz dependency graph
+      run: cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null
+    - name: Install distribution GDAL for the FileGDB target
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Install llvm-symbolizer for the crash classifier
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get install --yes llvm && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Replay every versioned seed under AddressSanitizer
+      run: python3 scripts/qualifica.py --solo-verifica --gate 'fuzz/Replay every versioned seed under AddressSanitizer'
+    - name: Periodic exploration; promote every finding to versioned seeds
+      if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      run: PLENORA_VERBALE_CAMPAGNA=target/fuzz-exploration.json bash scripts/fuzz-smoke.sh
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: fuzz-release-receipt-${{ github.run_id }}
+        path: target/fuzz-release/
+        if-no-files-found: error
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: failure()
+      with:
+        name: fuzz-crash-artifacts-${{ github.run_id }}
+        path: fuzz/artifacts/
+        if-no-files-found: ignore
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: ./.github/actions/setup-enumeration-python
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        components: llvm-tools-preview
+    - uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf
+      with:
+        tool: cargo-llvm-cov@0.9.0
+    - name: Install GDAL
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Clean previous workspace coverage artifacts
+      run: cargo llvm-cov clean --workspace
+    - name: Measure coverage
+      env:
+        PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
+      run: cargo llvm-cov --workspace --all-targets --all-features --locked --no-report
+    - name: Measure Python SDK and native binding coverage
+      run: |
+        "$PLENORA_ENUM_PYTHON" -m unittest scripts.test_coverage_sdk
+        "$PLENORA_ENUM_PYTHON" scripts/coverage_sdk.py
+    - name: Export LCOV report
+      run: cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex '(^|/)(plenora-bench|plenora-fuzz)/src/.*\.rs$'
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: rust-coverage-lcov
+        path: lcov.info
+    - name: Verify the coverage report respects the declared scope
+      run: python3 scripts/qualifica.py --solo-verifica --gate 'coverage/Verify the coverage report respects the
+        declared scope'
+    - name: Enforce library coverage threshold
+      run: cargo llvm-cov report --summary-only --ignore-filename-regex '(^|/)(plenora-bench|plenora-fuzz)/src/.*\.rs$'
+        --fail-under-lines 80
+  dependency-policy:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: Politica comune dipendenze Plenora
+      shell: bash
+      env:
+        PLENORA_REPO: plenora-IO-tools
+      run: |
+        set -euo pipefail
+        mkdir -p target
+        cd .ci/plenora-dependencies
+        echo 'f831d99135c5a6ae1d647fe1b8787d5257911427bf93be4a46abec55f5bf9eae  plenora-dependencies.toml' | sha256sum -c -
+        sha256sum -c snapshot.sha256
+        python3 controlla_dipendenze.py --repo ../.. --nome "$PLENORA_REPO" --json ../../target/dipendenze-report.json
+    - name: Conserva il rapporto della politica comune
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: dependency-policy
+        path: target/dipendenze-report.json
+  gdal-linux-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: ubuntu-22.04
+          filegdb_write_available: false
+        - os: ubuntu-24.04
+          filegdb_write_available: true
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: ./.github/actions/setup-enumeration-python
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        cache: false
+    - name: Install distribution GDAL/OpenFileGDB
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Detect build GDAL version
+      id: gdal-version
+      run: |
+        version="$(gdal-config --version)"
+        echo "GDAL_VERSION=$version" >> "$GITHUB_ENV"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      with:
+        shared-key: gdal-v2-${{ matrix.os }}-${{ steps.gdal-version.outputs.version }}
+    - name: Record native dependency and filesystem identities
+      run: |
+        gdal-config --version
+        ogrinfo --formats | grep -F OpenFileGDB
+        findmnt -T "$GITHUB_WORKSPACE" -o TARGET,SOURCE,FSTYPE,OPTIONS
+        findmnt -T /dev/shm -o TARGET,SOURCE,FSTYPE,OPTIONS
+    - name: Verify truthful runtime FileGDB availability
+      run: |
+        catalog_file="$(mktemp)"
+        cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog > "$catalog_file"
+        python3 scripts/check_filegdb_catalog.py \
+          --expect-available ${{ matrix.filegdb_write_available }} \
+          "$catalog_file"
+    - name: Verify compiled GDAL symbol compatibility
+      run: python3 scripts/qualifica.py --solo-verifica --gate 'gdal-linux-matrix/Verify compiled GDAL symbol compatibility'
+    - name: Test timezone fallback on every GDAL version
+      run: cargo test -p driver-filegdb --features gdal-backend --locked absent_schema_timezone
+    - name: Test FileGDB against distribution GDAL
+      if: matrix.filegdb_write_available
+      run: cargo test -p driver-filegdb --features gdal-backend --locked
+    - name: Test publish on runner filesystem and reject tmpfs crossing
+      env:
+        PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
+      run: |
+        cargo test -p plenora-io-core publish::tests --locked
+        cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.candidate_sha || github.sha }}
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf
+      with:
+        tool: cargo-deny@0.20.2
+    - name: Le sonde del gate
+      run: python3 -m unittest scripts.test_check_cargo_deny
+    - name: advisories, licenses, bans e sources sui due grafi
+      run: python3 scripts/check_cargo_deny.py --esegui
+    - uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf
+      with:
+        tool: cargo-audit@0.22.2
+    - name: Audit locked dependencies
+      run: |
+        set -euo pipefail
+        python3 scripts/audit_ignores.py --esegui
+'on':
+  schedule:
+  - cron: 17 5 * * 1
+  workflow_dispatch: null
+  workflow_call:
+    inputs:
+      candidate_sha:
+        type: string
+        required: false

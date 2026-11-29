@@ -63,7 +63,7 @@ def aggiorna(root=ROOT):
         raise ValueError('la policy riconciliata non supera il gate')
     old_hash = hashlib.sha256(manifest.read_bytes()).hexdigest()
     new_hash = hashlib.sha256(data).hexdigest()
-    workflow = root / '.github/workflows/ci.yml'
+    workflow = root / '.github/workflows/notturno.yml'
     old_pin = (old_hash + '  plenora-dependencies.toml').encode()
     workflow_data = workflow.read_bytes()
     if workflow_data.count(old_pin) != 1:

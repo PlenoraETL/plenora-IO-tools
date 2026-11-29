@@ -2,6 +2,12 @@
 
 ## 11.0.0 - non rilasciata
 
+### Processo
+
+- CI snella: tre job su push/PR, controlli pesanti settimanali e wheel abi3
+  al tag; pubblicazione vincolata a qualifica, distribuzione e test abi3 verdi.
+  Il comando unico comprende anche smoke SDK, vettori al pin e superficie Rust.
+
 ### Incompatibilita'
 
 Release **major**, per decisione del titolare. Nessun repository della famiglia

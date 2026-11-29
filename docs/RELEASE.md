@@ -4,6 +4,23 @@ La 11.0.0 e' in preparazione. L'ultima release registrata e' la 10.0.0,
 pubblicata il 21 novembre 2026; il blocco generato e i verbali piu' sotto
 conservano quelle evidenze. Non qualificano automaticamente la 11.0.0.
 
+## CI snella
+
+Per push su `main` e pull request, `ci.yml` esegue tre job: `qualifica`
+(Ubuntu, comando unico), `windows` (workspace e integrazioni native) e `gdal`
+(Ubuntu 22.04, GDAL minimo 3.4 del fork). Le corse superate sono cancellate.
+`notturno.yml` esegue ogni lunedi alle 05:17 UTC, oppure su richiesta, fuzz,
+copertura, supply chain (deny e audit), politica dipendenze e matrice GDAL
+22.04/24.04. E' anche richiamabile dalla qualifica del tag sullo SHA richiesto.
+
+`release.yml`, solo sui tag `v*`, costruisce e prova wheel abi3 Linux e Windows;
+la pubblicazione richiede anche il loro verde, oltre alla qualifica e alla
+distribuzione. `distribuzione.yml` e `release-qualification.yml` restano:
+entrambi espongono `workflow_dispatch`, rispettivamente per costruire candidate
+prima del tag e qualificare uno SHA con `distribution_run_id` opzionale.
+Non sono quindi ingressi esclusivi del rilascio. `supply-chain.yml` e' assorbito
+in `notturno.yml`; nessun controllo di advisory e' eliminato.
+
 ## Qualifica con un comando
 
 Dalla radice del repository, con Python e toolchain fissati dal progetto:
@@ -23,7 +40,7 @@ Exit 1 indica un gate rosso; exit 0 riguarda i gate locali eseguibili.
 `da CI/VM` non e' verde: il verbale conserva comando, ambiente e motivazione.
 I passi che richiedono runner nativi, artefatti installati, copertura, Docker,
 fuzz o ASan restano nei workflow. La CI richiama lo stesso script in
-`--solo-verifica`, suddiviso nei gruppi `statici`, `rust`, `sdk`; le ricevute
+`--solo-verifica` completo nel job `qualifica`; le ricevute
 riusabili restano prodotte da `ci_receipt.py`. Il comando locale predefinito
 non limita il gruppo. Prima si raccolgono i rossi, poi si corregge l'insieme,
 infine si conferma: i verbali precedenti non vengono sovrascritti.

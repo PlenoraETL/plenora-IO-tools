@@ -54,7 +54,7 @@ SORVEGLIATI = (
     "fuzz/Dockerfile",
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
-    ".github/workflows/supply-chain.yml",
+    ".github/workflows/notturno.yml",
     "scripts/fuzz-smoke.sh",
     "scripts/fuzz-campaign.sh",
 )
@@ -94,7 +94,7 @@ FAMIGLIE = (
         (
             "Dockerfile.dev",
             "fuzz/Dockerfile",
-            ".github/workflows/ci.yml",
+            ".github/workflows/notturno.yml",
             "scripts/fuzz-smoke.sh",
             "scripts/fuzz-campaign.sh",
         ),
@@ -107,7 +107,7 @@ FAMIGLIE = (
         r"|cargo-fuzz@(\d+\.\d+\.\d+)"
         r"|CARGO_FUZZ_VERSION=(\d+\.\d+\.\d+)"
         r"|cargo install cargo-fuzz --locked --version (\d+\.\d+\.\d+)",
-        ("Dockerfile.dev", "fuzz/Dockerfile", ".github/workflows/ci.yml"),
+        ("Dockerfile.dev", "fuzz/Dockerfile", ".github/workflows/notturno.yml"),
         "cargo-fuzz decide i flag passati a libFuzzer",
     ),
     Famiglia(
@@ -115,14 +115,14 @@ FAMIGLIE = (
         r"cargo-llvm-cov@(\d+\.\d+\.\d+)"
         r"|CARGO_LLVM_COV_VERSION=(\d+\.\d+\.\d+)"
         r"|cargo install cargo-llvm-cov[^\n]*?--version \"?\$?\{?[A-Z_]*\}?\"?\s*(\d+\.\d+\.\d+)",
-        ("Dockerfile.dev", ".github/workflows/ci.yml"),
+        ("Dockerfile.dev", ".github/workflows/notturno.yml"),
         "la percentuale confrontata con la soglia dipende da come lo strumento "
         "aggrega le regioni, quindi la versione fa parte della misura",
     ),
     Famiglia(
         "PLENORA_CARGO_DENY_VERSION",
         r"cargo-deny@(\d+\.\d+\.\d+)",
-        (".github/workflows/supply-chain.yml",),
+        (".github/workflows/notturno.yml",),
         "le regole di advisory, licenze, ban e sorgenti cambiano fra versioni "
         "dello strumento, e lo stesso commit passerebbe o fallirebbe secondo il giorno",
     ),

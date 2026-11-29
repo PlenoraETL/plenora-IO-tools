@@ -19,7 +19,7 @@ class Rilascio(unittest.TestCase):
         self.assertEqual(workflow['on']['push'], {'tags': ['v*']})
         jobs = workflow['jobs']
         self.assertIn('qualifica', jobs['costruzione']['needs'])
-        self.assertEqual(set(jobs['pubblicazione']['needs']), {'congelamento', 'qualifica', 'costruzione'})
+        self.assertEqual(set(jobs['pubblicazione']['needs']), {'congelamento', 'qualifica', 'costruzione', 'python-abi3-runtime'})
         self.assertIn("needs.qualifica.result == 'success'", jobs['pubblicazione']['if'])
         self.assertEqual(jobs['pubblicazione']['environment'], 'release')
         qualification = yaml.load((root / '.github/workflows/release-qualification.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)

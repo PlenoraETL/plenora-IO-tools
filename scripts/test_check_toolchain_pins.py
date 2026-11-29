@@ -49,7 +49,7 @@ ALBERO = {
         " && rustup default \"${PLENORA_RUST_STABLE}\"\n"
         "ENV PLENORA_FUZZ_TOOLCHAIN=nightly-2026-07-21\n"
     ),
-    ".github/workflows/ci.yml": (
+    ".github/workflows/notturno.yml": (
         "jobs:\n"
         "  fuzz:\n"
         "    env:\n"
@@ -61,9 +61,6 @@ ALBERO = {
         "    steps:\n"
         '      - uses: setup-rust\n        with:\n          toolchain: "1.92.0"\n'
         "      - uses: install-action\n        with:\n          tool: cargo-llvm-cov@0.9.0\n"
-    ),
-    ".github/workflows/supply-chain.yml": (
-        "jobs:\n"
         "  cargo-deny:\n"
         "    steps:\n"
         "      - uses: install-action\n        with:\n          tool: cargo-deny@0.20.2\n"
@@ -72,6 +69,7 @@ ALBERO = {
     "scripts/fuzz-campaign.sh": 'toolchain="${PLENORA_FUZZ_TOOLCHAIN:-nightly-2026-07-21}"\n',
 }
 
+ALBERO[".github/workflows/ci.yml"] = 'jobs:\n  qualifica:\n    steps:\n      - uses: setup-rust\n        with:\n          toolchain: "1.92.0"\n'
 
 class SondeDivergenza(unittest.TestCase):
     def albero(self, **sostituzioni: str) -> Path:
@@ -158,7 +156,7 @@ class SondeDivergenza(unittest.TestCase):
 
     def test_nightly_divergente_in_ci(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/ci.yml", 'toolchain: "nightly-2026-07-21"', 'toolchain: "nightly-2026-09-01"'
+            ".github/workflows/notturno.yml", 'toolchain: "nightly-2026-07-21"', 'toolchain: "nightly-2026-09-01"'
         )
         self.assertTrue(verifica(radice))
 
@@ -184,7 +182,7 @@ class SondeDivergenza(unittest.TestCase):
 
     def test_cargo_fuzz_divergente_in_ci(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/ci.yml",
+            ".github/workflows/notturno.yml",
             "cargo install cargo-fuzz --locked --version 0.13.2",
             "cargo install cargo-fuzz --locked --version 0.14.0",
         )
@@ -200,7 +198,7 @@ class SondeDivergenza(unittest.TestCase):
 
     def test_cargo_llvm_cov_divergente_in_ci(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/ci.yml", "cargo-llvm-cov@0.9.0", "cargo-llvm-cov@0.8.7"
+            ".github/workflows/notturno.yml", "cargo-llvm-cov@0.9.0", "cargo-llvm-cov@0.8.7"
         )
         self.assertTrue(verifica(radice))
 
@@ -214,13 +212,13 @@ class SondeDivergenza(unittest.TestCase):
 
     def test_cargo_deny_divergente_nella_supply_chain(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/supply-chain.yml", "cargo-deny@0.20.2", "cargo-deny@0.19.0"
+            ".github/workflows/notturno.yml", "cargo-deny@0.20.2", "cargo-deny@0.19.0"
         )
         self.assertTrue(verifica(radice))
 
     def test_cargo_deny_tolto_dalla_supply_chain(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/supply-chain.yml", "tool: cargo-deny@0.20.2", "tool: cargo-deny"
+            ".github/workflows/notturno.yml", "tool: cargo-deny@0.20.2", "tool: cargo-deny"
         )
         self.assertTrue(verifica(radice))
 
@@ -238,7 +236,7 @@ class SondeDivergenza(unittest.TestCase):
 
     def test_stable_divergente_in_un_job_ci(self) -> None:
         radice = self.sostituisci(
-            ".github/workflows/ci.yml", 'toolchain: "1.92.0"', 'toolchain: "1.91.0"'
+            ".github/workflows/notturno.yml", 'toolchain: "1.92.0"', 'toolchain: "1.91.0"'
         )
         self.assertTrue(verifica(radice))
 

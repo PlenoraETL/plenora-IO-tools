@@ -1,18 +1,10 @@
-# Passo 9: qualifica diretta, senza rigenerazione di inventari del codice.
 name: Rilascio dal tag
-
-on:
-  push:
-    tags: ['v*']
-
 permissions:
   contents: read
   actions: read
-
 concurrency:
   group: rilascio-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
   congelamento:
     runs-on: ubuntu-latest
@@ -20,31 +12,31 @@ jobs:
       revisione: ${{ steps.freeze.outputs.revisione }}
       versione: ${{ steps.freeze.outputs.versione }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - name: Congela identita e albero del tag
-        id: freeze
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/congela_tag.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: congelamento
-          path: target/congelamento.json
-          if-no-files-found: error
-
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: Congela identita e albero del tag
+      id: freeze
+      env:
+        RELEASE_TAG: ${{ github.ref_name }}
+      run: python scripts/congela_tag.py
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: congelamento
+        path: target/congelamento.json
+        if-no-files-found: error
   qualifica:
     needs: congelamento
     uses: ./.github/workflows/release-qualification.yml
     with:
       expected_revision: ${{ needs.congelamento.outputs.revisione }}
-
   costruzione:
-    needs: [congelamento, qualifica]
+    needs:
+    - congelamento
+    - qualifica
     permissions:
       contents: read
       id-token: write
@@ -54,31 +46,118 @@ jobs:
       revisione: ${{ needs.congelamento.outputs.revisione }}
       versione: ${{ needs.congelamento.outputs.versione }}
       canale: candidate
-
   pubblicazione:
-    needs: [congelamento, qualifica, costruzione]
-    if: ${{ needs.qualifica.result == 'success' && needs.costruzione.result == 'success' }}
+    needs:
+    - congelamento
+    - qualifica
+    - costruzione
+    - python-abi3-runtime
+    if: ${{ needs.qualifica.result == 'success' && needs.costruzione.result == 'success' && needs.python-abi3-runtime.result
+      == 'success' }}
     environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.congelamento.outputs.revisione }}
-          fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          pattern: deliverable-*
-          path: deliverable
-          merge-multiple: true
-      - name: Byte congelati, bozza verificata, pubblicazione, rilettura
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_REVISION: ${{ needs.congelamento.outputs.revisione }}
-        run: python scripts/pubblica_release.py --directory deliverable --pubblica
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ needs.congelamento.outputs.revisione }}
+        fetch-depth: 0
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        pattern: deliverable-*
+        path: deliverable
+        merge-multiple: true
+    - name: Byte congelati, bozza verificata, pubblicazione, rilettura
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ github.ref_name }}
+        RELEASE_REVISION: ${{ needs.congelamento.outputs.revisione }}
+      run: python scripts/pubblica_release.py --directory deliverable --pubblica
+  python-wheel-abi3:
+    name: wheel abi3 ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - ubuntu-latest
+        - windows-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: Prepara il progetto della wheel nativa
+      shell: bash
+      run: python scripts/prepara-wheel-nativa.py
+    - name: Costruisci la wheel (manylinux 2_34)
+      if: runner.os == 'Linux'
+      uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+      with:
+        maturin-version: 1.16.0
+        command: build
+        working-directory: target/wheel-nativa
+        args: --release --locked --out ../../dist-nativa
+        manylinux: '2_34'
+        rust-toolchain: 1.98.1
+    - name: Costruisci la wheel (Windows)
+      if: runner.os == 'Windows'
+      uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+      with:
+        maturin-version: 1.16.0
+        command: build
+        working-directory: target/wheel-nativa
+        args: --release --locked --out ../../dist-nativa
+        rust-toolchain: 1.98.1
+    - name: La wheel porta il pacchetto e il modulo nativo
+      shell: bash
+      run: python scripts/prepara-wheel-nativa.py --verifica dist-nativa/*.whl
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: wheel-abi3-${{ runner.os }}
+        path: dist-nativa/*.whl
+        if-no-files-found: error
+  python-abi3-runtime:
+    name: abi3 ${{ matrix.os }}
+    needs: python-wheel-abi3
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - ubuntu-latest
+        - windows-latest
+        include:
+        - os: ubuntu-latest
+          artefatto: wheel-abi3-Linux
+        - os: windows-latest
+          artefatto: wheel-abi3-Windows
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        name: ${{ matrix.artefatto }}
+        path: dist-nativa
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: Installa la wheel e prova lo SDK contro di lei
+      shell: bash
+      env:
+        PLENORA_IO_RICHIEDI_NATIVO: '1'
+      run: |
+        python -m pip install --no-deps dist-nativa/*.whl
+        python -m pip install --only-binary=:all: pyarrow==25.0.1
+        python scripts/check_installed_property_plan.py --tests sdk/python/tests --backend native --report "$RUNNER_TEMP/property-plan-native.json"
+        cd sdk/python/tests
+        python -c "import plenora_io._native, plenora_io; assert plenora_io.__file__.find('site-packages') >= 0, plenora_io.__file__"
+        python -m unittest discover -s . -p "test_*.py"
+'on':
+  push:
+    tags:
+    - v*

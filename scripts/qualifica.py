@@ -62,7 +62,8 @@ def main(argv=None):
         missing = set(args.gate) - {g['gate'] for g in gates}
         if missing:
             parser.error('gate sconosciuti: ' + ', '.join(sorted(missing)))
-        gates = [g for g in gates if g['gate'] in args.gate]
+        gates = [dict(g, motivo=None) if g['gate'].startswith(('fuzz/', 'coverage/', 'gdal-linux-matrix/')) else g
+                 for g in gates if g['gate'] in args.gate]
     if args.gruppo != 'completo':
         if args.rigenera:
             parser.error('--rigenera richiede il gruppo completo')
@@ -91,6 +92,8 @@ def main(argv=None):
             record.update(esito='verde' if code == 0 else 'rosso', exit_code=code,
                           durata=round(time.monotonic() - start, 3), log=str(log.relative_to(ROOT)))
         save()
+        if record['esito'] == 'rosso':
+            print(log.read_text(encoding='utf-8', errors='replace'), flush=True)
         print(f"{record['gate']} | {record['esito']} | {record['durata']:.3f}s", flush=True)
     failed = any(g['esito'] == 'rosso' for g in report['gate'])
     report['impronta_finale'] = impronta()

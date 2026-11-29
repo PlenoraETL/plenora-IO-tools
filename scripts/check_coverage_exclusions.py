@@ -102,7 +102,7 @@ CRATES = "crates"
 # revisione, e deve misurare **lo stesso perimetro**: un'esclusione diversa
 # darebbe numeri che non si confrontano con le evidenze del checkpoint, e la
 # differenza sembrerebbe della corsa invece che del perimetro.
-WORKFLOW = ".github/workflows/ci.yml"
+WORKFLOW = ".github/workflows/notturno.yml"
 SORVEGLIATI = (WORKFLOW, "Dockerfile.dev", "scripts/campagne_copertura.sh")
 
 # Soglia di riga dichiarata per lo scope "library coverage". E' un valore, non

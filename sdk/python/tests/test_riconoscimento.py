@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from _repository import RADICE
+
 from plenora_io import (
     AsyncClient, Client, InvalidArgumentError, NotFoundError,
     ProtocolError, Riconoscimento,
@@ -12,14 +14,14 @@ from plenora_io import (
 
 
 class Riconosci(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[3]
-        cls.binary = Path(os.environ.get(
-            "PLENORA_IO_BIN", root / "target" / "debug" / ("plenora-io.exe" if os.name == "nt" else "plenora-io")
-        ))
-        if not cls.binary.is_file():
-            raise unittest.SkipTest("compilare il binario o impostare PLENORA_IO_BIN")
+    def setUp(self):
+        configured = os.environ.get("PLENORA_IO_BIN")
+        self.binary = Path(configured) if configured else (
+            RADICE / "target" / "debug" / ("plenora-io.exe" if os.name == "nt" else "plenora-io")
+            if RADICE else None
+        )
+        if self.binary is None or not self.binary.is_file():
+            self.skipTest("serve il backend plenora-io")
 
     def test_contenuto_prevale_sul_nome(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -47,6 +49,9 @@ class Riconosci(unittest.TestCase):
             with self.assertRaises(NotFoundError):
                 client.riconosci(Path(directory) / "assente")
 
+
+
+class ModelloRiconoscimento(unittest.TestCase):
     def test_modello_rifiuta_documenti_incompleti_o_tipi_errati(self):
         for document in ({}, {"content": None}, {"content": 1, "name": None}):
             with self.subTest(document=document), self.assertRaises(ProtocolError):

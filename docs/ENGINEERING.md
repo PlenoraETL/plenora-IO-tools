@@ -853,8 +853,8 @@ e il fatto c'è la GDAL spedita.
 #### La GDAL della distribuzione nelle prove
 
 Il pin sopra vale per ciò che si **spedisce**. Le prove usano un'altra GDAL, e
-quella non è fissata: i job `rust`, `fuzz`, `gdal-linux-matrix`, `coverage` e
-`superficie-rust` della CI, la «Release checkout qualification» e
+quella non è fissata: i job `qualifica` e `gdal` della CI e `fuzz`, `gdal-linux-matrix`,
+`coverage` del workflow settimanale, la «Release checkout qualification» e
 l'immagine `Dockerfile.dev` installano `libgdal-dev` (e `gdal-bin`) con
 `apt-get` senza versione, cioè quella che la distribuzione del runner o Debian 12
 porta il giorno della corsa. Le immagini di base sono fissate per digest; i
@@ -1397,3 +1397,20 @@ obtained_sha. Una destinazione esistente si riusa solo se e un clone pulito
 della stessa sorgente; non si cancellano o resettano modifiche locali.
 Submodules e LFS restano NON ESEGUITI quando richiesti.
 Il piano non clona e non accede alla rete. Lo schema ricevute resta 2.
+
+
+### CI snella (11.0.0)
+
+La verifica su push/PR ha tre job: `qualifica` esegue
+`python scripts/qualifica.py --solo-verifica` su Ubuntu, `windows` prova il
+workspace e le integrazioni Windows, `gdal` verifica Ubuntu 22.04/GDAL 3.4.
+Il comando unico include sonde statiche e native, contratti al pin, vettori
+Arrow e primary geometry, superficie Rust esterna e smoke/riproducibilita SDK.
+I log dei gate rossi sono visibili anche nella console; i verbali sono artefatti.
+
+Fuzz, coverage (soglia 80%), audit/deny, dependency-policy e matrice GDAL completa
+vivono in `notturno.yml` (lunedi 05:17 UTC e dispatch). Le wheel abi3 e i test
+installati su Linux/Windows vivono nel tag `release.yml` e bloccano la
+pubblicazione. Distribuzione e qualifica di release conservano gli ingressi
+manuali autonomi, descritti in RELEASE.md. I retry apt sono tre e l'ultimo
+errore termina il job. La CI non trasforma i rinvii locali in evidenze verdi.

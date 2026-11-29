@@ -91,10 +91,7 @@ class CiLocaleTests(unittest.TestCase):
         runs = [s["run"] for j in plan["jobs"] for s in ci.flatten(j["steps"])]
         # Sentinelle: il comando del gate compare in un passo, anche avvolto
         # da un registratore di ricevute (scripts/ci_receipt.py).
-        for gate in ("python scripts/qualifica.py --solo-verifica --gruppo statici",
-                     "python3 scripts/qualifica.py --solo-verifica --gruppo rust",
-                     "python3 scripts/qualifica.py --solo-verifica --gruppo sdk"):
-            self.assertTrue(any(gate in (run or "") for run in runs), gate)
+        self.assertIn("python scripts/qualifica.py --solo-verifica", runs)
         from scripts import qualifica
         commands = [' '.join(g.get('argv', [])) for g in qualifica.piano()]
         for gate in ('cargo fmt --all -- --check',

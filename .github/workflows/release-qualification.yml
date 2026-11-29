@@ -35,7 +35,7 @@ jobs:
       candidate_sha: ${{ inputs.expected_revision }}
 
   supply-chain:
-    uses: ./.github/workflows/supply-chain.yml
+    uses: ./.github/workflows/notturno.yml
     with:
       candidate_sha: ${{ inputs.expected_revision }}
 

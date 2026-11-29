@@ -4237,7 +4237,7 @@ def verifica_policy_prove(root=ROOT):
         policy = strict_json.loads(path.read_text(encoding="utf-8"))
         contract = strict_json.loads((root / "assurance/registries/release-contract-current.json").read_text(encoding="utf-8"))
         runner = (root / "scripts/s9-checkpoint.sh").read_text(encoding="utf-8")
-        ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        ci = (root / ".github/workflows/notturno.yml").read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         return [f"policy prove illeggibile: {exc}"]
     for field in ('obbligo', 'stimolo_copertura', 'misura_oracolo', 'criterio_uscita',

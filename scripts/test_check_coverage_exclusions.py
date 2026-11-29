@@ -94,7 +94,7 @@ cargo llvm-cov --workspace --all-targets --all-features --locked --no-report
 """
 
 ALBERO = {
-    ".github/workflows/ci.yml": WORKFLOW,
+    ".github/workflows/notturno.yml": WORKFLOW,
     "scripts/s9-checkpoint.sh": MISURA_NELLO_SCRIPT,
     "scripts/campagne_copertura.sh": MISURA_NELLO_SCRIPT,
     "Dockerfile.dev": "FROM rust:1.92-slim-bookworm\n",
@@ -169,7 +169,7 @@ class SondeScopeCoverage(unittest.TestCase):
 
     def con_workflow(self, vecchio: str, nuovo: str) -> Path:
         self.assertIn(vecchio, WORKFLOW, "la sonda non trova cio' che vuole mutare")
-        return self.albero({".github/workflows/ci.yml": WORKFLOW.replace(vecchio, nuovo)})
+        return self.albero({".github/workflows/notturno.yml": WORKFLOW.replace(vecchio, nuovo)})
 
     def con_lcov(self, radice: Path, testo: str) -> Path:
         percorso = radice / "lcov.info"
@@ -414,7 +414,7 @@ class SondeDelCodiceDietroUnaFeature(unittest.TestCase):
     def test_la_misura_deve_portare_tutte_le_feature(self) -> None:
         """Il comando che **misura**, non quello che riporta: e' il primo a
         decidere che cosa entra nel denominatore."""
-        percorso = self.radice / ".github/workflows/ci.yml"
+        percorso = self.radice / ".github/workflows/notturno.yml"
         percorso.write_text(
             WORKFLOW.replace(
                 "--all-targets --all-features --locked", "--all-targets --locked"
@@ -462,7 +462,7 @@ class SondeDelCodiceDietroUnaFeature(unittest.TestCase):
         )
 
     def test_senza_nessuna_invocazione_di_misura_e_rosso(self) -> None:
-        percorso = self.radice / ".github/workflows/ci.yml"
+        percorso = self.radice / ".github/workflows/notturno.yml"
         percorso.write_text(
             WORKFLOW.replace("cargo llvm-cov --workspace", "echo salto"),
             encoding="utf-8",

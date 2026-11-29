@@ -1,953 +1,176 @@
 name: CI
-
-on:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  PLENORA_ENUM_PYTHON: python
+  CANDIDATE_SHA: ${{ inputs.candidate_sha || github.event_name == 'pull_request' && github.event.pull_request.head.sha
+    || github.sha }}
+jobs:
+  qualifica:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+        fetch-depth: 0
+    - uses: ./.github/actions/setup-enumeration-python
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        components: rustfmt, clippy
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+    - name: Install GDAL
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Dipendenze Rust dal lock
+      run: cargo fetch --locked
+    - name: Dipendenze Python della qualifica
+      run: python3 -m pip install pyarrow==25.0.1 jsonschema==4.26.0 openpyxl==3.1.5 PyYAML==6.0.3
+    - name: Leggi il pin dei contratti
+      id: contracts-pin
+      run: |
+        python3 - <<'PYTHON'
+        import json, os
+        from pathlib import Path
+        pin = json.loads(Path('contracts/adoption-source.json').read_text())['contracts_source']['revision']
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write('revision=' + pin + '\n')
+        PYTHON
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: PlenoraETL/plenora-contracts
+        ref: ${{ steps.contracts-pin.outputs.revision }}
+        path: .plenora-contracts
+    - name: Qualifica completa, raccolta di tutti gli esiti
+      run: python scripts/qualifica.py --solo-verifica
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: ${{ !cancelled() }}
+      with:
+        name: qualifica
+        path: |-
+          target/qualifica/
+          target/prove-fonte-unica/
+          target/prove-native/
+          target/ci-receipts/
+          target/c3-footer-conflicts/
+          target/qualifica-pacchetti/
+  windows:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+        fetch-depth: 0
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+    - name: Install pinned GDAL/OpenFileGDB
+      shell: pwsh
+      run: ./scripts/install-windows-gdal.ps1 -Destination "$env:RUNNER_TEMP\plenora-gdal" -CacheDirectory "$env:RUNNER_TEMP\plenora-osgeo4w-cache"
+        -ExportGitHubEnvironment
+    - name: Test FileGDB with native Windows GDAL
+      run: cargo test -p driver-filegdb --features gdal-backend --locked
+    - name: Test cross-volume publish rejection
+      shell: pwsh
+      run: |
+        $tempDrive = (Get-Item $env:TEMP).PSDrive.Root
+        $crossRoot = @($env:USERPROFILE, (Get-Location).Path) |
+          Where-Object {
+            (Test-Path $_) -and ((Get-Item $_).PSDrive.Root -ne $tempDrive)
+          } |
+          Select-Object -First 1
+        if ($null -eq $crossRoot) {
+          Write-Host "No second writable volume available; skipping cross-volume test."
+          exit 0
+        }
+        $env:PLENORA_CROSS_FS_TEST_ROOT = $crossRoot
+        cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
+    - name: Gli avvisi di licenza dei crate, sul grafo Windows
+      run: python scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo
+        Windows'
+    - run: cargo test --workspace --all-targets --locked
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - name: SDK Python con pyarrow su Windows
+      shell: pwsh
+      run: |
+        python -m pip install --only-binary=":all:" pyarrow==25.0.1
+        $env:PYTHONPATH = "sdk/python/src"
+        $env:PLENORA_IO_BIN = (Resolve-Path target/debug/plenora-io.exe).Path
+        # Con pyarrow ogni punto dell'inventario dei confini deve avere una
+        # prova eseguita: un punto provato solo da test saltati e' rosso.
+        $env:PLENORA_INVENTARIO_STRETTO = "1"
+        python -m unittest discover -s sdk/python/tests -p "test_*.py"
+  gdal:
+    runs-on: ubuntu-22.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: ./.github/actions/setup-enumeration-python
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        cache: false
+    - name: Install distribution GDAL/OpenFileGDB
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Detect build GDAL version
+      id: gdal-version
+      run: |
+        version="$(gdal-config --version)"
+        echo "GDAL_VERSION=$version" >> "$GITHUB_ENV"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      with:
+        shared-key: gdal-v2-ubuntu-22.04-${{ steps.gdal-version.outputs.version }}
+    - name: Record native dependency and filesystem identities
+      run: |
+        gdal-config --version
+        ogrinfo --formats | grep -F OpenFileGDB
+        findmnt -T "$GITHUB_WORKSPACE" -o TARGET,SOURCE,FSTYPE,OPTIONS
+        findmnt -T /dev/shm -o TARGET,SOURCE,FSTYPE,OPTIONS
+    - name: Verify truthful runtime FileGDB availability
+      run: |
+        catalog_file="$(mktemp)"
+        cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog > "$catalog_file"
+        python3 scripts/check_filegdb_catalog.py \
+          --expect-available false \
+          "$catalog_file"
+    - name: Verify compiled GDAL symbol compatibility
+      run: python3 scripts/qualifica.py --solo-verifica --gate 'gdal-linux-matrix/Verify compiled GDAL symbol compatibility'
+    - name: Test timezone fallback on every GDAL version
+      run: cargo test -p driver-filegdb --features gdal-backend --locked absent_schema_timezone
+    - name: Test publish on runner filesystem and reject tmpfs crossing
+      env:
+        PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
+      run: |
+        cargo test -p plenora-io-core publish::tests --locked
+        cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
+'on':
   push:
     branches:
-      - "main"
+    - main
   pull_request:
-  schedule:
-    - cron: "7 4 * * 1"
-  # Callable so that release qualification runs these same functional gates on
-  # the caller commit instead of re-declaring a drifting subset of them.
   workflow_call:
     inputs:
       candidate_sha:
         type: string
         required: false
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
-env:
-  CARGO_BUILD_JOBS: "4"
-  CARGO_INCREMENTAL: "0"
-  # Interprete installato da setup-python per i generatori nativi indipendenti.
-  PLENORA_ENUM_PYTHON: python
-  CANDIDATE_SHA: ${{ inputs.candidate_sha || github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-
-jobs:
-  dependency-policy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - name: Politica comune dipendenze Plenora
-        shell: bash
-        env:
-          PLENORA_REPO: plenora-IO-tools
-        run: |
-          set -euo pipefail
-          mkdir -p target
-          cd .ci/plenora-dependencies
-          echo 'f831d99135c5a6ae1d647fe1b8787d5257911427bf93be4a46abec55f5bf9eae  plenora-dependencies.toml' | sha256sum -c -
-          sha256sum -c snapshot.sha256
-          python3 controlla_dipendenze.py --repo ../.. --nome "$PLENORA_REPO" --json ../../target/dipendenze-report.json
-      - name: Conserva il rapporto della politica comune
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: dependency-policy
-          path: target/dipendenze-report.json
-
-  prove-fonte-unica:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - name: Dipendenze delle sonde e degli inventari
-        run: python -m pip install pyarrow==25.0.1 PyYAML==6.0.3 openpyxl==3.1.5 jsonschema==4.26.0
-      - name: Leggi il pin dei contratti
-        id: contracts-pin
-        run: |
-          python - <<'PYTHON'
-          import json, os
-          from pathlib import Path
-          pin = json.loads(Path('contracts/adoption-source.json').read_text())['contracts_source']['revision']
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('revision=' + pin + '\n')
-          PYTHON
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: PlenoraETL/plenora-contracts
-          ref: ${{ steps.contracts-pin.outputs.revision }}
-          path: .plenora-contracts
-      - name: Tutti i self-test e controlli statici, raccolta completa
-        run: python scripts/qualifica.py --solo-verifica --gruppo statici
-      - name: Conserva inventari ed esiti anche sul rosso
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: prove-fonte-unica
-          path: |
-            target/prove-fonte-unica
-            target/qualifica
-
-  rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-          # La storia intera, e i tag con essa. `actions/checkout` sceglie
-          # profondita' 1 se non gli si dice altro, e questo job esegue
-          # `check_release_contract.py`, che **legge dai commit**:
-          #
-          #   * il registro dei passi alla revisione che l'evidenza misura --
-          #     un verbale di una corsa passata si verifica contro il registro
-          #     di allora, non contro quello di adesso;
-          #   * le revisioni che lo stato nomina, e i tag della release;
-          #   * le revisioni storiche che le sonde usano come riferimento.
-          #
-          # Con profondita' 1 nessuna di queste risolve, e il gate e' rosso per
-          # fail-closed: e' il verso giusto dell'errore, ma sarebbe rosso
-          # sempre, per la ragione sbagliata. Gli altri job non leggono la
-          # storia e restano a profondita' predefinita.
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-enumeration-python
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-          components: rustfmt, clippy
-          cache: false
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1, Node 24
-      # GDAL della distribuzione, senza versione fissata: non e' quella spedita,
-      # che fissa `scripts/linux-gdal-lock.json`. Deviazione dichiarata in
-      # docs/ENGINEERING.md, «La GDAL della distribuzione nelle prove».
-      - name: Install GDAL
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-      # I self-test leggono il grafo con `cargo metadata --offline`: le
-      # dipendenze si scaricano qui dal lock, senza dipendere dalla cache.
-      - name: Dipendenze Rust dal lock
-        run: cargo fetch --locked
-      # Il release gate valida il manifest contro gli oggetti normativi al pin.
-      - name: Dipendenze Python della qualifica
-        run: python3 -m pip install pyarrow==25.0.1 jsonschema==4.26.0 openpyxl==3.1.5 PyYAML==6.0.3
-      - name: Leggi il pin dei contratti
-        id: contracts-pin
-        run: |
-          python3 - <<'PYTHON'
-          import json, os
-          from pathlib import Path
-          pin = json.loads(Path('contracts/adoption-source.json').read_text())['contracts_source']['revision']
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('revision=' + pin + '\n')
-          PYTHON
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: PlenoraETL/plenora-contracts
-          ref: ${{ steps.contracts-pin.outputs.revision }}
-          path: .plenora-contracts
-      - name: Self-test che richiedono binari e GDAL
-        if: ${{ !cancelled() }}
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'rust/Self-test che richiedono binari e GDAL'
-      - name: Verify real feature-on FileGDB catalog evidence
-        run: |
-          ogrinfo --formats | grep -F OpenFileGDB
-          cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog |
-            python3 scripts/check_filegdb_catalog.py
-      - name: Qualifica Rust comune
-        run: python3 scripts/qualifica.py --solo-verifica --gruppo rust
-      # La licenza del prodotto, detta allo stesso modo nel dato, nei metadati,
-      # nei crate e dentro i pacchetti: costa millisecondi, e prima della 4.1.1
-      # due di questi posti si contraddicevano.
-      - name: Verify the current contract registry
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_release_contract.py
-      # La sonda gira nel checkpoint (`sonde_docset`) e non girava qui: il
-      # gate veniva eseguito in CI senza che nulla verificasse **il gate**. Un
-      # gate senza sonda e' un gate di cui ci si fida perche' non lo si e' mai
-      # visto sbagliare, e questo verifica proprieta' che si rompono in
-      # silenzio — l'allowlist esatta, il blocco di stato reso dalla fonte, i
-      # riferimenti alla cronaca eliminata.
-      # Tre regole di struttura, nessuna delle quali viene da un contratto
-      # fissato: i commenti che non nominano artefatti di processo
-      # irrisolvibili, le prove fuori dai file di prodotto, e il budget sulle
-      # righe di prodotto. Girano qui e non solo nel checkpoint perche' si
-      # rompono in una riga -- un `TODO` in una PR, un modulo di prove scritto
-      # inline per abitudine -- e perche' costano millisecondi.
-      # Il gate tiene in piedi la correzione di `copertura.variazione-fra-corse`:
-      # senza le sonde che esercitano i rami scheduling-dipendenti, la copertura
-      # torna a cambiare fra due corse sullo stesso albero. Il gate stesso gira
-      # dentro `check_release_contract.py`, come prova di quell'invariante; qui
-      # entra la sua sonda.
-      # Il confronto fra campagne di copertura e' lo strumento con cui si cerca
-      # la causa di `copertura.variazione-fra-corse`. Se sbagliasse direbbe «le
-      # campagne coincidono» su campagne diverse, e quella frase chiuderebbe un
-      # blocco. Qui gira la sua sonda: le campagne vere costano un'ora e non
-      # appartengono alla CI.
-      # I semi di `shp_reader` sono binari, e un binario committato senza il
-      # modo di riprodurlo non si puo' rileggere. `--verifica` ricontrolla che
-      # quelli sul disco siano quelli che il generatore produce oggi: un seme
-      # modificato a mano, o lasciato indietro da un cambio di formato del
-      # bundle, e' rosso qui invece che scoperto da una campagna che smette di
-      # raggiungere il parser.
-      # Il gate che tiene chiuso `fuzz.reader-shapefile`. La **misura** costa
-      # minuti e nightly e si fa a mano (scripts/fuzz-profondita-shp.sh); qui
-      # gira solo la sua lettura, che ricalcola l'impronta del perimetro e
-      # diventa rossa appena il codice attraversato cambia senza che la misura
-      # sia stata rifatta.
-      # Le sonde della selezione stanno qui e non con la misura: la misura non
-      # gira in CI, e le quattro condizioni che rendono la scelta deterministica
-      # sono affermazioni da provare a ogni push, non solo quando qualcuno
-      # rimisura.
-      - name: Verify each fuzz target reaches the format it claims
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/shp_reader
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/filegdb_reader
-      # La fixture FileGDB e i semi che ne derivano. La **produzione** della
-      # fixture vuole GDAL e sta in scripts/genera-fixture-filegdb.sh; qui gira
-      # solo la rilettura, che costa millisecondi e non pretende la toolchain.
-      # I due confini limitati durante il parse (S12) e i semi che li
-      # esercitano. La **misura** vuole la toolchain di fuzzing e sta in
-      # scripts/fuzz-profondita.sh; qui gira la rilettura, che costa
-      # millisecondi.
-      - name: Verify the S12 seeds and parse-time depth
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/wkt_parse
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/geojson_reader
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_prove_di_confine.py
-      # I semi del lotto S11: le forme in cui una collezione dichiara figli
-      # ed e' semanticamente vuota, piu' quelle ostili che la discesa nei figli
-      # deve rifiutare chiudendo. Derivati dalla specifica, non committati a
-      # mano: qui gira la rilettura byte a byte.
-      # Il confine di AddressSanitizer nel target FileGDB. La **misura** vuole
-      # il binario strumentato e sta in scripts/asan-filegdb.sh; qui gira solo
-      # la sua rilettura, che pretende che i numeri raccontino il confine che la
-      # prosa descrive -- il nostro codice strumentato, GDAL no.
-      - name: Verify the measured AddressSanitizer boundary for FileGDB
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_asan_filegdb.py
-      # I pin di toolchain sono replicati come letterali in sei posti, perche'
-      # un Dockerfile non legge un file fuori dal contesto di build e una CI
-      # che facesse `source` renderebbe i pin invisibili a chi la legge. Il
-      # rischio e' che un aggiornamento ne tocchi cinque su sei: fuzzing su un
-      # nightly diverso da quello dell'immagine, o copertura misurata da due
-      # versioni diverse dello stesso strumento.
-      # Lo scope della coverage e' "library coverage": la soglia vale sulle
-      # librerie, non sull'attrezzaggio. La regex di esclusione e' derivata dal
-      # workspace invece che ricopiata, cosi' una crate binaria nuova non entra
-      # nel denominatore in silenzio — e nemmeno una libreria ne esce.
-      # FZ-0: arrow-ipc e parquet convertono l'input con funzioni infallibili
-      # che panicano su cio' che non riconoscono. I driver prevalidano prima di
-      # consegnare, ma nulla lega le due chiamate: basta un percorso nuovo che
-      # costruisca il reader senza passarci e il difetto rientra.
-      - name: Verify no decoder is reached without prevalidation
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_arrow_external.py
-      # FZ-0: la quarantena dei fuzz target e' vuota, e deve restare tale. Un
-      # target quarantinato non viene eseguito dallo smoke, quindi le sue
-      # regressioni nuove non le vede nessuno.
-      # I due gate dei fork condividono `fork_comune`, che calcola l'impronta
-      # sul solo insieme versionato e rifiuta a parte gli artefatti estranei.
-      # Le due difese sono indipendenti, e la sonda e' cio' che impedisce a una
-      # di sparire mentre l'altra resta verde. La CI eseguiva i gate senza di
-      # essa.
-      - name: Verify governed GDAL fork
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_gdal_fork.py
-      - name: Verify governed DXF fork
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'rust/Verify governed DXF fork'
-      - name: Verify governed shapefile and parquet forks
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_shapefile_fork.py
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_parquet_fork.py
-      # Le licenze che i fork ridistribuiscono, sui byte: dichiarate,
-      # versionate, con l'impronta registrata. L'audit riporta il resto e
-      # fallisce solo su queste: il fork di gdal ha ridistribuito codice MIT
-      # senza il suo testo fino alla 4.1.1, e nessun gate lo vedeva. Il
-      # confronto col `.crate` di crates.io si fa se la rete c'e'; senza, resta
-      # la verifica dell'impronta, che non ne ha bisogno.
-      - name: Le licenze dei fork
-        run: |
-          python3 scripts/audit-fork.py --scarico "$RUNNER_TEMP/crate-upstream"
-      # Gli avvisi di licenza crate per crate: ogni crate di terzi linkato nel
-      # binario, nei due profili, porta il proprio (il file del pacchetto, o un
-      # testo verificato del registro). Il testo generico per identificatore non
-      # porta l'avviso di copyright ne' il NOTICE di un crate. Il grafo e'
-      # quello del target Linux; il job Windows ripete la verifica sul suo.
-      - name: Gli avvisi di licenza dei crate
-        run: |
-          python3 scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo Windows'
-      # Il gate gira gia' in CI, ma **dentro** `check_release_contract.py`,
-      # come prova dell'invariante `errori.static-non-promuovibile`: qui serve
-      # la sua sonda, che e' l'unica cosa che verifica il gate invece del
-      # codice. Lanciarlo una seconda volta ripeterebbe una misura senza
-      # renderla piu' vera.
-      - name: Verify locked workspace and fuzz dependency graphs
-        run: |
-          cargo metadata --locked --format-version 1 > /dev/null
-          cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null
-      # Il modello budget legacy e' stato rimosso in S4.e. Il compilatore
-      # impedisce di usare i tipi che non esistono, ma non impedisce a un
-      # commit futuro di reintrodurli insieme ai propri usi.
-      # S5 ha portato le quote configurate fino all'inferenza dei driver
-      # tabellari. Il censimento tiene distinti i default legittimi dai
-      # residui, e impedisce che ne compaia uno nuovo senza classificarlo.
-      # La chiave e' `percorso::funzione`, non `percorso:riga`: le sonde
-      # provano entrambi gli obblighi opposti — tollerare gli spostamenti,
-      # accendersi su una nuova occorrenza.
-      # S9: la migrazione ai costruttori redatti e' staged, e questo gate la
-      # governa. Non conta quanti usi legacy restano nel workspace, conta
-      # **dove**: un crate dichiarato migrato non puo' tornare indietro, e un
-      # totale fermo non dimostra che niente si e' mosso.
-      # INV-13 dichiara il permit non separabile dal bundle. Fra crate
-      # distinti Rust non lo impone: il confine e' convenzionale e va
-      # verificato, non solo dichiarato.
-      # Il perimetro comprende i binari, non solo le librerie: `plenora-io-tools`
-      # viene distribuito, e fino a questo commit il suo `main.rs` era l'unico
-      # codice consegnato che poteva usare `unwrap`, `expect` o `panic!` senza
-      # che nulla lo vedesse. Data Tools ha sempre girato il gate su
-      # `--lib --bins`, questa e' la stessa forma.
-      #
-      # `plenora-bench` e `plenora-fuzz` restano fuori: sono attrezzaggio, non
-      # vengono consegnati, e li' un `panic!` e' il modo giusto di fermarsi.
-      # Sono esclusi per nome invece di elencare le crate da includere, cosi'
-      # un binario nuovo in una crate distribuibile entra nel gate da solo.
-      # `--all-targets` NON esegue i doctest. Il modello budget del Lotto 0
-      # usa doctest `compile_fail` per provare invarianti che nessun test
-      # runtime puo' dimostrare — un `PipelineBundle` non destrutturabile, un
-      # `InputPermit` non clonabile, un `SourceFootprint` non costruibile,
-      # trait delle parti sealed (INV-2, INV-13). Senza questo passo quei
-      # gate esisterebbero nel sorgente ma non girerebbero mai.
-      - name: Test FileGDB crash recovery
-        run: cargo test -p driver-filegdb --features gdal-backend --locked
-      - name: Test cross-filesystem publish rejection
-        env:
-          PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
-        run: cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
-      - run: cargo build --workspace --release --locked
-      # Versione esatta: senza, `install-action` installa l'ultima pubblicata, e
-      # lo stesso commit puo' passare o fallire secondo il giorno in cui gira.
-      # E' la versione che la CI usava gia' quando il pin mancava.
-      - uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf # v2.85.2, cargo-audit
-        with:
-          tool: cargo-audit@0.22.2
-      # Gli ID ignorati vengono dal registro, non da un elenco scritto qui: due
-      # elenchi divergono, e il secondo non porta la ragione dell'eccezione.
-      # cargo-audit 0.22.2 non ha ignore yanked per crate: il wrapper mantiene
-      # --deny warnings sugli advisory e controlla separatamente il JSON con
-      # yanked abilitato, ammettendo solo zip@8.6.0 dal registro. Ogni altro
-      # yanked in ciascun lockfile resta bloccante, anche fuori dal grafo deny.
-      #
-      # I lockfile sono due. `fuzz/` e' un workspace staccato con il proprio
-      # `Cargo.lock`, e quel grafo compila i driver contro input ostili: un
-      # advisory li' e' un advisory sul codice che il fuzz esercita, e
-      # auditarne uno solo lasciava l'altro senza nessuno che lo guardasse.
-      - name: Audit locked dependencies
-        run: |
-          set -euo pipefail
-          python3 scripts/audit_ignores.py --esegui
-      - name: Inventario dei test dai target Rust compilati
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p target/prove-native
-          cargo test --workspace --all-features --all-targets --locked --no-fail-fast -- --list > target/prove-native/rust-tests.txt
-      - name: Conserva prove native e inventario Rust
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: prove-native
-          path: |
-            target/prove-native
-            target/qualifica
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        if: ${{ !cancelled() && hashFiles('target/ci-receipts/*.json') != '' }}
-        with:
-          name: ci-receipts-linux-${{ github.run_id }}
-          path: target/ci-receipts/
-          if-no-files-found: error
-
-
-  # Unico job del repo che compila con un sanitizer. I driver leggono file
-  # esterni non fidati: senza AddressSanitizer un difetto di memoria in una
-  # dipendenza C (SQLite bundled, zlib, zstd) o un overflow aritmetico
-  # resterebbe silenzioso finche' non produce un risultato sbagliato in
-  # produzione. cargo-fuzz costruisce ogni target con -Zsanitizer=address e
-  # overflow-checks attivi (fuzz/Cargo.toml, profile.release).
-  fuzz:
-    runs-on: ubuntu-latest
-    env:
-      # -Zsanitizer richiede nightly e vince su rust-toolchain.toml (1.98.1):
-      # senza questa variabile cargo-fuzz userebbe la toolchain pinnata di
-      # progetto e fallirebbe con "only accepted on nightly". La deroga vale
-      # solo dentro questo job; nightly e' comunque fissato a una data, non al
-      # canale mobile, ed e' la stessa di scripts/fuzz-campaign.sh.
-      RUSTUP_TOOLCHAIN: nightly-2026-07-21
-      # Replay finito su ogni push; ricerca a tempo solo nel periodico.
-      PLENORA_FUZZ_SECONDS: '300'
-      PLENORA_VERBALE_CAMPAGNA: target/fuzz-release/fuzz-smoke-ultima.json
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "nightly-2026-07-21"
-          cache: false
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1, Node 24
-        with:
-          workspaces: fuzz
-      # Versione esatta: un cargo-fuzz mobile cambierebbe i flag passati a
-      # libFuzzer fra due esecuzioni della stessa revisione.
-      - name: Install pinned cargo-fuzz
-        run: cargo install cargo-fuzz --locked --version 0.13.2
-      - name: Verify locked fuzz dependency graph
-        run: cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null
-      # `fuzz-smoke.sh` costruisce **tutti** i target, e fra questi c'e'
-      # `filegdb_reader`, che passa da GDAL. Senza `gdal.pc` il job moriva in
-      # `build.rs` di `gdal-sys` -- «Package gdal was not found in the
-      # pkg-config search path» -- e il rosso era permanente anche su main:
-      # nessun target veniva costruito e nessuno veniva eseguito, quindi la
-      # smoke non copriva piu' niente da quando il target FileGDB esiste.
-      #
-      # E' la GDAL della distribuzione, non quella fissata per gli artefatti:
-      # qui si misura che i target reggano gli input, non quale libreria
-      # spediamo. La versione entra comunque nel perimetro della misura di
-      # profondita' attraverso `fuzz/Cargo.lock`, che fissa `gdal-sys`.
-      - name: Install distribution GDAL for the FileGDB target
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get update && sudo apt-get install --yes libgdal-dev && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-      # `llvm-symbolizer` serve al classificatore dei finding: lo stack di un
-      # esaurimento di memoria si legge solo simbolizzato, e senza nomi ogni
-      # esaurimento e' illeggibile, cioe' rosso. `fuzz-smoke.sh` lo cerca e dice
-      # quale usa.
-      - name: Install llvm-symbolizer for the crash classifier
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get install --yes llvm && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-      # Costruisce TUTTI i target strumentati ed esegue quelli senza finding
-      # aperti. I target elencati in fuzz/quarantine.txt restano compilati ma
-      # non eseguiti: lo script li stampa a ogni run, così il debito resta
-      # visibile invece di trasformare il gate in un rosso permanente.
-      - name: Replay every versioned seed under AddressSanitizer
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'fuzz/Replay every versioned seed under AddressSanitizer'
-      - name: Periodic exploration; promote every finding to versioned seeds
-        if: github.event_name == 'schedule'
-        run: PLENORA_VERBALE_CAMPAGNA=target/fuzz-exploration.json bash scripts/fuzz-smoke.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        if: always()
-        with:
-          name: fuzz-release-receipt-${{ github.run_id }}
-          path: target/fuzz-release/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        if: failure()
-        with:
-          name: fuzz-crash-artifacts-${{ github.run_id }}
-          path: fuzz/artifacts/
-          if-no-files-found: ignore
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-          fetch-depth: 0
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-          cache: false
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1, Node 24
-      - name: Install pinned GDAL/OpenFileGDB
-        shell: pwsh
-        run: >-
-          ./scripts/install-windows-gdal.ps1
-          -Destination "$env:RUNNER_TEMP\plenora-gdal"
-          -CacheDirectory "$env:RUNNER_TEMP\plenora-osgeo4w-cache"
-          -ExportGitHubEnvironment
-      - name: Test FileGDB with native Windows GDAL
-        run: cargo test -p driver-filegdb --features gdal-backend --locked
-      # IO-7: no performance veto against a previous release.
-      # Native GDAL correctness/projection tests above remain mandatory.
-      - name: Test cross-volume publish rejection
-        shell: pwsh
-        run: |
-          $tempDrive = (Get-Item $env:TEMP).PSDrive.Root
-          $crossRoot = @($env:USERPROFILE, (Get-Location).Path) |
-            Where-Object {
-              (Test-Path $_) -and ((Get-Item $_).PSDrive.Root -ne $tempDrive)
-            } |
-            Select-Object -First 1
-          if ($null -eq $crossRoot) {
-            Write-Host "No second writable volume available; skipping cross-volume test."
-            exit 0
-          }
-          $env:PLENORA_CROSS_FS_TEST_ROOT = $crossRoot
-          cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
-      - name: Gli avvisi di licenza dei crate, sul grafo Windows
-        run: python scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo Windows'
-      - run: cargo test --workspace --all-targets --locked
-      # L'SDK Python con l'extra `pyarrow`, su Windows. La matrice Python gira
-      # su Linux; su Windows l'adattatore Arrow era provato solo dallo smoke
-      # manuale di distribuzione. Una versione basta: cio' che cambia fra le
-      # piattaforme sono i file temporanei, la loro cancellazione e i percorsi,
-      # non la versione dell'interprete. pyarrow e' fissato alla versione
-      # esatta con cui si prova, e solo da ruote binarie.
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0, Node 24
-        with:
-          python-version-file: .python-version
-      - name: SDK Python con pyarrow su Windows
-        shell: pwsh
-        run: |
-          python -m pip install --only-binary=":all:" pyarrow==25.0.1
-          $env:PYTHONPATH = "sdk/python/src"
-          $env:PLENORA_IO_BIN = (Resolve-Path target/debug/plenora-io.exe).Path
-          # Con pyarrow ogni punto dell'inventario dei confini deve avere una
-          # prova eseguita: un punto provato solo da test saltati e' rosso.
-          $env:PLENORA_INVENTARIO_STRETTO = "1"
-          python -m unittest discover -s sdk/python/tests -p "test_*.py"
-
-  gdal-linux-matrix:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            filegdb_write_available: false
-          - os: ubuntu-24.04
-            filegdb_write_available: true
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-      - uses: ./.github/actions/setup-enumeration-python
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-          # Only the cache below knows the distribution and native GDAL ABI.
-          cache: false
-      # GDAL della distribuzione, senza versione fissata: non e' quella spedita,
-      # che fissa `scripts/linux-gdal-lock.json`. Deviazione dichiarata in
-      # docs/ENGINEERING.md, «La GDAL della distribuzione nelle prove».
-      - name: Install distribution GDAL/OpenFileGDB
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-      # gdal-sys tracks GDAL_VERSION, not changes to the system .so/.pc.
-      - name: Detect build GDAL version
-        id: gdal-version
-        run: |
-          version="$(gdal-config --version)"
-          echo "GDAL_VERSION=$version" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1, Node 24
-        with:
-          shared-key: gdal-v2-${{ matrix.os }}-${{ steps.gdal-version.outputs.version }}
-      - name: Record native dependency and filesystem identities
-        run: |
-          gdal-config --version
-          ogrinfo --formats | grep -F OpenFileGDB
-          findmnt -T "$GITHUB_WORKSPACE" -o TARGET,SOURCE,FSTYPE,OPTIONS
-          findmnt -T /dev/shm -o TARGET,SOURCE,FSTYPE,OPTIONS
-      - name: Verify truthful runtime FileGDB availability
-        run: |
-          catalog_file="$(mktemp)"
-          cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog > "$catalog_file"
-          python3 scripts/check_filegdb_catalog.py \
-            --expect-available ${{ matrix.filegdb_write_available }} \
-            "$catalog_file"
-      - name: Verify compiled GDAL symbol compatibility
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'gdal-linux-matrix/Verify compiled GDAL symbol compatibility'
-      - name: Test timezone fallback on every GDAL version
-        run: cargo test -p driver-filegdb --features gdal-backend --locked absent_schema_timezone
-      - name: Test FileGDB against distribution GDAL
-        if: matrix.filegdb_write_available
-        run: cargo test -p driver-filegdb --features gdal-backend --locked
-      - name: Test publish on runner filesystem and reject tmpfs crossing
-        env:
-          PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
-        run: |
-          cargo test -p plenora-io-core publish::tests --locked
-          cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
-
-  coverage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          ref: ${{ env.CANDIDATE_SHA }}
-      - uses: ./.github/actions/setup-enumeration-python
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-          components: llvm-tools-preview
-      # Versione esatta, la stessa di Dockerfile.dev: la percentuale
-      # confrontata con la soglia dipende da come lo strumento aggrega le
-      # regioni, quindi la versione fa parte della misura. Senza pin, immagine
-      # di sviluppo e CI potrebbero riportare due valori entrambi plausibili e
-      # diversi. Allineamento verificato da scripts/check_toolchain_pins.py.
-      - uses: taiki-e/install-action@41049aa56687c35e0afa74eed4f09cec4f9afabf # v2.85.2, cargo-llvm-cov
-        with:
-          tool: cargo-llvm-cov@0.9.0
-      # GDAL serve **alla misura**, non solo ai test: con `--all-features` la
-      # copertura compila anche il percorso `gdal-backend` di driver-filegdb, e
-      # senza la libreria non compilerebbe affatto.
-      # GDAL della distribuzione, senza versione fissata: non e' quella spedita,
-      # che fissa `scripts/linux-gdal-lock.json`. Deviazione dichiarata in
-      # docs/ENGINEERING.md, «La GDAL della distribuzione nelle prove».
-      - name: Install GDAL
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-      # A restored target can contain coverage mappings from older sources.
-      # Discard workspace artifacts before collecting profiles for this SHA.
-      - name: Clean previous workspace coverage artifacts
-        run: cargo llvm-cov clean --workspace
-      - name: Measure coverage
-        env:
-          PLENORA_CROSS_FS_TEST_ROOT: /dev/shm
-        run: cargo llvm-cov --workspace --all-targets --all-features --locked --no-report
-      # The cdylib has test=false: Rust tests alone never execute its binding.
-      # Reuse the SDK's behavioral suite with instrumented native/CLI backends.
-      - name: Measure Python SDK and native binding coverage
-        run: |
-          "$PLENORA_ENUM_PYTHON" -m unittest scripts.test_coverage_sdk
-          "$PLENORA_ENUM_PYTHON" scripts/coverage_sdk.py
-      # Il report esportato porta le stesse esclusioni della soglia. Prima non
-      # le portava, e l'artefatto pubblicato come "coverage" descriveva un
-      # perimetro diverso da quello su cui la soglia veniva applicata: due
-      # misure con lo stesso nome.
-      - name: Export LCOV report
-        run: >-
-          cargo llvm-cov report --lcov --output-path lcov.info
-          --ignore-filename-regex '(^|/)(plenora-bench|plenora-fuzz)/src/.*\.rs$'
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        with:
-          name: rust-coverage-lcov
-          path: lcov.info
-      # La regex dichiara l'intenzione; questo passo legge il risultato. Un
-      # binario nuovo sotto `src/bin/` non rientra piu' in silenzio nella
-      # misura, e una regex troppo larga che togliesse una libreria dal
-      # denominatore verrebbe vista allo stesso modo.
-      - name: Verify the coverage report respects the declared scope
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'coverage/Verify the coverage report respects the declared scope'
-      - name: Enforce library coverage threshold
-        run: >-
-          cargo llvm-cov report --summary-only
-          --ignore-filename-regex '(^|/)(plenora-bench|plenora-fuzz)/src/.*\.rs$'
-          --fail-under-lines 80
-
-  # Il pacchetto Python, su **ogni** versione che `requires-python` dichiara.
-  #
-  # E' il job che rende onesta quella riga. `>=3.14,<3.15` non e' una stima: e'
-  # l'insieme che questa matrice prova, e allargarla senza allargare la matrice
-  # prometterebbe un Python su cui nessuno ha guardato. Il gate
-  # `check_requires_python.py` confronta le due cose e diventa rosso se
-  # divergono.
-  #
-  # Nessun binario `plenora-io` qui: la wheel e' pura, e cio' che si prova e'
-  # che si costruisca, si installi e si importi. L'integrazione contro un
-  # artefatto vero sta nel workflow di distribuzione, dove un artefatto vero
-  # esiste.
-  # La wheel **nativa** dello SDK: abi3 da Python 3.14, Linux (manylinux 2_34)
-  # e Windows, sul modello di plenora-database-tools. Porta lo stesso pacchetto
-  # Python della wheel pura e in piu' `plenora_io._native`, che esegue i
-  # comandi nel processo senza un binario accanto.
-  #
-  # La costruzione verifica la wheel prima di caricarla: un artefatto senza il
-  # pacchetto Python, o senza il modulo nativo, non diventa scaricabile.
-  python-wheel-abi3:
-    name: wheel abi3 ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0, Node 24
-        with:
-          python-version-file: .python-version
-      - name: Prepara il progetto della wheel nativa
-        shell: bash
-        run: python scripts/prepara-wheel-nativa.py
-      # L'action e maturin sono due dipendenze, e vanno fissate entrambe.
-      - name: Costruisci la wheel (manylinux 2_34)
-        if: runner.os == 'Linux'
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
-        with:
-          maturin-version: "1.16.0"
-          command: build
-          working-directory: target/wheel-nativa
-          args: --release --locked --out ../../dist-nativa
-          manylinux: "2_34"
-          rust-toolchain: "1.98.1"
-      - name: Costruisci la wheel (Windows)
-        if: runner.os == 'Windows'
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
-        with:
-          maturin-version: "1.16.0"
-          command: build
-          working-directory: target/wheel-nativa
-          args: --release --locked --out ../../dist-nativa
-          rust-toolchain: "1.98.1"
-      - name: La wheel porta il pacchetto e il modulo nativo
-        shell: bash
-        run: python scripts/prepara-wheel-nativa.py --verifica dist-nativa/*.whl
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        with:
-          name: wheel-abi3-${{ runner.os }}
-          path: dist-nativa/*.whl
-          if-no-files-found: error
-
-  # La stessa wheel, installata e provata su **ogni** Python che dichiara, sui
-  # due sistemi. Le sonde sono quelle dello SDK, comprese le varianti native
-  # delle sonde d'integrazione (`tests/_nativo.py`), e
-  # `PLENORA_IO_RICHIEDI_NATIVO=1` fa fallire invece di saltare se il modulo
-  # nativo non si carica.
-  python-abi3-runtime:
-    name: abi3 ${{ matrix.os }}
-    needs: python-wheel-abi3
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        include:
-          - os: ubuntu-latest
-            artefatto: wheel-abi3-Linux
-          - os: windows-latest
-            artefatto: wheel-abi3-Windows
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0, Node 24
-        with:
-          name: ${{ matrix.artefatto }}
-          path: dist-nativa
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0, Node 24
-        with:
-          python-version-file: .python-version
-      - name: Installa la wheel e prova lo SDK contro di lei
-        shell: bash
-        env:
-          PLENORA_IO_RICHIEDI_NATIVO: "1"
-        run: |
-          python -m pip install --no-deps dist-nativa/*.whl
-          python -m pip install --only-binary=:all: pyarrow==25.0.1
-          python scripts/check_installed_property_plan.py --tests sdk/python/tests --backend native --report "$RUNNER_TEMP/property-plan-native.json"
-          cd sdk/python/tests
-          python -c "import plenora_io._native, plenora_io; assert plenora_io.__file__.find('site-packages') >= 0, plenora_io.__file__"
-          python -m unittest discover -s . -p "test_*.py"
-
-  profilo-pubblico:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-
-      # Il checkout e' **immutabile** e non segue un ramo: verificare contro una
-      # revisione diversa da quella fissata direbbe che siamo conformi a
-      # qualcosa che non abbiamo dichiarato. Il gate lo ricontrolla comunque,
-      # confrontando la HEAD del checkout col pin di `contracts/adoption-source.json`:
-      # il `ref` qui e' comodita', la difesa sta nel gate.
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          repository: PlenoraETL/plenora-contracts
-          ref: 38d68b402389855edbcecb7ce57c31e91282cb4e
-          path: .plenora-contracts
-
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-          cache: false
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1, Node 24
-
-      - name: Le sonde del verificatore
-        run: python3 -m unittest scripts.test_check_public_contracts
-
-      # Il manifesto di adozione, parte redatta. Sta in questo job e non fra i
-      # gate rapidi perche' legge **dal checkout fissato** due cose: lo schema
-      # v4 che lo valida e l'elenco dei contratti che il profilo dichiara
-      # applicabili. Altrove `.plenora-contracts` non esiste.
-      #
-      # Gira in CI e non solo nel checkpoint perche' e' il documento che
-      # dichiara la conformita': una deviazione dimenticata non fa rosso nessun
-      # altro gate e si legge come conformita' piena.
-      - name: Verify the adoption manifest
-        run: |
-          python3 -m unittest scripts.test_check_manifesto_adozione
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_manifesto_adozione.py
-
-      # Le prove Rust validano i documenti del prodotto con schemi del
-      # repository comune, letti da copie in `contracts/copie-dal-pin/`: il
-      # checkout fissato esiste solo qui. Questo passo e' cio' che impedisce a
-      # una copia di divergere dal pin -- per un cambio di pin dimenticato o per
-      # una modifica a mano che fa tornare un verde.
-      - name: Le copie dei contratti sono i byte del pin
-        run: |
-          python3 -m unittest scripts.test_check_copie_dal_pin
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_copie_dal_pin.py
-
-      # Qui la domanda e' «il codice di questo commit rispetta i contratti?», e
-      # si interroga il binario appena costruito. L'altra domanda -- «l'artefatto
-      # che spediamo li rispetta?» -- vuole il binario estratto dall'archivio che
-      # il digest identifica, e vive nella qualifica, non qui.
-      - name: Costruisce il confine CLI
-        run: cargo build --locked -p plenora-io-tools
-
-      - name: Verifica black-box contro il pin
-        run: >-
-          python3 scripts/check_public_contracts.py
-          --contracts .plenora-contracts
-          --cli target/debug/plenora-io
-
-      # Arrow Geometry Semantics 1.0 si dichiara `conforming` nel manifesto: i
-      # vettori arrow-data-v1 del pin, letti e scritti dal binario appena
-      # costruito, sono la prova che lo sostiene. pyarrow serve solo a costruire
-      # gli IPC dei vettori, nella versione con cui si prova l'SDK.
-      - name: Vettori arrow-data-v1 contro il binario
-        run: |
-          python3 -m pip install --only-binary=":all:" pyarrow==25.0.1
-          python3 scripts/vettori_arrow_data.py \
-            --contracts .plenora-contracts \
-            --cli target/debug/plenora-io \
-            --referto vettori-arrow-data.json
-          python3 scripts/vettori_primary_geometry.py \
-            --contracts .plenora-contracts \
-            --cli target/debug/plenora-io \
-            --referto vettori-primary-geometry.json
-
-      - name: Dipendenza delle fixture dei conflitti footer e campo
-        if: ${{ !cancelled() }}
-        run: python3 -m pip install --only-binary=":all:" pyarrow==25.0.1 PyYAML==6.0.3
-
-      - name: Conflitti footer e campo, tutte le celle anche dopo un errore
-        if: ${{ !cancelled() }}
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'profilo-pubblico/Conflitti footer e campo, tutte le celle anche dopo un errore'
-      - name: Referto conflitti footer e campo
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: footer-field-conflicts
-          path: target/c3-footer-conflicts/report.json
-
-  # La superficie Rust pubblica, provata da un consumatore **esterno** compilato
-  # dall'archivio sorgente distribuito.
-  #
-  # Job suo e non un passo di `rust`, per due ragioni. La prima e' il costo:
-  # compila il workspace da zero in una directory temporanea, senza la cache del
-  # job principale, perche' una cache condivisa vorrebbe dire compilare contro
-  # artefatti dell'albero di lavoro invece che dell'archivio. La seconda e' che
-  # cio' che fallisce qui e' un'affermazione diversa -- «l'API e' usabile da
-  # fuori e l'archivio la contiene» -- e leggerla in mezzo ai passi del
-  # workspace la nasconderebbe.
-  #
-  # Non gira nel checkpoint: un checkpoint che compila due volte lo stesso
-  # workspace misura la macchina. Vedi la nota in testa a
-  # `scripts/check_superficie_rust.py`.
-  superficie-rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-        with:
-          # L'archivio si costruisce da `HEAD`, quindi serve la revisione e non
-          # un albero senza storia.
-          fetch-depth: 1
-
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version-file: .python-version
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
-        with:
-          toolchain: "1.98.1"
-
-      # GDAL della distribuzione, senza versione fissata: non e' quella spedita,
-      # che fissa `scripts/linux-gdal-lock.json`. Deviazione dichiarata in
-      # docs/ENGINEERING.md, «La GDAL della distribuzione nelle prove».
-      - name: Installa GDAL
-        run: |
-          for tentativo in 1 2 3; do
-            sudo apt-get update && sudo apt-get install --yes libgdal-dev && break
-            echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
-          done
-
-      - name: La mappatura, il consumatore e l'archivio
-        run: |
-          python3 -m unittest scripts.test_check_superficie_rust
-          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_superficie_rust.py
-
-  python-sdk:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0, Node 24
-        with:
-          python-version-file: .python-version
-
-      # La versione dichiarata copre quella in prova. Se un giorno la matrice
-      # provasse un Python che `requires-python` esclude, il pacchetto si
-      # costruirebbe e non si installerebbe: meglio dirlo qui.
-      - name: La versione in prova rientra in requires-python
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'python-sdk/La versione in prova rientra in requires-python'
-
-      - name: Costruisci wheel e sdist
-        run: python3 scripts/costruisci-pacchetto-python.py --uscita dist
-
-      - name: Gli stessi byte due volte
-        run: bash scripts/verifica-riproducibilita-python.sh
-
-      - name: Installa, importa, e la suite in ambienti puliti
-        run: bash scripts/smoke-pacchetto-python.sh dist
-
-      # L'extra `pyarrow` dell'SDK, nella versione esatta con cui si prova: le
-      # sonde dell'adattatore Arrow saltano senza, e qui devono girare. Il
-      # vincolo del pacchetto e' la serie `>=25,<26`; il pin esatto e' questo,
-      # lo stesso di plenora-data-tools (`requirements-sdk-tests.txt`), e solo
-      # ruote binarie: una build da sorgente di pyarrow non e' cio' che si
-      # prova. Lo smoke dalla sdist, piu' sopra, gira **senza**, ed e' li' che
-      # le stesse sonde saltano come il registro dichiara.
-      - name: Installa pyarrow per le sonde dell'adattatore Arrow
-        run: python3 -m pip install --only-binary=":all:" pyarrow==25.0.1 PyYAML==6.0.3
-
-      # Le sonde dell'SDK dal **repository**, dove le fixture e il contratto ci
-      # sono: quelle dello smoke girano dalla sdist, e li' saltano cio' che non
-      # e' applicabile. Le due corse coprono insiemi diversi, ed entrambe
-      # servono.
-      - name: Le sonde dell'SDK, con il contratto e le fixture
-        env:
-          PYTHONPATH: sdk/python/src
-          # Con pyarrow ogni punto dell'inventario dei confini
-          # (`test_confini_esterni.PUNTI`) deve avere una prova eseguita e
-          # riuscita: un punto provato solo da test saltati e' rosso.
-          PLENORA_INVENTARIO_STRETTO: "1"
-        run: python3 scripts/qualifica.py --solo-verifica --gruppo sdk
-
-      - name: I modelli non divergono dal protocollo
-        run: python3 scripts/qualifica.py --solo-verifica --gate 'python-sdk/I modelli non divergono dal protocollo'
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
-        with:
-          name: pacchetto-python
-          path: |
-            dist/
-            target/qualifica/
