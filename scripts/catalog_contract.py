@@ -2,7 +2,7 @@
 """Canonical v1 catalog envelope semantics shared by the release and CI gates.
 
 This module is deliberately stdlib-only and free of repository state so that both
-`check_release_contract.py` and `check_filegdb_catalog.py` can validate producer
+`check_filegdb_catalog.py` can validate producer
 output against the very same frozen rules, without importing each other.
 """
 

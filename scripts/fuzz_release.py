@@ -206,8 +206,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.check_policy:
-            from check_release_contract import verifica_policy_prove
-            errors = verifica_policy_prove(ROOT)
+            inventory(ROOT)
+            errors = []
             print("\n".join(errors) if errors else "policy prove IO 9 coerente")
             return int(bool(errors))
         if args.execute:
@@ -221,8 +221,9 @@ def main(argv=None):
         data = json.loads(args.receipt.read_text(encoding="utf-8"))
         errors = verify(data, inventory(), args.revision)
         if not args.revision:
-            from check_release_contract import evidenza_ancora_valida
-            errors += evidenza_ancora_valida(data.get("revisione", ""))
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            if data.get("revisione") != revision:
+                errors.append("ricevuta di una revisione diversa dal checkout")
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1

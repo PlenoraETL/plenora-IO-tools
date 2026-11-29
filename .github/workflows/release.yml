@@ -6,11 +6,11 @@ concurrency:
   group: rilascio-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  congelamento:
+  identita:
     runs-on: ubuntu-latest
     outputs:
-      revisione: ${{ steps.freeze.outputs.revisione }}
-      versione: ${{ steps.freeze.outputs.versione }}
+      revisione: ${{ steps.tag.outputs.revisione }}
+      versione: ${{ steps.tag.outputs.versione }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -18,66 +18,60 @@ jobs:
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
-    - name: Congela identita e albero del tag
-      id: freeze
+    - name: Verifica tag, versione e albero pulito
+      id: tag
       env:
         RELEASE_TAG: ${{ github.ref_name }}
-      run: python scripts/congela_tag.py
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      with:
-        name: congelamento
-        path: target/congelamento.json
-        if-no-files-found: error
-  qualifica:
-    needs: congelamento
-    uses: ./.github/workflows/release-qualification.yml
+      run: python scripts/verifica_tag.py
+  ci:
+    needs: identita
+    uses: ./.github/workflows/ci.yml
     with:
-      expected_revision: ${{ needs.congelamento.outputs.revisione }}
+      candidate_sha: ${{ needs.identita.outputs.revisione }}
+  notturno:
+    needs: identita
+    uses: ./.github/workflows/notturno.yml
+    with:
+      candidate_sha: ${{ needs.identita.outputs.revisione }}
   costruzione:
-    needs:
-    - congelamento
-    - qualifica
+    needs: identita
     permissions:
       contents: read
       id-token: write
       attestations: write
     uses: ./.github/workflows/distribuzione.yml
     with:
-      revisione: ${{ needs.congelamento.outputs.revisione }}
-      versione: ${{ needs.congelamento.outputs.versione }}
+      revisione: ${{ needs.identita.outputs.revisione }}
+      versione: ${{ needs.identita.outputs.versione }}
       canale: candidate
   pubblicazione:
-    needs:
-    - congelamento
-    - qualifica
-    - costruzione
-    - python-abi3-runtime
-    if: ${{ needs.qualifica.result == 'success' && needs.costruzione.result == 'success' && needs.python-abi3-runtime.result
-      == 'success' }}
-    environment: release
+    needs: [identita, ci, notturno, costruzione, python-wheel-abi3, python-abi3-runtime]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ needs.congelamento.outputs.revisione }}
-        fetch-depth: 0
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-      with:
-        python-version-file: .python-version
     - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
       with:
         pattern: deliverable-*
         path: deliverable
         merge-multiple: true
-    - name: Byte congelati, bozza verificata, pubblicazione, rilettura
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        pattern: wheel-abi3-*
+        path: deliverable
+        merge-multiple: true
+    - name: Pubblica gli artefatti di questo run
+      shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
         RELEASE_TAG: ${{ github.ref_name }}
-        RELEASE_REVISION: ${{ needs.congelamento.outputs.revisione }}
-      run: python scripts/pubblica_release.py --directory deliverable --pubblica
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        files=(deliverable/*)
+        test "${#files[@]}" -gt 0
+        gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --generate-notes
   python-wheel-abi3:
     name: wheel abi3 ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

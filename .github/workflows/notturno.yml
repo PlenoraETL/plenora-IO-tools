@@ -49,7 +49,6 @@ jobs:
     - name: Replay every versioned seed under AddressSanitizer
       run: python3 scripts/qualifica.py --solo-verifica --gate 'fuzz/Replay every versioned seed under AddressSanitizer'
     - name: Periodic exploration; promote every finding to versioned seeds
-      if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
       run: PLENORA_VERBALE_CAMPAGNA=target/fuzz-exploration.json bash scripts/fuzz-smoke.sh
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: always()

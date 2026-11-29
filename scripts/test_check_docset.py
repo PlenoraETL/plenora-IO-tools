@@ -33,44 +33,8 @@ import unittest
 from unittest import mock
 
 from scripts import check_docset as gate
-from scripts import stato_release
 
 
-class AggiornamentoMisure(unittest.TestCase):
-    def test_ripara_le_misure_dalle_fonti_ed_e_idempotente(self):
-        from scripts import check_release_contract as contratto
-        import json
-
-        stato = strict_json.loads(stato_release.STATO.read_text(encoding="utf-8"))
-        for nome in ("fuzz_reader_shapefile", "fuzz_filegdb"):
-            stato["chiuso"][nome]["requisiti_di_profondita"] = -1
-            stato["chiuso"][nome]["misura"] = "fonte-obsoleta"
-        for chiave in ("contatori_di_copertura", "file_sorgente_gdal_strumentati",
-                       "simboli_asan_nella_libreria"):
-            stato["chiuso"]["fuzz_filegdb"][chiave] = -1
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "stato.json"
-            path.write_text(json.dumps(stato), encoding="utf-8")
-            with mock.patch.object(stato_release, "STATO", path):
-                self.assertEqual(stato_release.main(["--aggiorna-misure"]), 0)
-                self.assertEqual(contratto.validate_stato_corrente(
-                    strict_json.loads(path.read_text(encoding="utf-8"))), [])
-                prima = path.read_bytes()
-                self.assertEqual(stato_release.main(["--aggiorna-misure"]), 0)
-                self.assertEqual(path.read_bytes(), prima)
-
-    def test_non_scrive_se_le_fonti_non_superano_il_contratto(self):
-        from scripts import check_release_contract as contratto
-
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "stato.json"
-            prima = stato_release.STATO.read_bytes()
-            path.write_bytes(prima)
-            with mock.patch.object(stato_release, "STATO", path), mock.patch.object(
-                contratto, "validate_stato_corrente", return_value=["fonte incoerente"]
-            ):
-                self.assertEqual(stato_release.main(["--aggiorna-misure"]), 1)
-                self.assertEqual(path.read_bytes(), prima)
 
 
 class RepositoryFinto:
@@ -331,263 +295,6 @@ class SondeControlli(unittest.TestCase):
         self.assertTrue(any("prima di verificare" in errore for errore in errori), errori)
 
 
-class SondeStatoGenerato(unittest.TestCase):
-    """Il blocco di stato e' reso dalla fonte, non riscritto a mano."""
-
-    def stato(self) -> dict:
-        return strict_json.loads(gate.STATO.read_text(encoding="utf-8"))
-
-    def registro(self) -> dict:
-        return strict_json.loads(stato_release.REGISTRO.read_text(encoding="utf-8"))
-
-    def documento(self) -> str:
-        return (gate.ROOT / "docs" / "RELEASE.md").read_text(encoding="utf-8")
-
-    def test_il_renderer_rende_esattamente_i_campi_dichiarati(self) -> None:
-        """L'elenco chiuso e' l'unica cosa che impedisca a un campo di
-        scomparire in silenzio: un renderer che ne perde uno non lo dice."""
-        self.assertEqual(
-            list(stato_release.campi(self.stato(), self.registro())),
-            list(stato_release.CAMPI_RICHIESTI),
-        )
-
-    def test_ogni_campo_richiesto_compare_nel_blocco(self) -> None:
-        testo, errori = stato_release.blocco(self.stato(), self.registro())
-        self.assertEqual(errori, [], errori)
-        for etichetta, valore in stato_release.campi(
-            self.stato(), self.registro()
-        ).items():
-            with self.subTest(campo=etichetta):
-                self.assertIn(f"| {etichetta} | {valore} |", testo)
-
-    def test_un_campo_reso_e_non_dichiarato_e_rosso(self) -> None:
-        with mock.patch.object(
-            stato_release, "CAMPI_RICHIESTI", stato_release.CAMPI_RICHIESTI[:-1]
-        ):
-            _, errori = stato_release.blocco(self.stato(), self.registro())
-        self.assertTrue(any("non dichiarato" in e for e in errori), errori)
-
-    def test_un_campo_dichiarato_e_non_reso_e_rosso(self) -> None:
-        with mock.patch.object(
-            stato_release,
-            "CAMPI_RICHIESTI",
-            stato_release.CAMPI_RICHIESTI + ("un campo mai reso",),
-        ):
-            _, errori = stato_release.blocco(self.stato(), self.registro())
-        self.assertTrue(any("non reso" in e for e in errori), errori)
-
-    def test_un_numero_divergente_e_rosso(self) -> None:
-        """La sonda decisiva: se il confronto fosse vacuo, due verita'
-        potrebbero divergere senza che nulla lo dicesse."""
-        stato = self.stato()
-        stato["ultima_misura"]["fuzz"]["replay_input"] = 999999
-        testo, _ = stato_release.blocco(stato, self.registro())
-        self.assertNotIn(testo, self.documento())
-
-    def test_un_numero_sotto_l_etichetta_sbagliata_e_rosso(self) -> None:
-        """Il caso che la ricerca per sottostringa non coglieva.
-
-        Scambiare due valori lascia nel documento **le stesse cifre**: un gate
-        che cercasse i numeri ovunque resterebbe verde.
-        """
-        stato = self.stato()
-        copertura = stato["ultima_misura"]["copertura"]
-        copertura["lcov_percentuale"], copertura["cargo_lines_percentuale"] = (
-            copertura["cargo_lines_percentuale"],
-            copertura["lcov_percentuale"],
-        )
-        testo, _ = stato_release.blocco(stato, self.registro())
-        self.assertNotIn(testo, self.documento())
-
-    def test_l_elenco_dei_blocchi_e_quello_del_registro(self) -> None:
-        righe, errori = stato_release.blocchi(self.registro())
-        self.assertEqual(errori, [], errori)
-        self.assertEqual(
-            [identita for identita, _ in righe],
-            [
-                v["id"]
-                for v in self.registro()["invarianti"]
-                if v["stato"] == "release_blocking"
-            ],
-        )
-
-    def test_lo_stato_non_ripete_l_elenco_dei_blocchi(self) -> None:
-        """La copia e' stata tolta, non solo confrontata.
-
-        Finche' esisteva, il renderer verificava che coincidesse con il
-        registro — e reggeva. Restava pero' una seconda rappresentazione degli
-        stessi dati, da riscrivere a ogni blocco che nasce o muore. Questa
-        sonda impedisce che rientri.
-        """
-        blocchi = self.stato()["blocchi"]
-        self.assertNotIn("elenco", blocchi)
-        self.assertNotIn("totale", blocchi)
-        self.assertIn("fonte", blocchi)
-
-    def test_il_conteggio_reso_segue_il_registro(self) -> None:
-        """Il numero nel blocco non viene dallo stato: si conta nel registro.
-
-        I bloccanti si **costruiscono**. Li filtrava da quello reale e ne
-        prendeva due: ha smesso di funzionare con il rilascio della 2.0.0, che
-        li ha chiusi entrambi e ha lasciato la lista vuota. Una sonda che
-        conta due cose in un insieme che potrebbe averne zero misura il
-        calendario.
-        """
-        registro = self.registro()
-        modello = dict(registro["invarianti"][0])
-        registro["invarianti"] = [
-            {**modello, "id": f"prova.bloccante-{indice}", "stato": "release_blocking"}
-            for indice in range(2)
-        ]
-        self.assertEqual(
-            stato_release.campi(self.stato(), registro)["blocchi"], "2"
-        )
-
-    def test_il_conteggio_reso_e_zero_senza_bloccanti(self) -> None:
-        """L'altro verso, che dopo un rilascio e' il caso normale."""
-        registro = self.registro()
-        registro["invarianti"] = [
-            {**dict(registro["invarianti"][0]), "stato": "verified"}
-        ]
-        self.assertEqual(
-            stato_release.campi(self.stato(), registro)["blocchi"], "0"
-        )
-
-    def test_l_elenco_delle_differite_e_quello_del_registro(self) -> None:
-        righe, errori = stato_release.differite(self.registro())
-        self.assertEqual(errori, [], errori)
-        self.assertEqual(
-            [identita for identita, _, _ in righe],
-            [
-                v["id"]
-                for v in self.registro()["invarianti"]
-                if v["stato"] == "differita"
-            ],
-        )
-
-    def test_una_differita_non_e_contata_fra_i_blocchi(self) -> None:
-        """Le due tabelle contano insiemi disgiunti.
-
-        Se una capacita' differita finisse fra i blocchi, il conteggio direbbe
-        che la release e' piu' lontana di quanto sia; se una bloccante finisse
-        fra le differite, direbbe che una verifica mancante e' una scelta di
-        perimetro. Sono i due errori opposti, e nessuno dei due si vede a
-        occhio in una tabella generata.
-        """
-        registro = self.registro()
-        identita_differite = {
-            v["id"] for v in registro["invarianti"] if v["stato"] == "differita"
-        }
-        self.assertTrue(identita_differite, "il registro non ha differite da provare")
-        righe, _ = stato_release.blocchi(registro)
-        self.assertFalse(identita_differite & {identita for identita, _ in righe})
-
-    def test_il_conteggio_delle_differite_segue_il_registro(self) -> None:
-        registro = self.registro()
-        registro["invarianti"] = [
-            v for v in registro["invarianti"] if v["stato"] == "differita"
-        ]
-        self.assertEqual(
-            stato_release.campi(self.stato(), registro)["capacità differite"],
-            str(len(registro["invarianti"])),
-        )
-
-    def test_una_differita_senza_non_promette_e_rossa(self) -> None:
-        """Il campo che paga il rinvio deve arrivare fino al documento.
-
-        Senza, la tabella delle differite direbbe soltanto che qualcosa e'
-        stato rinviato, e «rinviato» senza «non promette» si legge come un
-        dettaglio di pianificazione invece che come una capacita' in meno.
-        """
-        registro = self.registro()
-        for voce in registro["invarianti"]:
-            if voce["stato"] == "differita":
-                voce["differita"].pop("non_promette", None)
-                break
-        _, errori = stato_release.differite(registro)
-        self.assertTrue(any("non_promette" in e for e in errori), errori)
-
-    def test_il_non_promette_del_registro_e_reso_nel_documento(self) -> None:
-        """La prosa non e' riassunta: e' resa, e il confronto e' carattere per
-        carattere. Cambiarla nel registro senza rigenerare il documento e'
-        rosso, e cambiarla nel documento senza toccare il registro pure."""
-        righe, _ = stato_release.differite(self.registro())
-        self.assertTrue(righe, "il registro non ha differite da provare")
-        for _, _, non_promette in righe:
-            self.assertIn(non_promette, self.documento())
-
-    def test_un_bloccante_senza_sintesi_e_rosso(self) -> None:
-        """Il bloccante si **costruisce**: dopo un rilascio non ce ne sono.
-
-        Cercava il primo `release_blocking` del registro vero e gli toglieva la
-        sintesi. Con la 2.0.0 rilasciata non ne trova nessuno, non toglie
-        niente, e la sonda passa a verificare un errore che non puo' esserci.
-        """
-        registro = self.registro()
-        senza = dict(registro["invarianti"][0])
-        senza["stato"] = "release_blocking"
-        senza.pop("sintesi", None)
-        registro["invarianti"] = [senza]
-        _, errori = stato_release.blocchi(registro)
-        self.assertTrue(any("senza `sintesi`" in e for e in errori), errori)
-
-    def _con_documento(self, testo: str) -> list[str]:
-        """`stato_coerente` su un `RELEASE.md` finto.
-
-        Solo `ROOT` viene spostato: `STATO` e `REGISTRO` restano quelli veri,
-        cosi' la sonda misura il confronto e non una fonte inventata.
-        """
-        with tempfile.TemporaryDirectory() as temporanea:
-            radice = pathlib.Path(temporanea)
-            (radice / "docs").mkdir()
-            (radice / "docs" / "RELEASE.md").write_text(testo, encoding="utf-8")
-            (radice / "release").mkdir()
-            (radice / "release/system-rc-gate.json").write_bytes((gate.ROOT / "release/system-rc-gate.json").read_bytes())
-            with mock.patch.object(gate, "ROOT", radice):
-                return gate.stato_coerente()
-
-    def test_il_documento_reale_coincide_con_la_fonte(self) -> None:
-        self.assertEqual(self._con_documento(self.documento()), [])
-
-    def test_qualifica_sistema_non_modificabile_a_mano(self) -> None:
-        self.assertTrue(self._con_documento(self.documento().replace(stato_release.SYSTEM_OPEN, '')))
-
-    def test_un_marcatore_mancante_e_rosso(self) -> None:
-        errori = self._con_documento(
-            self.documento().replace(stato_release.CHIUSURA, "")
-        )
-        self.assertTrue(any("compare 0 volte" in e for e in errori), errori)
-
-    def test_un_marcatore_ripetuto_e_rosso(self) -> None:
-        errori = self._con_documento(self.documento() + stato_release.APERTURA)
-        self.assertTrue(any("compare 2 volte" in e for e in errori), errori)
-
-    def test_i_marcatori_invertiti_sono_rossi(self) -> None:
-        testo = self.documento()
-        senza = testo.replace(stato_release.APERTURA, "", 1).replace(
-            stato_release.CHIUSURA, "", 1
-        )
-        errori = self._con_documento(
-            senza + "\n" + stato_release.CHIUSURA + "\n" + stato_release.APERTURA + "\n"
-        )
-        self.assertTrue(any("invertiti" in e for e in errori), errori)
-
-    def test_una_riga_ritoccata_a_mano_e_rossa(self) -> None:
-        """Il blocco si confronta carattere per carattere: un ritocco che
-        «suona giusto» non sopravvive.
-
-        La riga da ritoccare si **prende dal blocco reso**, non si scrive qui:
-        una sonda che nomina «| blocchi | 9 |» diventa rossa il giorno in cui
-        nasce il decimo blocco, e la si aggiorna a mano invece di seguire la
-        fonte.
-        """
-        reso = stato_release.campi(self.stato(), self.registro())["blocchi"]
-        errori = self._con_documento(
-            self.documento().replace(
-                f"| blocchi | {reso} |", f"| blocchi | {int(reso) - 1} |"
-            )
-        )
-        self.assertTrue(any("non coincide con la fonte" in e for e in errori), errori)
 
 
 class SondeEccezione(unittest.TestCase):
@@ -599,9 +306,6 @@ class SondeEccezione(unittest.TestCase):
         Se domani un altro script leggesse un documento, quella sarebbe la
         dipendenza che la regola vieta.
 
-        `stato_release.py` non e' nell'insieme apposta: rende il blocco
-        leggendo **solo JSON**, e non apre `RELEASE.md`. E' la ragione per cui
-        la riscrittura sta in `check_docset`.
         """
         self.assertEqual(
             gate.VALIDATORI,
@@ -629,14 +333,6 @@ class SondeEccezione(unittest.TestCase):
             "uno script e' l'uno o l'altro: chi verifica non trascrive",
         )
 
-    def test_il_renderer_non_apre_il_docset(self) -> None:
-        """La ragione per cui `stato_release` puo' restare fuori dall'insieme.
-
-        Non e' una promessa: e' lo stesso controllo che il gate applica a tutti
-        gli script, e il renderer vi e' sottoposto come gli altri.
-        """
-        errori = gate.nessun_markdown_come_database()
-        self.assertEqual([e for e in errori if "stato_release" in e], [])
 
     def test_i_validatori_esistono(self) -> None:
         for relativo in gate.VALIDATORI:
@@ -649,8 +345,8 @@ class SondeEccezione(unittest.TestCase):
         resterebbe verde soltanto perche' non verifica nulla — quindi verifica
         il verso opposto: un nome che non e' nell'insieme non e' ammesso.
         """
-        self.assertNotIn("scripts/check_release_contract.py", gate.VALIDATORI)
-        self.assertNotIn("scripts/stato_release.py", gate.VALIDATORI)
+        self.assertNotIn("scripts/qualifica.py", gate.VALIDATORI)
+        self.assertNotIn("scripts/fuzz_release.py", gate.VALIDATORI)
 
 
 class TabelleProdotto(unittest.TestCase):

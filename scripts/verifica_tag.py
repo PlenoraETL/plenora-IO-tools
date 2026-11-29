@@ -1,5 +1,4 @@
-"""Registra il tag immutabile; non inventa qualifica o autorizzazione."""
-import json
+"""Verifica identita del tag, versione del workspace e albero pulito."""
 import os
 from pathlib import Path
 import subprocess
@@ -16,12 +15,7 @@ def main():
     if tag != 'v' + version or git('rev-parse', 'refs/tags/' + tag + '^{}') != revision:
         raise SystemExit('Tag, versione e checkout non coincidono')
     if git('status', '--porcelain'):
-        raise SystemExit('Congelamento rifiutato: albero sporco')
-    record = dict(tag=tag, revisione=revision, versione=version,
-                  albero=git('rev-parse', 'HEAD^{tree}'), tag_object=git('rev-parse', 'refs/tags/' + tag))
-    path = root / 'target/congelamento.json'
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+        raise SystemExit('Tag rifiutato: albero sporco')
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
         stream.write(f'revisione={revision}\nversione={version}\n')
 

@@ -14,7 +14,6 @@ from contextlib import redirect_stdout
 
 from scripts import check_prove_fonte_unica as gate
 from scripts import check_footer_field_conflicts as footer
-from scripts import check_release_contract as release
 from scripts import check_wkb_limits_defaults as wkb
 from scripts import check_fixture_generators as fixtures
 
@@ -127,32 +126,7 @@ class CollectionTests(unittest.TestCase):
             self.assertIn('\nfailure detail\n', output.getvalue())
             self.assertNotIn('\nsuccess detail\n', output.getvalue())
 
-    def test_release_launch_error_does_not_hide_second_gate(self):
-        document = {'invarianti': [
-            {'id': 'first', 'stato': 'verified', 'prova': {'tipo': 'gate', 'comando': ['missing-program']}},
-            {'id': 'last', 'stato': 'verified', 'prova': {'tipo': 'gate', 'comando': ['python3', '-c', 'pass']}},
-        ]}
-        with mock.patch.object(release.subprocess, 'run', side_effect=[
-            FileNotFoundError('absent'), subprocess.CompletedProcess([], 0, '', '')
-        ]) as run:
-            errors = release.esegui(document)
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(len(errors), 1)
-        self.assertIn('first', errors[0])
 
-    def test_release_conditions_run_after_invariant_failure(self):
-        document = {'invarianti': [], 'autorizzazione_di_release': {'condizioni': [
-            {'id': 'a', 'descrizione': 'a'}, {'id': 'b', 'descrizione': 'b'}]}}
-        with tempfile.TemporaryDirectory() as directory:
-            registry = Path(directory) / 'registry.json'
-            registry.write_text(json.dumps(document))
-            with mock.patch.object(release, 'REGISTRO', registry), \
-                 mock.patch.object(release, 'completezza', return_value=[]), \
-                 mock.patch.object(release, 'struttura', return_value=[]), \
-                 mock.patch.object(release, 'esegui', return_value=['invariant failed']), \
-                 mock.patch.object(release, 'verifica_condizione', side_effect=[ValueError('bad'), []]) as check:
-                self.assertEqual(release.main(['--release']), 1)
-                self.assertEqual(check.call_count, 2)
 
     def test_footer_invalid_json_and_crash_are_red_cells(self):
         for response in (b'not JSON', b'[]'):

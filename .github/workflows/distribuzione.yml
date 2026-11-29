@@ -25,8 +25,9 @@
 #
 # # Come si avvia, e l'impalcatura che non c'e' piu'
 #
-# Richiamabile dal workflow di rilascio dopo il gate, nello stesso run.
-# Il dispatch resta disponibile per prove e preparazione della candidate.
+# Richiamabile dal rilascio dopo la verifica del tag, nello stesso run.
+# Il dispatch resta utile per costruire una candidate prima del tag.
+# Candidate indica il canale di packaging, senza rito di autorizzazione.
 #
 # C'e' stato un trigger `push` limitato a un branch, per una ragione precisa:
 # `workflow_dispatch` non puo' avviare un workflow che non esiste ancora sul

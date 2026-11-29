@@ -693,8 +693,6 @@ passo sonde_prevalidazione python3 -m unittest scripts.test_check_prevalidazione
 passo check_prevalidazione python3 scripts/check_prevalidazione_decoder.py
 passo sonde_identita python3 -m unittest scripts.test_check_public_identity
 passo check_identita python3 scripts/check_public_identity.py
-passo sonde_release python3 -m unittest scripts.test_check_release_contract
-passo check_release python3 scripts/check_release_contract.py
 passo sonde_distribuzione python3 -m unittest scripts.test_distribuzione_matrice
 passo sonde_licenze python3 -m unittest scripts.test_licenze
 passo sonde_dist_completa python3 -m unittest scripts.test_distribuzione_completa

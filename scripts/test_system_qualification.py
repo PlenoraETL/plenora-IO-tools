@@ -439,19 +439,6 @@ class SystemQualification(unittest.TestCase):
         self.rewrite(self.bundle['environment'], b'{"runs":[],"runs":[]}')
         self.assertTrue(self.check())
 
-    def test_state_derivation_uses_invariant_identity(self):
-        from scripts import check_release_contract as gate
-        registry = json.loads((ROOT / 'assurance/registries/release-contract-current.json').read_text(encoding='utf-8'))
-        voice = copy.deepcopy(next(v for v in registry['invarianti'] if v['id'] == 'sistema.qualifica-cross-component'))
-        voice['prova']['artefatto'] = 'renamed.json'
-        (self.root / 'renamed.json').write_text(json.dumps(self.document), encoding='utf-8')
-        with mock.patch.object(gate, 'ROOT', self.root):
-            self.assertEqual(gate.stato_prova_esterna(voice, 'renamed.json'), ('passed', []))
-            self.assertTrue(gate._differita_ben_dichiarata(voice))
-            voice['stato'] = 'verified'; voice['prova']['stato'] = 'passed'
-            self.assertEqual(gate.condizione_qualifica_cross_component({'invarianti': [voice]}), [])
-            (self.root / 'renamed.json').write_text('{"status":"satisfied","evidence":{"status":"passed"}}', encoding='utf-8')
-            self.assertTrue(gate._prove_esterne({'invarianti': [voice]}))
 
 
 if __name__ == '__main__':

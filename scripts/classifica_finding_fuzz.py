@@ -912,23 +912,8 @@ def verifica_campagna(
                 "checkpoint consuma il verbale prodotto da se stesso e non "
                 "ripiega su quello gia' versionato."
             ]
-    else:
-        # La domanda del **rilascio**: «questa campagna qualifica ancora
-        # quest'albero?». La regola non e' l'uguaglianza con HEAD -- lo e'
-        # stata, e rendeva il verbale impossibile da registrare, perche'
-        # committarlo sposta HEAD. E' quella del congelamento, e vive in
-        # `check_release_contract` insieme all'allowlist: discendenza piu' diff
-        # ammessa.
-        #
-        # L'import e' locale perche' questo modulo scrive il verbale **durante**
-        # lo smoke, dove il gate del contratto non serve e non deve poter
-        # rompere la scrittura.
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from check_release_contract import evidenza_ancora_valida  # noqa: PLC0415
-
-        motivi = evidenza_ancora_valida(dichiarata)
-        if motivi:
-            return [f"{percorso.name}: {motivo}" for motivo in motivi]
+    elif dichiarata != revisione_corrente():
+        return [f"{percorso.name}: revisione {dichiarata[:12]} diversa dal checkout"]
 
     if documento.get("policy") == "io-9-replay-v1":
         try:

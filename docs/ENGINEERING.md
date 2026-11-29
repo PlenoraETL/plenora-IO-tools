@@ -967,24 +967,24 @@ I file strutturati conservati esprimono politiche, pin o evidenze:
 
 | Percorso | Contenuto | Gate |
 |---|---|---|
-| `assurance/current-state.json` | stato corrente misurato | `check_docset` |
-| `assurance/registries/release-contract-current.json` | invarianti che governano ancora | `check_release_contract.py` |
+| `assurance/current-state.json` | riepilogo storico delle campagne | documento, non autorizza release |
 | `assurance/registries/dependency-exceptions.json` | advisory accettati, con condizione di chiusura | `audit_ignores.py`, CI |
 | `assurance/registries/vendor-{dxf,gdal}-fork.json` | provenienza dei fork | `check_{dxf,gdal}_fork.py` |
 | `assurance/registries/assurance-n1-copertura-negativa.json` | rami negativi | `check_assurance_n1*.py` |
 | `assurance/registries/sonde-deterministiche.json` | i rami che dipendevano dallo scheduling, e la sonda che li esercita | `check_sonde_deterministiche.py` |
 | `assurance/campagne-copertura.json` | il verbale della dimostrazione di riproducibilità della copertura | nessuno: è un fatto passato, non una fonte |
 | `assurance/registries/distribuzione-matrice.json` | piattaforme, profili, layout e contratto del runtime GDAL | nessuno ancora: il gate nasce con il primo artefatto |
-| `release/cli-protocol-v2.json` | le sei buste della CLI | `check_release_contract.py` |
+| `release/cli-protocol-v2.json` | le sei buste della CLI | `check_protocollo_v2.py`, CI |
 | `release/system-rc-gate.json` | qualifica cross-component | esterno |
-| `assurance/evidence/checkpoint-<sha>.json` | la corsa che ha prodotto i numeri dello stato — **una sola**, la corrente | `check_release_contract.py` |
+| `assurance/evidence/checkpoint-<sha>.json` | campagne già eseguite | documenti storici |
 
-La directory delle evidenze contiene soltanto quella citata da
-`current-state.json`. Un'evidenza che nessun gate legge è un documento che
-nessuno rilegge, e la sua presenza invita a confronti fra corse che l'albero non
-permette di ricostruire — una delle precedenti portava un digest anteriore alla
-forma canonica, quindi non ricalcolabile. Git conserva la storia; l'albero di
-lavoro dice che cosa vale oggi.
+Il contratto di rilascio monolitico è ritirato nella 11.0.0. La release
+richiama CI e notturno sul tag; distribuzione e abi3 completano il gate.
+I rinvii fuzz/ASan conservano ragioni e impronte come documenti; i registri
+delle campagne conservano i risultati storici. Non impongono una rimisura
+di profondità o del confine GDAL sul runner del tag. Il fuzz settimanale
+copre il perimetro con ritardo massimo di sette giorni; il rilascio lo
+riesegue tramite workflow_call. Procedura in [RELEASE](RELEASE.md).
 
 I passi sono definiti dal codice eseguibile del checkpoint. Le ricevute delle
 corse sono verificate contro la revisione misurata, senza duplicare il piano

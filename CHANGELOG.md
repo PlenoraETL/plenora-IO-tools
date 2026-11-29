@@ -4,6 +4,15 @@
 
 ### Processo
 
+- Gate di release snello: tag/versione/albero pulito, CI sul tag, notturno
+  completo nello stesso run, distribuzione e abi3. Il fuzz settimanale copre
+  il perimetro con ritardo massimo di 7 giorni; niente rimisure di profondità
+  o autorizzazione candidate come requisito aggiuntivo.
+- Script ritirati: `check_release_contract.py`, `test_check_release_contract.py`, `prepara_manifesto_release.py`, `test_prepara_manifesto_release.py`, `congela_tag.py`, `pubblica_release.py`, `stato_release.py`.
+  Ritirati anche il wrapper release-qualification e i registri del rito;
+  conservati documenti dei rinvii e campagne, policy replay e dispatch distribuzione.
+
+
 - CI snella: tre job su push/PR, controlli pesanti settimanali e wheel abi3
   al tag; pubblicazione vincolata a qualifica, distribuzione e test abi3 verdi.
   Il comando unico comprende anche smoke SDK, vettori al pin e superficie Rust.

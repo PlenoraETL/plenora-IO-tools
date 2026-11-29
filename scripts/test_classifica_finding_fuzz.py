@@ -432,28 +432,6 @@ class SondeDellaCampagnaInterrotta(unittest.TestCase):
         motivi = self._verbale(fermati_a_finding_noto=None)
         self.assertTrue(any("non dichiara" in m for m in motivi), motivi)
 
-    def test_un_verbale_di_un_altra_revisione_non_qualifica_questa(self) -> None:
-        """La conseguenza che il verbale, da solo, non impediva.
-
-        Una campagna vale per il codice su cui e' girata. Senza la revisione,
-        un verbale **completo** di ieri qualificherebbe l'albero di oggi -- ed
-        e' la stessa famiglia della misura di profondita' che porta l'impronta
-        del perimetro.
-
-        La regola non e' piu' l'uguaglianza con HEAD -- che rendeva il verbale
-        impossibile da registrare, perche' committarlo sposta HEAD. E'
-        discendenza **piu'** diff dentro l'allowlist, e vive in
-        `check_release_contract.evidenza_ancora_valida` insieme all'allowlist
-        stessa, che non si duplica. Qui si prova che la campagna la **usa** e
-        che il motivo nomina il verbale; le quattro direzioni della regola hanno
-        le proprie regressioni dove la regola sta.
-        """
-        motivi = self._verbale(revisione="0" * 40)
-        self.assertTrue(motivi)
-        self.assertTrue(any("000000000000" in m for m in motivi), motivi)
-        self.assertTrue(
-            any(m.startswith("verbale.json:") for m in motivi), motivi
-        )
 
     def test_un_verbale_senza_revisione_e_rosso(self) -> None:
         motivi = self._verbale(revisione=None)
@@ -483,39 +461,6 @@ class SondeDellaCampagnaInterrotta(unittest.TestCase):
         self.assertIn("--dichiarati", smoke)
         self.assertIn('${dichiarati[@]+"${dichiarati[@]}"}', smoke)
 
-    def test_la_condizione_di_rilascio_legge_quel_verbale(self) -> None:
-        """La catena, per intero: registro, condizione obbligatoria, comando.
-
-        Se la condizione sparisse dal registro, o smettesse di essere
-        obbligatoria, un'interruzione nota tornerebbe a passare come campagna
-        completa -- che e' precisamente cio' che il codice 3 esiste per
-        impedire.
-        """
-        from scripts import check_release_contract as contratto
-
-        self.assertIn("campagna-fuzz-completa", contratto.CONDIZIONI_OBBLIGATORIE)
-        registro = strict_json.loads(
-            (
-                gate.ROOT
-                / "assurance"
-                / "registries"
-                / "release-contract-current.json"
-            ).read_text(encoding="utf-8")
-        )
-        voce = next(
-            c
-            for c in registro["autorizzazione_di_release"]["condizioni"]
-            if c["id"] == "campagna-fuzz-completa"
-        )
-        self.assertEqual(
-            voce["verifica"]["comando"],
-            [
-                "python3",
-                "scripts/fuzz_release.py",
-                "--receipt",
-                "assurance/evidence/fuzz-smoke-ultima.json",
-            ],
-        )
 
     def test_lo_smoke_scrive_il_verbale_e_non_conta_i_falliti(self) -> None:
         smoke = (gate.ROOT / "scripts" / "fuzz-smoke.sh").read_text(encoding="utf-8")

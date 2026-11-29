@@ -240,7 +240,7 @@ class SondeVerifica(unittest.TestCase):
         self.assertTrue(any("bersaglio" in e for e in errori), errori)
 
     def test_il_comando_del_harness_e_uno_solo(self) -> None:
-        """Lo condivide `check_release_contract.py`: due costruttori
+        """Un solo costruttore evita duplicazioni: due costruttori
         divergerebbero, e divergerebbero in silenzio."""
         self.assertEqual(
             gate.comando_test("plenora-io-tools", "all-features", "bins"),

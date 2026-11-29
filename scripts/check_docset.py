@@ -22,7 +22,7 @@ restano per quello, non come documentazione.
 3. nessun gate legge un Markdown come input macchina;
 4. ogni collegamento relativo risolve;
 5. i tre documenti di `docs/` sono raggiungibili da `README.md`;
-6. `docs/RELEASE.md` e' coerente con `assurance/current-state.json`;
+6. il runbook operativo copre installazione, aggiornamento e recovery;
 7. nessun riferimento residuo alla cronaca eliminata.
 """
 
@@ -42,12 +42,8 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# Il renderer del blocco di stato. Vive separato perche' non legge il
-# docset: legge JSON e restituisce testo.
-import stato_release  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-STATO = ROOT / "assurance" / "current-state.json"
 
 CANONICI = [
     "CHANGELOG.md",
@@ -376,64 +372,8 @@ def raggiungibili() -> list[str]:
     ]
 
 
-def stato_coerente() -> list[str]:
-    """Il blocco di stato di `docs/RELEASE.md` e' quello reso dalla fonte.
-
-    Prima il gate cercava ogni numero della fonte **come sottostringa** nel
-    documento. Coglieva un numero cambiato in un solo posto, e nient'altro: un
-    campo dichiarato dalla fonte e mai nominato passava, perche' il gate non
-    sapeva quali campi pretendere, e un numero giusto sotto l'etichetta
-    sbagliata passava, perche' cercava la cifra e non la coppia.
-
-    Ora il documento riceve il blocco invece di riportarlo, e il confronto e'
-    carattere per carattere fra i due marcatori.
-
-    Il valore di `release_authorized` non viene fissato qui. E' una decisione
-    scritta, e la condizione che la usa vive dove le condizioni di
-    autorizzazione sono congiunte: `check_release_contract.py --release`. Un
-    perno in questo gate diventerebbe rosso il giorno in cui l'autorizzazione
-    fosse legittima, e verrebbe tolto in fretta.
-    """
-    if not STATO.exists():
-        return [f"{STATO}: fonte strutturata dello stato assente"]
-    atteso, errori = stato_release.blocco(
-        strict_json.loads(STATO.read_text(encoding="utf-8")),
-        strict_json.loads(stato_release.REGISTRO.read_text(encoding="utf-8")),
-    )
-    if errori:
-        return errori
-
-    testo = (ROOT / "docs" / "RELEASE.md").read_text(encoding="utf-8")
-    for marcatore in (stato_release.APERTURA, stato_release.CHIUSURA):
-        if testo.count(marcatore) != 1:
-            return [
-                f"docs/RELEASE.md: il marcatore «{marcatore}» compare "
-                f"{testo.count(marcatore)} volte, e ne serve esattamente una."
-            ]
-    if testo.index(stato_release.APERTURA) > testo.index(stato_release.CHIUSURA):
-        return ["docs/RELEASE.md: i marcatori del blocco generato sono invertiti"]
-
-    principio = testo.index(stato_release.APERTURA)
-    conclusione = testo.index(stato_release.CHIUSURA) + len(stato_release.CHIUSURA)
-    corrente = testo[principio:conclusione]
-    if corrente != atteso:
-        return [
-            "docs/RELEASE.md: il blocco generato non coincide con la fonte "
-            "strutturata. Si rigenera con `python3 scripts/check_docset.py "
-            "--riscrivi-stato`; scriverlo a mano crea la seconda verita' che "
-            "quel blocco esiste per impedire."
-        ]
-    return qualifica_sistema_coerente(testo)
 
 
-def qualifica_sistema_coerente(testo: str) -> list[str]:
-    gate = strict_json.loads((ROOT / 'release/system-rc-gate.json').read_text(encoding='utf-8'))
-    expected = stato_release.system_block(gate)
-    if testo.count(stato_release.SYSTEM_OPEN) != 1 or testo.count(stato_release.SYSTEM_CLOSE) != 1:
-        return ['docs/RELEASE.md: marcatori della qualifica di sistema mancanti o duplicati']
-    start = testo.index(stato_release.SYSTEM_OPEN)
-    end = testo.index(stato_release.SYSTEM_CLOSE) + len(stato_release.SYSTEM_CLOSE)
-    return [] if testo[start:end] == expected else ['docs/RELEASE.md: qualifica di sistema non rigenerata dalla fonte']
 
 
 def runbook_operativo() -> list[str]:
@@ -472,46 +412,6 @@ def runbook_operativo() -> list[str]:
     return errori
 
 
-def riscrivi_stato() -> int:
-    """Propaga la fonte strutturata nel documento.
-
-    La scrittura sta qui e non in `stato_release` per non allargare la
-    allowlist chiusa dei validatori: questo file e la sua sonda sono gia' i due
-    ammessi a leggere il docset, e un terzo modulo che apre `RELEASE.md`
-    andrebbe aggiunto a quella lista con l'unica ragione di avere una funzione
-    in piu'.
-
-    L'autorita' resta la fonte. Che il gate sappia anche riscrivere non e' un
-    modo di rendersi verde: rende verde il documento **facendolo coincidere con
-    il JSON**, che e' esattamente cio' che il controllo pretende.
-    """
-    atteso, errori = stato_release.blocco(
-        strict_json.loads(STATO.read_text(encoding="utf-8")),
-        strict_json.loads(stato_release.REGISTRO.read_text(encoding="utf-8")),
-    )
-    if errori:
-        for messaggio in errori:
-            print(messaggio, file=sys.stderr)
-        return 1
-
-    percorso = ROOT / "docs" / "RELEASE.md"
-    testo = percorso.read_text(encoding="utf-8")
-    if testo.count(stato_release.APERTURA) != 1 or testo.count(stato_release.CHIUSURA) != 1:
-        print("docs/RELEASE.md: marcatori del blocco generato assenti o ripetuti", file=sys.stderr)
-        return 1
-    principio = testo.index(stato_release.APERTURA)
-    conclusione = testo.index(stato_release.CHIUSURA) + len(stato_release.CHIUSURA)
-    testo = testo[:principio] + atteso + testo[conclusione:]
-    gate = strict_json.loads((ROOT / 'release/system-rc-gate.json').read_text(encoding='utf-8'))
-    if testo.count(stato_release.SYSTEM_OPEN) != 1 or testo.count(stato_release.SYSTEM_CLOSE) != 1:
-        print('docs/RELEASE.md: marcatori qualifica sistema mancanti o duplicati', file=sys.stderr)
-        return 1
-    start = testo.index(stato_release.SYSTEM_OPEN)
-    end = testo.index(stato_release.SYSTEM_CLOSE) + len(stato_release.SYSTEM_CLOSE)
-    testo = testo[:start] + stato_release.system_block(gate) + testo[end:]
-    percorso.write_text(testo, encoding="utf-8", newline="\n")
-    print("docs/RELEASE.md: blocco di stato rigenerato dalla fonte strutturata")
-    return 0
 
 
 def cronaca_residua() -> list[str]:
@@ -540,7 +440,6 @@ CONTROLLI = (
     ("nessun Markdown come database", nessun_markdown_come_database),
     ("collegamenti relativi", collegamenti),
     ("raggiungibilita' da README", raggiungibili),
-    ("RELEASE.md coerente con lo stato", stato_coerente),
     ("runbook operativo completo", runbook_operativo),
     ("nessuna cronaca residua", cronaca_residua),
 )
@@ -715,15 +614,10 @@ def document_examples(binary):
 
 def main(argv: list[str] | None = None) -> int:
     argomenti = argparse.ArgumentParser(description=__doc__)
-    argomenti.add_argument(
-        "--riscrivi-stato",
-        action="store_true",
-        help="propaga assurance/current-state.json nel blocco generato di docs/RELEASE.md",
-    )
     argomenti.add_argument("--binary", type=Path, help="binario gia' compilato nel profilo da verificare, con examples/doc_tables accanto; non ricompila")
     argomenti.add_argument("--riscrivi-prodotto", action="store_true")
     opzioni = argomenti.parse_args(argv)
-    if not opzioni.riscrivi_stato and opzioni.binary is None:
+    if opzioni.binary is None:
         # Anche il confronto deve usare le tabelle appena compilate.
         import os
         environment = dict(os.environ)
@@ -738,8 +632,6 @@ def main(argv: list[str] | None = None) -> int:
         for error in errors:
             print(error, file=sys.stderr)
         return int(bool(errors))
-    if opzioni.riscrivi_stato:
-        return riscrivi_stato()
 
     try:
         from .doc_runtime import verify, run
@@ -763,8 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"docset verificato: {len(CANONICI)} documenti canonici, "
         f"{len(OPERATIVI)} file operativi, nessun altro Markdown nel perimetro "
-        "(tracciati piu' untracked non ignorati); blocco di stato coerente con "
-        "la fonte strutturata."
+        "(tracciati piu' untracked non ignorati). "
     )
     return 0
 

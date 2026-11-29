@@ -22,6 +22,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Il piano comune comprende CI e prove periodiche; nessun contratto di release separato.
 try:
     from .piano_gate import STATIC, gruppi_invocati, gate_invocati, piano, selezioni_invocate
 except ImportError:

@@ -1,7 +1,6 @@
 {
   "schema_version": 1,
-  "descrizione": "Stato corrente in forma strutturata. docs/RELEASE.md riporta questi numeri e il gate check_docset verifica che coincidano: due verita' manuali divergono, e divergono in silenzio.",
-  "release_authorized": true,
+  "descrizione": "Riepilogo storico di misure e campagne; non autorizza la release, governata da release.yml.",
   "revisioni": {
     "baseline_documentale": {
       "sha": "2fe9b54",
@@ -110,65 +109,6 @@
         "s11": "wkb_shape ispeziona i figli delle collection, con i budget del bordo",
         "s12": "parsing bounded di WKT e GeoJSON durante il parse, misura di profondita' sui due target, capability hostile_input_hardened verificata dal codice"
       }
-    },
-    "candidate_release": {
-      "versione_manifesto": "10.0.0",
-      "versione_workspace": "10.0.0",
-      "tag_previsto": "v10.0.0",
-      "tag_creato": true,
-      "tag_sulla_candidate": true,
-      "release_action_allowed": false,
-      "release_blocking": false,
-      "stato": "pubblicata",
-      "nota": "Pubblicata il 2026-11-21T16:06:05Z dalla bozza 453533887 immutata (solo PATCH draft=false): https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v10.0.0, tag annotato v10.0.0 sulla candidate e4c9762f. Verifica dopo la pubblicazione: 24/24 asset identici alla bozza verificata. Gate --release verde (36 invarianti, nessun blocco), concluso dopo la pubblicazione: deviazione dichiarata in checkpoint-e4c9762.json. release_authorized resta decisione storica; release_action_allowed consumato.",
-      "revisione_candidate": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f",
-      "assurance_entro_l_allowlist": true,
-      "artefatti": [
-        {
-          "nome": "plenora-io-10.0.0-linux-x86_64-base.tar.gz",
-          "sha256": "8dae3a3a9b27840b8d0160456eb2274babed5cffbbed7e95fc67d1a4201d95c8",
-          "dimensione": 9691053,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora-io-10.0.0-linux-x86_64-filegdb.tar.gz",
-          "sha256": "7da7b35e24556e38fa0f883f4ce7c275a0c9e2c8287051b9f34db8431749eeef",
-          "dimensione": 65615331,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora-io-10.0.0-src.tar.gz",
-          "sha256": "69acfad8be9c931d34a4164a25fa4e70140d18c5b9658d27c445159d65a720c7",
-          "dimensione": 21557031,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora-io-10.0.0-windows-x86_64-base.zip",
-          "sha256": "f58ab4b82b5ea61c8c20a62871922af6968224433e8069f034307b01d2f752c8",
-          "dimensione": 10895862,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora-io-10.0.0-windows-x86_64-filegdb.zip",
-          "sha256": "9967f279b1c336f975160fc7184e3b01baeee2f931e7bdb6866355bfd3cb110f",
-          "dimensione": 51367082,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora_io-10.0.0-py3-none-any.whl",
-          "sha256": "e28f0566f4dad84fb776354478bf47133eb27478db8ea2ebbcfb32a91a136eda",
-          "dimensione": 119169,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        },
-        {
-          "nome": "plenora_io-10.0.0.tar.gz",
-          "sha256": "949ea634ad9ba0eac5999d020619825e24e00e0358b7e7cd48d13079ea5299a1",
-          "dimensione": 231796,
-          "revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f"
-        }
-      ],
-      "tag_revisione": "e4c9762f77d36486fc1f1acb8f5fb9ccfc7c882f",
-      "commit_di_assurance": "8d1391c66f3246c79cd6bce472a2db1d7015d4cd"
     }
   },
   "docset": {
@@ -180,26 +120,10 @@
         "sha256": "bbf728e00e764f21abf1e7b7208e40db797c6da16d11d9a59c216026f56c6e54"
       },
       {
-        "percorso": "assurance/evidence/autorizzazione-9.0.0.json",
-        "sha256": "2c315775985240df44652a5ecf52c87a2c4b2076f2374c270233987bf5079940"
-      },
-      {
-        "percorso": "assurance/evidence/ritiro-candidate-1000.json",
-        "sha256": "01685ae698403dc69d99e063dce3230dba96a7d0f1da0bbd0361231f3f1a838c"
-      },
-      {
         "percorso": "assurance/evidence/checkpoint-edb482d.json",
         "sha256": "000926b9a688a244ef36bb24ac66ff660a7ebcc594dcfe7fd1f90adae011a53c"
-      },
-      {
-        "percorso": "assurance/evidence/autorizzazione-10.0.0.json",
-        "sha256": "2b2c80970a253ffc998f8c1b6b50914a50332b0a00a633ac44330b987f8f2228"
       }
     ]
-  },
-  "blocchi": {
-    "fonte": "assurance/registries/release-contract-current.json",
-    "nota": "l'elenco e il conteggio dei blocchi non sono ripetuti qui. Sono i `release_blocking` del registro, che e' dove un blocco nasce e muore; il blocco generato di docs/RELEASE.md li prende da li'. Una copia va tenuta allineata da qualcuno, e il modo in cui smette di esserlo non si vede: qui non c'e' copia da allineare."
   },
   "prove_9_0_0": {
     "policy": "io-9-replay-v1",

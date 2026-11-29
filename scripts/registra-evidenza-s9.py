@@ -289,7 +289,7 @@ def manifesto_dei_log(corsa: pathlib.Path) -> dict:
 
     La forma -- una mappa da percorso relativo a sha256, e l'impronta come
     `percorso NUL sha256 LF` in ordine di percorso -- e' quella che
-    `check_release_contract.digest_del_manifest` ricalcola. Non e' una scelta
+    il registrar calcola in modo riproducibile. Non e' una scelta
     di questo strumento: e' la sola forma che il gate sa rifare, e un digest che
     nessuno puo' ricalcolare e' una stringa, non un'impronta.
     """

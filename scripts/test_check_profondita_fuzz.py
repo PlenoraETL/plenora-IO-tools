@@ -826,32 +826,6 @@ class SondeQualificaDellaProfondita(unittest.TestCase):
                 )
                 self.assertEqual(motivi, [], motivi)
 
-    def test_la_condizione_di_rilascio_e_fra_quelle_obbligatorie(self) -> None:
-        # Senza, la via piu' breve al verde sarebbe togliere la condizione dal
-        # registro e lasciare il rinvio a durare per sempre.
-
-        from scripts import check_release_contract as contratto
-
-        self.assertIn(
-            "profondita-fuzz-rimisurata", contratto.CONDIZIONI_OBBLIGATORIE
-        )
-        registro = strict_json.loads(
-            (
-                gate.ROOT
-                / "assurance"
-                / "registries"
-                / "release-contract-current.json"
-            ).read_text(encoding="utf-8")
-        )
-        voce = next(
-            c
-            for c in registro["autorizzazione_di_release"]["condizioni"]
-            if c["id"] == "profondita-fuzz-rimisurata"
-        )
-        self.assertEqual(
-            voce["verifica"]["comando"],
-            ["python3", "scripts/check_profondita_fuzz.py", "--qualifica"],
-        )
 
     def test_senza_bersaglio_li_prende_tutti_in_entrambe_le_modalita(self) -> None:
         """Omettere il bersaglio vuol dire **tutti**, con o senza `--qualifica`.
@@ -899,10 +873,6 @@ class SondeDelRinvioSuUnRegistroCostruito(unittest.TestCase):
     proprieta' resta provata in entrambi i regimi, e la chiusura di una
     dichiarazione non porta via con se' la prova di cio' che la governa.
 
-    Il legame con i comandi veri non si perde: resta in
-    `SondeRinvioControQualificazione` di `test_check_release_contract`, che li
-    esegue sull'albero vero e pretende l'uno o l'altro regime secondo quello che
-    i registri dichiarano **oggi**.
     """
 
     BERSAGLIO = "wkt_parse"

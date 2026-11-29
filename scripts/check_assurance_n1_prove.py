@@ -79,7 +79,7 @@ def comando_test(
 ) -> list[str]:
     """Il comando del harness, in un solo posto.
 
-    Lo condivide `check_release_contract.py`: due costruttori del comando
+    Un solo costruttore evita duplicazioni: due costruttori del comando
     divergerebbero, e divergerebbero in silenzio — uno misurerebbe un
     bersaglio e l'altro ne dichiarerebbe un altro.
     """

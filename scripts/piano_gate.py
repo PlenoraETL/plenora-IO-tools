@@ -27,7 +27,7 @@ STATIC = [
     ["code_size.py"], ["check_unsafe_forbid.py"],
     ["check_dependency_pins.py"], ["check_toolchain_pins.py"],
     ["check_coverage_exclusions.py"], ["check_prevalidazione_decoder.py"],
-    ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
+    ["check_sonde_deterministiche.py"], ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
     ["check_assurance_fallbacks.py"], ["check_no_legacy_budget.py"],
     ["check_assurance_n1.py", "--integrita"],
     ["check_errori_redatti.py"], ["check_wkb_limits_defaults.py"],
@@ -47,7 +47,6 @@ STATIC = [
 
 EXTRA = [
     ('rust/Self-test che richiedono binari e GDAL', ['PY', 'scripts/check_prove_fonte_unica.py', '--native-tests'], None, 'Ambiente Linux/CI richiesto'),
-    ('guardia/scripts/check_release_contract.py', ['PY', 'scripts/check_release_contract.py'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/shp_reader', ['PY', 'scripts/check_profondita_fuzz.py', 'shp_reader'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/filegdb_reader', ['PY', 'scripts/check_profondita_fuzz.py', 'filegdb_reader'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/wkt_parse', ['PY', 'scripts/check_profondita_fuzz.py', 'wkt_parse'], None, 'Clone LF / runtime Linux'),
@@ -150,7 +149,6 @@ def piano(rigenera=False):
     if rigenera:
         for script, args in [
             ('check_gdal_fork.py', ['--aggiorna']),
-            ('check_docset.py', ['--riscrivi-stato']),
             ('check_docset.py', ['--riscrivi-prodotto']),
         ]:
             add('rigenera/' + script, [py, 'scripts/' + script, *args])

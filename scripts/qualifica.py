@@ -27,6 +27,7 @@ def impronta():
     return digest.hexdigest()
 
 
+# Il piano comune comprende CI e prove periodiche; nessun contratto di release separato.
 try:
     from .piano_gate import piano, GRUPPI
 except ImportError:
