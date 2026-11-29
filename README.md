@@ -1,354 +1,309 @@
-# plenora-IO-tools
+# IO — leggere e scrivere file
 
-<!-- generato da codice/versione: inizio -->
-
-Versione del prodotto: **11.0.0**.
-
-| Artefatto Python | Nome |
-| --- | --- |
-| wheel | plenora_io-11.0.0-py3-none-any.whl |
-| sdist | plenora_io-11.0.0.tar.gz |
-
-<!-- generato da codice/versione: fine -->
-
-Le modifiche per versione sono nelle [note di rilascio](docs/RELEASE.md).
-
-Libreria e CLI per leggere e scrivere dati geospaziali in dieci formati,
-attraverso un modello semantico unico basato su Arrow.
-
-Ogni formato è un driver dietro la stessa interfaccia. Chi legge non deve sapere
-se dietro c'è un CSV o un GeoPackage: ottiene `RecordBatch` Arrow, un contratto
-di layer che dichiara schema, geometria e CRS, e un report di ciò che il formato
-non ha saputo rappresentare.
-
-```
-release_authorized: false
-```
-
-Il componente **non è autorizzato al rilascio**. Le condizioni ancora aperte, e
-che cosa serve per chiuderle, sono in [docs/RELEASE.md](docs/RELEASE.md).
+IO è una libreria di I/O generale, usabile da qualsiasi strumento che legge e scrive file, geometrici e non.\
+La versione descritta qui è **11.0.0**.\
+Offre una CLI, un SDK Python e un'API Rust pubblica.\
+Legge tabelle, attributi e geometrie attraverso dieci driver di formato.\
+Usa Arrow come modello comune per trasferire i dati tra lettura e scrittura.\
+Ispeziona formato, layer, colonne e sistema di riferimento prima della lettura.\
+Propone interpretazioni quando mancano informazioni, senza applicarle automaticamente.\
+Converte tra i formati supportati e dichiara le perdite di rappresentazione.\
+Gestisce anche dati senza geometria; il supporto concreto dipende dal driver e dalla direzione.\
+Restituisce risultati ed errori strutturati, utilizzabili anche in automazioni.
 
 ## Formati
 
-<!-- generato da codice/formati: inizio -->
+La tabella descrive il supporto di IO, non tutte le possibilità delle specifiche dei formati.
+«Senza geometria» significa un layer tabellare senza colonna geometrica, non una singola geometria nulla.
 
-| Id | Estensioni | Direzione | Feature | Lettura nativa | Lettura effettiva | Pruning spaziale / predicati | Fedeltà | Tipi scrivibili |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| csv | ["csv"] | bidirectional | assente | streaming_sequential | streaming_sequential | none / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","temporal"] |
-| dxf | ["dxf"] | bidirectional | assente | materialized | streaming_sequential | none / none | approximating | ["boolean","signed_integer","unsigned_integer","floating","utf8","binary","temporal","decimal","nested","other"] |
-| filegdb | ["gdb"] | bidirectional | gdal-backend | streaming_sequential | materializing | none / none | conditional | ["signed_integer","floating","utf8"] |
-| geojson | ["geojson","json"] | bidirectional | assente | streaming_sequential | streaming_sequential | none / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","temporal"] |
-| geoparquet | ["parquet"] | bidirectional | assente | streaming_random | streaming_columnar | bounding_box_statistics / numeric_min_max_statistics | lossless | ["boolean","signed_integer","unsigned_integer","floating","utf8","binary","temporal","decimal","nested","other"] |
-| gpkg | ["gpkg"] | bidirectional | assente | streaming_random | streaming_sequential | optional_rtree_index / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","binary"] |
-| ipc | ["arrow","arrows"] | bidirectional | assente | streaming_random | streaming_sequential | none / none | lossless | ["boolean","signed_integer","unsigned_integer","floating","utf8","binary","temporal","decimal","nested","other"] |
-| kml | ["kml","kmz"] | bidirectional | assente | materialized | streaming_sequential | none / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","temporal"] |
-| shp | ["shp","shp.d"] | bidirectional | assente | streaming_sequential | streaming_sequential | none / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","temporal"] |
-| xls | ["xlsx"] | bidirectional | assente | materialized | streaming_sequential | none / none | conditional | ["boolean","signed_integer","unsigned_integer","floating","utf8","temporal"] |
+| Formato / id CLI | Lettura | Scrittura | Con geometria | Senza geometria | Varianti e limiti principali |
+| --- | --- | --- | --- | --- | --- |
+| CSV / `csv` | Sì | Sì | WKT o colonne X/Y esplicite | Sì, lettura e scrittura | `.csv`; separatore configurabile; tipi e metadati dipendono dalla rappresentazione testuale |
+| Excel / `xls` | Sì | Sì | WKT o X/Y espliciti | Sì, lettura e scrittura | `.xlsx`; l'id `xls` non promette supporto del vecchio `.xls` |
+| Arrow IPC / `ipc` | Sì | Sì | Sì, metadati Arrow | Sì, lettura e scrittura | `.arrow` file e `.arrows` stream; scrittura stream con `serialization=stream` |
+| GeoParquet / `geoparquet` | Sì | Sì | Sì | Parquet tabellare ordinario non supportato | `.parquet`, GeoParquet 1.0/1.1; singolo file, non directory; la scrittura richiede geometria |
+| GeoJSON / `geojson` | Sì | Sì | Sì | Non come layer tabellare; geometrie nulle ammesse | `.geojson`, `.json`; coordinate geografiche; vincoli sui tipi delle proprietà |
+| GeoPackage / `gpkg` | Sì | Sì | Sì | Tabelle `attributes` non leggibili; scrittura richiede geometria | `.gpkg`; `inspect` può elencare oggetti non leggibili; selezionare un layer |
+| Shapefile / `shp` | Sì | Sì | Sì | Scrittura richiede geometria | `.shp` con companion `.shx`, `.dbf`, `.prj`, `.cpg`; bundle `.shp.d`; limiti DBF su nomi e tipi |
+| KML / `kml` | KML e KMZ | KML | Sì | Scrittura richiede geometria | `.kml`, `.kmz` in ingresso; non crea archivi KMZ; proprietà e geometrie possono perdere informazioni |
+| DXF / `dxf` | Sì | Sì | Sì | Scrittura richiede geometria | `.dxf`; entità CAD, geometrie approssimate e attributi non conservati integralmente |
+| FileGDB / `filegdb` | Con GDAL | Con GDAL | Sì | Tabelle leggibili; scrittura richiede geometria | Directory `.gdb`; profilo `filegdb` / feature `gdal-backend`; precisione e tipi vincolati dal formato |
 
-<!-- generato da codice/formati: fine -->
+`catalog` descrive le capacità e le opzioni del binario effettivamente in uso.
+Una build senza GDAL risponde `UNSUPPORTED` alle operazioni FileGDB.
+Un esito riuscito non implica assenza di perdite: leggere `fidelity`, `loss` e,
+nelle conversioni, `read_loss` e `write_loss`.
 
-Senza la feature `gdal-backend` il driver FileGDB resta uno stub tipizzato: le
-sue chiamate falliscono con una capability mancante, non con un errore di
-ambiente.
+## Installazione
 
-## Uso come libreria
+**CLI.** Scaricare dalla [release GitHub 11.0.0](https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v11.0.0)
+l'archivio della propria piattaforma (Windows o Linux x86-64), nel profilo `base`
+o `filegdb`. Estrarre l'intero archivio, mantenendo insieme eseguibile e risorse;
+aggiungere la directory del binario al `PATH`. Il comando si chiama `plenora-io`
+(`plenora-io.exe` su Windows). La disponibilità del sorgente pubblico non sostituisce
+i termini della [licenza](LICENSE).
 
-Il consumatore esterno risolve le dipendenze senza copiare il `Cargo.lock`
-del workspace. Il gate della superficie Rust verifica questa costruzione
-dall'archivio sorgente.
+**Python.** Usare Python 3.14 e la wheel della stessa release:
+
+```powershell
+python -m pip install ./plenora_io-11.0.0-py3-none-any.whl
+```
+
+La wheel pura richiede la CLI. `Client(binary=...)` ne sceglie il percorso;
+in alternativa usare `PLENORA_IO_BIN` o il `PATH`. Una wheel nativa compatibile
+include il motore e consente `Client()` senza CLI separata. `client.backend`
+distingue `process` e `native`. Gli esempi sotto usano la wheel pura e il binario locale.
+
+**Rust.** I crate si usano dal workspace sorgente, con dipendenza `path`;
+non sono pubblicati su crates.io. Conservare l'intero checkout, compreso `vendor/`.
+Serve la toolchain indicata in [rust-toolchain.toml](rust-toolchain.toml).
+Per l'esempio completo qui sotto creare `target/readme-rust/Cargo.toml` con:
+
+```toml
+[package]
+name = "io-esempi-documentazione"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+plenora-io-tools = { path = "../../crates/plenora-io-tools" }
+
+```
+
+Il percorso è relativo a quel manifest: adattarlo se il progetto consumatore è altrove.
+`plenora_io_tools::operazioni` espone `catalog`, `inspect`, `layers`, `read`,
+`write`, `convert`, `capabilities` e `elenca_archivio`.
+
+## Tre esempi CLI
+
+Comandi PowerShell, eseguiti dalla radice del checkout. La build richiesta è:
+
+```powershell
+cargo build --release -p plenora-io-tools
+```
+
+Preparare una directory nuova e le due fixture (UTF-8 senza BOM):
+
+```powershell
+$io = (Resolve-Path target/release/plenora-io.exe).Path
+$work = Join-Path (Resolve-Path target).Path ("io-cli-" + [guid]::NewGuid())
+New-Item -ItemType Directory $work | Out-Null
+Push-Location $work
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $work 'tabella.csv'), "nome,valore`nAlfa,10`nBeta,20`n", $utf8)
+[IO.File]::WriteAllText((Join-Path $work 'punto.geojson'), '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"nome":"Roma"},"geometry":{"type":"Point","coordinates":[12.5,41.9]}}]}', $utf8)
+& $io --version
+& $io catalog
+```
+
+Esito: exit 0, versione `11.0.0`, catalogo di dieci driver. Su Linux usare il
+binario `target/release/plenora-io`; argomenti e JSON delle operazioni sono identici.
+
+### 1. Leggere un CSV senza geometria e tentare la scrittura Parquet
+
+```powershell
+& $io read tabella.csv --output tabella.arrow
+& $io write tabella.arrow tabella.parquet --to geoparquet
+```
+
+La lettura riesce: exit 0, `rows_read: 2`, `truncated: false`, geometria `null`,
+consegna Arrow IPC. **La scrittura Parquet senza geometria non è disponibile
+in questa versione**: exit 3, `category: unsupported`, `code: UNSUPPORTED`,
+`phase: write`, `details.capability_reason: geometry_not_supported`.
+`tabella.parquet` non viene pubblicato; `tabella.arrow` resta utilizzabile.
+Per scrivere GeoParquet con geometria vedere [gli esempi per formato](docs/ESEMPI.md).
+
+`read` senza `--output` legge e conta le righe: il JSON è un resoconto, non un dump
+delle celle. `write` prende un dataset Arrow IPC; `convert` prende direttamente
+il formato sorgente. Le destinazioni devono essere assenti.
+
+### 2. Ispezionare uno Shapefile senza .prj
+
+La fixture viene creata dal GeoJSON e privata solo del proprio `.prj`:
+
+```powershell
+& $io convert punto.geojson senza-prj.shp --from geojson --to shp --out-opt publish_mode=loose_shapefile_set
+Remove-Item -LiteralPath (Join-Path $work 'senza-prj.prj')
+$ispezione = (& $io inspect senza-prj.shp | ConvertFrom-Json)
+$ispezione.result.layers[0].status
+$ispezione.result.layers[0].proposals.crs
+& $io read senza-prj.shp --assume-crs EPSG:4326
+```
+
+Creazione e ispezione: exit 0. L'ispezione descrive il layer anche se non è ancora
+leggibile: `status.readable: false`, errore del layer `CRS_REQUIRED`.
+La proposta è `{"id":"EPSG:4326","reason":"geographic_extent"}`.
+Le coordinate rientrano in un'estensione geografica: è un indizio, non una prova
+del CRS. Qui conosciamo la fixture e lo assumiamo esplicitamente; la lettura
+successiva riesce con una riga. `--assume-crs` assegna un'interpretazione,
+non riproietta le coordinate. Per altri dati verificare il CRS con chi li fornisce.
+
+`publish_mode=loose_shapefile_set` accetta la pubblicazione di più file separati;
+per pubblicare il set come directory in una sola operazione usare `.shp.d`.
+
+### 3. Convertire GeoJSON in GeoPackage
+
+```powershell
+& $io convert punto.geojson punto.gpkg --from geojson --to gpkg
+& $io read punto.gpkg
+Pop-Location
+```
+
+Entrambi exit 0: `publish_outcome: published`, una riga scritta e riletta.
+La conversione riporta fedeltà `approximating`: consultare le ragioni e i report
+di perdita prima di considerare equivalenti tutte le informazioni dei due file.
+
+## Gli stessi esempi in Python
+
+Programma completo, indipendente dalle fixture CLI. Con Python 3.14 e SDK installato,
+salvarlo in `target/readme-python-example.py` ed eseguirlo dalla radice del repository.
+Su Linux adattare il nome dell'eseguibile togliendo `.exe`.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from plenora_io import Client, PlenoraError
+
+# Eseguire dalla radice del repository dopo la build release.
+client = Client(binary=Path('target/release/plenora-io.exe').resolve())
+with TemporaryDirectory(prefix='io-esempi-', dir='target') as tmp:
+    d = Path(tmp)
+    csv = d / 'tabella.csv'
+    csv.write_text('nome,valore\nAlfa,10\nBeta,20\n', encoding='utf-8')
+    geojson = d / 'punto.geojson'
+    geojson.write_text(
+        '{"type":"FeatureCollection","features":[{"type":"Feature",'
+        '"properties":{"nome":"Roma"},"geometry":{"type":"Point",'
+        '"coordinates":[12.5,41.9]}}]}', encoding='utf-8')
+
+    # 1. CSV senza geometria: lettura riuscita, Parquet non supportato.
+    letto = client.read(csv, d / 'tabella.arrow')
+    print('CSV:', letto.rows_read)
+    try:
+        client.write(d / 'tabella.arrow', d / 'tabella.parquet', format='geoparquet')
+    except PlenoraError as e:
+        print(e.code, e.category, e.phase, e.remote_effect, dict(e.retry))
+
+    # 2. Preparare uno Shapefile senza .prj e leggere la proposta.
+    shp = d / 'senza-prj.shp'
+    client.convert(geojson, shp, source_format='geojson', target_format='shp',
+                   write_options={'publish_mode': 'loose_shapefile_set'})
+    shp.with_suffix('.prj').unlink()
+    layer = client.inspect(shp).layers[0]
+    print('Leggibile:', layer.status['readable'])
+    for proposta in layer.proposals.crs:
+        print(proposta.id, proposta.reason)
+    print('Stima:', layer.row_estimate.rows, layer.row_estimate.source)
+    # Qui conosciamo le coordinate della fixture: assumiamo il CRS esplicitamente.
+    print('SHP:', client.validate(shp, assume_crs='EPSG:4326').rows_read)
+
+    # 3. GeoJSON -> GeoPackage.
+    risultato = client.convert(geojson, d / 'punto.gpkg',
+                               source_format='geojson', target_format='gpkg')
+    print('GPKG pubblicato:', risultato.published)
+    print('GPKG:', client.validate(d / 'punto.gpkg').rows_read)
+
+```
+
+Esito verificato: `CSV: 2`; `UNSUPPORTED unsupported write none {'kind': 'never'}`;
+`Leggibile: False`; `EPSG:4326 geographic_extent`; `Stima: 1 exact`;
+`SHP: 1`; `GPKG pubblicato: True`; `GPKG: 1`.
+I [modelli e le altre modalità dell'SDK](sdk/python/README.md) consentono di leggere
+queste informazioni senza analizzare il testo dei messaggi.
+
+## Gli stessi esempi in Rust
+
+Con il manifest precedente, salvare il programma in `target/readme-rust/src/main.rs`.
+Eseguirlo dalla radice del checkout con:
+
+```powershell
+cargo run --offline --release --manifest-path target/readme-rust/Cargo.toml --target-dir target
+```
+
+`--offline` usa la cache Cargo già disponibile dopo la build; se mancano dipendenze
+del consumatore, consentirne il download togliendo quel flag.
 
 ```rust
-use plenora_io_core::driver::{FormatDriver, ReadOptions, Source};
-use plenora_io_core::request::{BatchTarget, ProjectionMode, ReadRequest, ReadScope};
-use plenora_io_model::budget::{PipelineBudget, PipelineLimits};
-use plenora_io_model::contract::LayerId;
+use plenora_io_tools::operazioni::{self as io, Richiesta};
+use std::{error::Error, fs, path::Path};
 
-let bundle = PipelineBudget::builder().limits(PipelineLimits::default()).build()?;
-let opzioni = ReadOptions::from_read_parts(bundle.into_read_parts());
+fn main() -> Result<(), Box<dyn Error>> {
+    // Directory nuova a ogni esecuzione; tutti i file restano sotto target/.
+    let d = Path::new("target").join(format!("io-rust-{}", std::process::id()));
+    fs::create_dir(&d)?;
+    fs::write(d.join("tabella.csv"), "nome,valore\nAlfa,10\nBeta,20\n")?;
+    fs::write(d.join("punto.geojson"), r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"nome":"Roma"},"geometry":{"type":"Point","coordinates":[12.5,41.9]}}]}"#)?;
 
-let dataset = driver_geojson::GeoJsonDriver.open(Source::Path(percorso), opzioni)?;
-let contratto = &dataset.layers()[0];
+    // Le operazioni rendono Result<Value, Value>: Err contiene la busta JSON.
+    let esegui = |esito: io::Esito| -> Result<_, Box<dyn Error>> {
+        esito.map_err(|busta| std::io::Error::other(busta.to_string()).into())
+    };
 
-let mut reader = dataset.open_layer_reader(&ReadRequest {
-    layer: LayerId(0),
-    projected_fields: None,
-    projection_mode: ProjectionMode::BestEffort,
-    pruning_predicate: None,
-    spatial_pruning_hint: None,
-    scope: ReadScope::Complete,
-    batch_target: BatchTarget::default(),
-    cancellation: Default::default(),
-})?;
+    // 1. CSV senza geometria: lettura riuscita, Parquet non supportato.
+    let letto = esegui(io::read(Richiesta::sulla_sorgente(d.join("tabella.csv"))
+        .con_destinazione(d.join("tabella.arrow"))))?;
+    println!("CSV: {}", letto["rows_read"]);
+    match io::write(Richiesta::sulla_sorgente(d.join("tabella.arrow"))
+        .con_destinazione(d.join("tabella.parquet"))
+        .con_formato_destinazione("geoparquet")) {
+        Ok(valore) => println!("{valore}"),
+        Err(busta) => println!("{}", busta["error"]),
+    }
 
-while let Some(batch) = reader.next_batch()? {
-    // RecordBatch Arrow, con la geometria nella colonna dichiarata dal contratto
+    // 2. Shapefile senza .prj: inspect riesce anche con layer non leggibile.
+    esegui(io::convert(Richiesta::sulla_sorgente(d.join("punto.geojson"))
+        .con_destinazione(d.join("senza-prj.shp"))
+        .con_formato_sorgente("geojson").con_formato_destinazione("shp")
+        .con_opzione_di_scrittura("publish_mode", "loose_shapefile_set")))?;
+    fs::remove_file(d.join("senza-prj.prj"))?;
+    let info = esegui(io::inspect(Richiesta::sulla_sorgente(d.join("senza-prj.shp"))))?;
+    println!("Leggibile: {}", info["layers"][0]["status"]["readable"]);
+    println!("Proposte: {}", info["layers"][0]["proposals"]["crs"]);
+    let letto = esegui(io::read(Richiesta::sulla_sorgente(d.join("senza-prj.shp"))
+        .con_crs_assunto("EPSG:4326")))?;
+    println!("SHP: {}", letto["rows_read"]);
+
+    // 3. GeoJSON -> GeoPackage.
+    let scritto = esegui(io::convert(Richiesta::sulla_sorgente(d.join("punto.geojson"))
+        .con_destinazione(d.join("punto.gpkg"))
+        .con_formato_sorgente("geojson").con_formato_destinazione("gpkg")))?;
+    println!("GPKG: {}", scritto["publish_outcome"]);
+    let letto = esegui(io::read(Richiesta::sulla_sorgente(d.join("punto.gpkg"))))?;
+    println!("GPKG righe: {}", letto["rows_read"]);
+    Ok(())
 }
+
 ```
 
-L'API Rust è **interna e instabile**: non porta garanzia semver e i crate non
-sono pubblicati. La superficie con garanzia di compatibilità è il JSON della
-CLI.
+Esito verificato: due righe CSV; busta `UNSUPPORTED` in scrittura Parquet;
+layer Shapefile non leggibile con proposta `EPSG:4326`; una riga dopo l'assunzione;
+GeoPackage `published`, una riga riletta. `Ok` contiene il risultato dell'operazione;
+`Err` contiene la busta d'errore, senza codice d'uscita di processo.
 
-## Uso come binding runtime
+## Come leggere un errore
 
-`plenora_io_tools::runtime` è la superficie Runtime Binding 1.0 delle sei
-operazioni (`plenora.io-tools#io.*@1`, discovery
-`plenora.io-tools#capabilities@1`). L'applicazione che ospita il binding —
-runtime-tools o un'altra — consegna un'`Invocazione` serializzata e riceve un
-`Risultato` con la correlazione dell'invocazione:
+La CLI emette su **stdout** una busta JSON `plenora-error-v1` con `status: error`
+e un exit code diverso da zero. Leggere i quattro assi di `error`:
 
-```rust
-use plenora_io_tools::runtime::{BindingRuntime, CancellationToken};
+| Asse | Domanda a cui risponde | Esempio |
+| --- | --- | --- |
+| `category` | Che classe di problema è? | `unsupported`, `crs`, `invalid_configuration` |
+| `phase` | In quale fase è avvenuto? | `validate`, `read`, `write`, `commit` |
+| `remote_effect` | Che effetto può essere già avvenuto sulla destinazione? | `none`, `committed`, `unknown` |
+| `retry.kind` | È consentito ritentare? | `never` |
 
-let risultato = BindingRuntime::new(&risolutore)
-    .invoca_json(&messaggio, CancellationToken::new());
-```
+`code` identifica il caso specifico (`CRS_REQUIRED`, `UNSUPPORTED`, `CLI_USAGE`);
+`message` serve alla persona. Automatizzare sui campi strutturati, non sul messaggio.
+`remote_effect` vale anche per file locali: se è `unknown`, verificare la destinazione
+prima di ripetere una scrittura. In Python la radice delle eccezioni è `PlenoraError`;
+in Rust la busta è il valore `Err`. Un `inspect` riuscito può contenere errori nei
+singoli `layers[].status`: controllare anche quelli.
 
-- i payload sono quelli degli schemi `*-input-v1`, letti a campi chiusi;
-  `source` e `destination` sono **riferimenti opachi** (`artifact://…`), che
-  l'applicazione risolve in percorsi locali con un `RisolutoreArtefatti`: un
-  percorso locale nel payload è rifiutato prima di raggiungerla, e il file
-  materializzato deve portare il nome dell'ultimo segmento del riferimento
-  (diversi formati ne derivano il nome del layer, che esce nei risultati);
-- `io.read` consegna il flusso Arrow IPC (`application/vnd.apache.arrow.stream`)
-  **nel risultato**, con il documento `plenora-io-read-result-v2` accanto
-  (`delivered` a `null`: nessuna destinazione è stata chiesta, e la
-  serializzazione la dice il content type del risultato), e su questa
-  superficie non scrive file del chiamante;
-- `io.write` con un artefatto Arrow stream restituisce
-  `input.content_type: application/vnd.apache.arrow.stream`: il risultato
-  non valida contro `plenora-io-write-result-v2`, che ammette solo il
-  contenitore. La deviazione runtime è dichiarata nel manifesto di adozione
-  e nel registro dei limiti di `docs/PRODUCT.md`; rientra con `io.write@2`;
-- la discovery passa dalla stessa ammissione delle operazioni: selettore
-  `capabilities`, versione `1`, contratto d'ingresso
-  `plenora-io-catalog-query-v1`, payload `{}`; rende il documento
-  `plenora-capabilities-v2` della superficie runtime;
-- `plenora.execution.deadline` (ogni grafia RFC 3339 di UTC, frazioni di
-  qualunque lunghezza e `23:59:60` compresi, ricondotti per eccesso al
-  nanosecondo; uno scostamento diverso da zero o `-00:00` è rifiutato)
-  si misura dall'ammissione -- il tempo del risolutore la consuma -- e scade
-  come `timeout`, già passata o durante l'esecuzione; insieme a `deadline_ms`
-  nel payload è rifiutata. L'orologio si inietta con `con_orologio`. La chiave
-  d'idempotenza è rifiutata, perché nessuna operazione la ammette;
-- il risultato ha sempre un `plenora.message.id` nuovo, con la richiesta come
-  causa; i selettori della richiesta vi si riflettono solo se canonici;
-- un errore è un risultato `application/vnd.plenora.error+json` con i quattro
-  assi di `plenora-error-v1`, mai un panico.
+## Approfondimenti
 
-I vettori `io-read-*` del repository dei contratti girano in
-`crates/plenora-io-tools/tests/runtime_vettori.rs`; dove differiscono dal
-prodotto, la differenza è dichiarata nel manifesto di adozione.
-
-## Uso come CLI
-
-Gli esempi seguenti usano `esempio.geojson`, una FeatureCollection con un
-Point `[1, 2]` e proprietà `nome="esempio"`. Eseguirli in una directory vuota;
-le destinazioni devono essere assenti. Il controllo docset prepara questa fixture.
-
-```sh
-# esito: {"exit":0,"status":"ok"}
-plenora-io catalog
-# esito: {"exit":0,"status":"ok"}
-plenora-io capabilities
-# esito: {"exit":0,"status":"ok","result.format.id":"geojson"}
-plenora-io inspect esempio.geojson
-# esito: {"exit":0,"status":"ok","result.format":"geojson"}
-plenora-io layers esempio.geojson
-# esito: {"exit":0,"status":"ok","result.rows_read":1,"result.truncated":false}
-plenora-io read esempio.geojson
-# esito: {"exit":0,"status":"ok","result.rows_read":1,"result.truncated":true}
-plenora-io read esempio.geojson --limit 1
-# esito: {"exit":0,"status":"ok","result.rows_read":1}
-plenora-io read esempio.geojson --output esempio.arrow
-# esito: {"exit":0,"status":"ok"}
-plenora-io write esempio.arrow scritto.geojson --to geojson
-# esito: {"exit":0,"status":"ok"}
-plenora-io convert esempio.geojson convertito.arrow --from geojson --to ipc
-# esito: {"exit":2,"status":"error","error.category":"invalid_configuration"}
-plenora-io read esempio.geojson --limit 0
-```
-
-Ogni comando emette un documento JSON con un contratto versionato. Gli errori
-escono su `stdout` come `plenora-error-v1`, con un codice stabile e un exit
-code dedicato.
-
-**`read` non stampa le righe.** Attraversa la sorgente applicando l'intero
-contratto di lettura e riporta `rows_read`, `batches`, `truncated`, il layer e la
-fedeltà: è una validazione che conta, non un dump. I campi del documento sono
-esattamente quelli fissati da [`release/cli-protocol-v2.json`](release/cli-protocol-v2.json)
-del protocollo corrente.
-
-`read --output` consegna i dati in Arrow IPC; `convert` pubblica nel formato scelto.
-
-### Flag
-
-I flag sono ammessi solo dai comandi pertinenti. `--layer` vale per read,
-convert e write; `--limit` e `--output` solo per read, e non insieme.
-`--from` vale solo per convert; `--to` per convert e write.
-`--durable` e `--out-opt` richiedono una destinazione. Flag ripetuti e
-posizionali in eccesso sono `invalid_configuration/CLI_USAGE`; le opzioni di
-formato possono essere ripetute solo con chiavi distinte.
-`--help` (anche `<comando> --help`), `-h`, `--version` e `-V` sono comandi di
-scoperta; `--version` non e un flag da aggiungere a read o convert.
-
-<!-- generato da codice/comandi: inizio -->
-
-| Comando | Flag ammessi |
-| --- | --- |
-| inspect | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio, --limit |
-| layers | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio |
-| read | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio, --layer, --limit, --output, --durable, --out-opt |
-| write | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio, --to, --layer, --durable, --out-opt |
-| convert | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio, --from, --to, --layer, --durable, --out-opt |
-| archive-list | --archive-entry, --opt, --in-opt, --assume-crs, --source-stdin, --archive-max-entries, --archive-max-bytes, --archive-max-ratio, --format, --deadline-ms, --max-input-bytes, --max-input-entries, --max-output-bytes, --max-rows, --max-columns, --max-vertices, --max-geometry-components, --max-wkb-cell-bytes, --max-wkb-components, --max-wkb-depth, --memory-bytes, --spill-bytes, --output-expansion-ratio, --decompression-ratio |
-| recognize | --format |
-| catalog, capabilities | --format json |
-| --help, -h; <comando> --help | help testuale |
-| --version, -V | busta versione |
-
-<!-- generato da codice/comandi: fine -->
-
-Le quote finiscono tutte in `PipelineLimits` e condividono la stessa disciplina.
-Zero e incoerenze sono `invalid_configuration/CLI_USAGE`.
-`--memory-bytes` deve essere almeno pari a `--max-wkb-cell-bytes` (64 MiB
-per default); per ridurre ulteriormente la memoria ridurre anche quel tetto.
-I default sono quelli del modello.
-
-<!-- generato da codice/quote: inizio -->
-
-| Flag / campo | Default | Unità | Ambito | Fasi |
-| --- | --- | --- | --- | --- |
-| --max-input-bytes | 268435456 | byte | totale sorgente e spool dei decoder | ["read"] |
-| --max-input-entries | 10000 | entry | totale sorgente | ["read"] |
-| --max-rows | 10000000 | righe | totale operazione | ["read","write"] |
-| --max-columns | 4096 | colonne | schema layer e totale del piano di scrittura | ["validate","prepare","read","write"] |
-| --max-geometry-components | 16777216 | componenti | totale operazione | ["read","write"] |
-| --max-output-bytes | 1073741824 | byte | totale operazione | ["read","write","finalize","commit"] |
-| --output-expansion-ratio | 1073741824 | moltiplicatore | uscita / ingresso osservato non vuoto | ["read","write","finalize","commit"] |
-| --max-wkb-cell-bytes | 67108864 | byte | per geometria | ["read","write"] |
-| --max-wkb-components | 100000 | componenti | per geometria | ["read","write"] |
-| --max-wkb-depth | 32 | livelli | per geometria | ["read","write"] |
-| --max-vertices | 50000000 | componenti (coordinate e membri) | per geometria; alias storico che stringe max_wkb_components | ["read","write"] |
-| --memory-bytes | 536870912 | byte | memoria viva pipeline e pool | ["prepare","read","write","finalize"] |
-| --spill-bytes | 4294967296 | byte | spill vivo pipeline e pool | ["read","write","finalize"] |
-| --decompression-ratio | 1000 | moltiplicatore | totale archivio compresso | ["read"] |
-| concurrent_operations | 64 | operazioni | pool condiviso | ["prepare","read","write"] |
-| --deadline-ms | 30000 | ms | operazione; scadenza distinta dalle quote | timeout |
-
-<!-- generato da codice/quote: fine -->
-
-La coerenza della configurazione si verifica prima della lettura:
-
-* `--max-wkb-cell-bytes` non può superare `--memory-bytes`, e la validazione lo
-  rifiuta invece di ridurlo in silenzio;
-* `--max-wkb-depth` non può superare 32, il limite strutturale del contratto.
-
-Il target di batch (8 MiB) non è una soglia minima di memoria: le prenotazioni
-si adattano al budget disponibile. Il superamento effettivo nomina la quota
-(`memory_bytes`, `max_rows`, `max_output_bytes`, ecc.) ed è `resource_limit`
-nella fase in cui avviene: `read`, `write` o `finalize` per la misura dello
-staging prima della pubblicazione. Un rapporto di espansione esplicitamente
-ristretto può ancora rifiutare un piccolo GPKG: il messaggio nomina
-`output_expansion_ratio`, distinto dal tetto assoluto `max_output_bytes`.
-La tabella autoritativa in codice è `plenora_io_model::quota::QUOTAS`, con
-nomi, flag, campi SDK/runtime, default, unità, ambito e fasi. Il pool runtime
-condivide memoria/spill e aggiunge `concurrent_operations` (default 64).
-
-`--deadline-ms` non è una quota come le altre: quando scade l'operazione si
-ferma e l'errore è `timeout` (`DEADLINE_EXCEEDED`, exit code `5`), come vuole
-PUBLIC-SURFACES-1.0 SURF-010, anche quando nello stesso momento una quota
-risulta superata. La scadenza si controlla un'ultima volta subito prima della
-pubblicazione: fra quel controllo e il rename atomico resta una finestra breve
-che nessun controllo chiude, e una scadenza che cade lì trova l'output già
-pubblicato. Per uno Shapefile pubblicato come file sciolti la finestra è
-l'intera sequenza dei rename: superato il controllo, la sequenza si completa,
-per non lasciare un set pubblicato in parte. Fino alla 4.1.0 usciva
-`resource_limit` (`LIMIT_EXCEEDED`, exit code `4`). Un valore a zero è configurazione non valida, `invalid_configuration`.
-
-### Ctrl+C
-
-Il primo `SIGINT` **annulla in modo cooperativo**: la pipeline lo osserva ai
-propri punti di verifica, ritorna un errore `CANCELLED` con exit code `130`, e
-il rientro ordinato fa cadere staging e spool senza pubblicare nulla. Non è
-un'interruzione immediata, e dentro una chiamata nativa che non ritorna — GDAL,
-sul percorso FileGDB — nessuno guarda il token. Il **secondo** `SIGINT` esce
-subito, e ciò che lo staging aveva in corso resta dov'è.
-
-### Ambiente
-
-| | |
-|---|---|
-| `PLENORA_SPILL_DIR` | la directory che ospita l'inode dello spool, per metterlo su un volume capiente o veloce. Il file non ha nome — è scollegato dal filesystem appena aperto — quindi non esistono orfani da spazzare. Se la variabile è impostata ma la directory non è utilizzabile, la creazione **fallisce chiuso**: nessun ripiego su un altro volume |
-
-### Piattaforme
-
-Ciò che la CI misura, e nient'altro.
-
-| | build e test | note |
-|---|---|---|
-| Linux x86-64 | suite completa, fuzz, copertura, tutti i gate | è la piattaforma di riferimento; FileGDB in scrittura richiede GDAL ≥ quella di Ubuntu 24.04 |
-| Windows x86-64 | `cargo test --workspace --all-targets`, FileGDB con GDAL nativo, publish cross-volume | il gestore di Ctrl+C c'è; la sonda che invia il segnale no, perché su Windows si applica a un gruppo di console e non a un PID |
-| macOS | non supportata | nessuna compilazione, prova CI o distribuzione |
-
-Il **recovery** di un publish Shapefile interrotto è in
-[docs/PRODUCT.md § Publish](docs/PRODUCT.md#publish-che-cosa-diventa-visibile-e-quando).
-
-## Documentazione
-
-| | |
-|---|---|
-| [docs/PRODUCT.md](docs/PRODUCT.md) | che cosa offre e che cosa promette: driver, opzioni, contratti pubblici, limiti |
-| [docs/ENGINEERING.md](docs/ENGINEERING.md) | come funziona e come viene verificato: architettura, pipeline, checkpoint, fuzzing |
-| [docs/RELEASE.md](docs/RELEASE.md) | dove siamo e dove andiamo: stato misurato, blocchi aperti, ordine di lavoro |
-| [docs/INSTALL.md](docs/INSTALL.md) | installare e migrare: artefatti, profili, scoperta del binario, protocollo corrente |
-| [docs/PIANO-4.0.0.md](docs/PIANO-4.0.0.md) | dove andiamo dopo la 3.0.0: scostamenti dai contratti pubblici, priorità, decisioni aperte |
-| [docs/PIANO-4.1.0.md](docs/PIANO-4.1.0.md) | maturità del codice a confronto con database-tools, residui, dipendenze e proposte d'interoperabilità |
-| [docs/CENSIMENTO-LIBRERIE-2026-09-15.md](docs/CENSIMENTO-LIBRERIE-2026-09-15.md) | che librerie ci sono e perché: uso effettivo, catena di introduzione, condizioni di rimozione |
-
-Lo stato in forma strutturata è
-[`assurance/current-state.json`](assurance/current-state.json); `docs/RELEASE.md`
-ne riporta i numeri e un gate verifica che coincidano.
-
-## Licenza
-
-Il codice di questo repository -- il binario, i crate del workspace e lo SDK
-Python -- è proprietario: [`LICENSE`](LICENSE), «Copyright (c) Plenora ETL. All
-rights reserved.», la stessa licenza di plenora-database-tools. Nessun diritto
-d'uso, copia, modifica o distribuzione è concesso se non per accordo scritto con
-Plenora ETL. I crate dichiarano `license-file`, lo SDK `License: Proprietary`.
-
-I tre crate vendorizzati sotto `vendor/` — `gdal`, `dxf` e `shapefile` —
-conservano la propria licenza upstream (MIT) e il proprio file di licenza. La
-provenienza di ciascuno è registrata in `assurance/registries/vendor-<nome>-fork.json`,
-un gate la confronta con il lockfile, e `scripts/audit-fork.py` verifica che il
-testo della licenza sia quello pubblicato da chi l'ha scritta — non che lo
-diciamo noi.
-
-Le modifiche e la migrazione della versione corrente sono nel [CHANGELOG](CHANGELOG.md).
-
-### Selezione ed elenco degli oggetti
-
-`layers` e `inspect` elencano anche gli oggetti non leggibili: `status.readable`
-vale `false` e `status.error` contiene il motivo tipizzato, senza dati del file.
-Senza `--layer`, `read`, `write` e `convert` verso un formato a layer singolo
-usano automaticamente solo un dataset con un unico oggetto leggibile; con zero
-o piu' di un oggetto totale, anche se uno solo e' leggibile, restituiscono
-`LAYER_SELECTION_REQUIRED`, con indici e stati, e richiedono `--layer`.
-`convert` verso GPKG o FileGDB copia tutti gli oggetti leggibili e dichiara gli
-esclusi con `source_object_not_readable`, conteggio, indice e motivo tipizzato.
-`--layer` seleziona l'indice mostrato dall'elenco, inclusi gli oggetti rifiutati.
-`xls.sheet` seleziona il foglio per nome esatto anche nella conversione verso
-contenitori; un `--layer` diverso e' un errore di configurazione.
-KML sceglie automaticamente il documento aggregato: Document, Folder e Placemark
-sono viste annidate selezionabili esplicitamente, non copie aggiuntive da esportare.
-I nomi delle viste sono univoci anche ignorando le maiuscole ASCII.
-
-Gli indici sono a base zero: GPKG ordina i nomi con confronto binario SQLite;
-FileGDB segue gli identificatori del catalogo interno; XLSX l'ordine del workbook.
-KML ha all'indice zero il documento aggregato, poi Document, Folder e Placemark
-in ordine di apertura XML; DXF ha il model space all'indice zero, poi i blocchi
-nell'ordine del file. Un errore locale non elimina l'oggetto e non scala gli indici.
-Gli indici descrivono quel contenitore: aggiunte o riordinamenti possono cambiarli.
-
-Su Windows `--durable` pubblica con `published_durability_unconfirmed`: la sincronizzazione della directory non è confermata. Il file è pubblicato; non ripetere alla cieca.
+- [Esempi CLI per tutti i formati](docs/ESEMPI.md), con fixture, risultati e limiti.
+- [SDK Python](sdk/python/README.md): installazione, modelli, sorgenti e gestione errori.
+- [Documentazione in docs/](docs/): altri riferimenti del progetto.
+- [Schema del protocollo CLI](release/cli-protocol-v2.json): campi dei risultati.
