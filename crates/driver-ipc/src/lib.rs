@@ -109,6 +109,23 @@ impl Serializzazione {
     }
 }
 
+/// Sorgente aperta e prevalidata, prima di ogni ingresso nel decoder Arrow.
+struct IpcAperto {
+    source: SourceData,
+    serializzazione: Serializzazione,
+}
+impl IpcAperto {
+    fn new(source: &SourceData, row_limit: Option<u64>) -> Result<Self> {
+        let source = source.clone().pin_with(apri_file)?;
+        let serializzazione = serializzazione_del_file(&source)?;
+        serializzazione.validate(&source, row_limit)?;
+        Ok(Self {
+            source,
+            serializzazione,
+        })
+    }
+}
+
 pub struct IpcDriver;
 
 impl FormatDriver for IpcDriver {
@@ -117,9 +134,11 @@ impl FormatDriver for IpcDriver {
     }
 
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
+        let aperto = std::cell::RefCell::new(None);
         let path = source
             .into_data_observed(self.descriptor(), &mut opts, |path, options| {
-                serializzazione_del_file(path)?.validate(path, options.row_limit)
+                *aperto.borrow_mut() = Some(IpcAperto::new(path, options.row_limit)?);
+                Ok(())
             })
             .map_err(|error| driver_common::structure::con_formato_atteso("ipc", error))?;
         // FZ-0: schema e buffer dichiarati vengono verificati **prima** che
@@ -127,12 +146,17 @@ impl FormatDriver for IpcDriver {
         // dello schema e l'affettamento del corpo sono infallibili nel tipo e
         // panicano sull'input non conforme; la barriera `leggendo_arrow` sotto
         // resta come difesa in profondita', non come mitigazione.
-        let serializzazione = serializzazione_del_file(&path)?;
+        let IpcAperto {
+            source,
+            serializzazione,
+        } = aperto
+            .into_inner()
+            .ok_or_else(|| err(&PublicMessage::Curated("stato IPC aperto assente")))?;
         let schema = plenora_io_core::driver::leggendo_arrow("arrow", || match serializzazione {
-            Serializzazione::File => FileReader::try_new(path.open()?, None)
+            Serializzazione::File => FileReader::try_new(source.open()?, None)
                 .map(|lettore| lettore.schema())
                 .map_err(|_| err(&PublicMessage::Curated("Arrow IPC non valido"))),
-            Serializzazione::Flusso => StreamReader::try_new(BufReader::new(path.open()?), None)
+            Serializzazione::Flusso => StreamReader::try_new(BufReader::new(source.open()?), None)
                 .map(|lettore| lettore.schema())
                 .map_err(|_| err(&PublicMessage::Curated("flusso Arrow IPC non valido"))),
         })?;
@@ -308,13 +332,12 @@ impl OpenDatasetHandle for IpcDataset {
     ) -> Result<Box<dyn LayerReader>> {
         let (indices, layer) = verified.projection();
         let projection = request.projected_fields.as_ref().map(|_| indices);
-        let path = self.path.clone();
-        // Il file viene riaperto qui, quindi viene riverificato qui: fra
-        // `open` e questa chiamata il contenuto su disco puo' essere cambiato,
-        // e una verifica fatta una volta sola varrebbe per un file che non e'
-        // piu' quello.
-        let serializzazione = serializzazione_del_file(&path)?;
-        serializzazione.validate(&path, request.scope.row_limit())?;
+        // La riapertura di streaming valida e decodifica lo stesso handle:
+        // il percorso puo' essere stato sostituito dopo inspect.
+        let IpcAperto {
+            source: path,
+            serializzazione,
+        } = IpcAperto::new(&self.path, request.scope.row_limit())?;
         let reader = plenora_io_core::driver::leggendo_arrow("arrow", move || {
             match serializzazione {
                 Serializzazione::File => FileReader::try_new(path.open()?, None)
@@ -568,6 +591,14 @@ impl FormatWriter for IpcWriter {
             outcome,
         })
     }
+}
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        tests::APERTURE.lock().unwrap().push(path.to_owned());
+    }
+    std::fs::File::open(path)
 }
 
 #[cfg(test)]

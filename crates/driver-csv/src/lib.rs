@@ -314,7 +314,12 @@ impl FormatDriver for CsvDriver {
         reason = "apertura con inferenza, rifiuto e proposte nello stesso flusso"
     )]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
-        let path = driver_common::structure::preflight_data(self.descriptor(), source, &mut opts)?;
+        let path = driver_common::structure::preflight_aperto(
+            self.descriptor(),
+            source,
+            &mut opts,
+            apri_file,
+        )?;
         let delim = delimiter(&opts.format_options).ok_or_else(delimiter_non_valido)?;
 
         // Intestazione (nomi colonna).
@@ -1225,6 +1230,14 @@ fn cell_string(v: &JsonValue) -> String {
         JsonValue::Number(n) => n.to_string(),
         other => other.to_string(),
     }
+}
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        tests::APERTURE.lock().unwrap().push(path.to_owned());
+    }
+    std::fs::File::open(path)
 }
 
 #[cfg(test)]

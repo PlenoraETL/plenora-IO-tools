@@ -5,6 +5,8 @@
 //! una riga la superficie pubblica del crate.
 
 use super::*;
+
+pub static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 use plenora_io_model::crs::CrsKind;
 use plenora_io_model::crs::ResolvedCrs;
 use plenora_io_model::geometry::{
@@ -1517,5 +1519,63 @@ fn ipc_non_dichiara_il_totale_delle_righe() {
             .unwrap();
         assert_eq!(dataset.righe_stimate(LayerId(0)), None);
         assert_eq!(dataset.righe_stimate(LayerId(99)), None);
+    }
+}
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(arrow_array::Int64Array::from(vec![1, 2]))],
+    )
+    .unwrap();
+    for stream in [false, true] {
+        let path = dir.path().join(if stream {
+            "stream.arrows"
+        } else {
+            "file.arrow"
+        });
+        let file = File::create(&path).unwrap();
+        if stream {
+            let mut writer = StreamWriter::try_new(file, &schema).unwrap();
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+        } else {
+            let mut writer = FileWriter::try_new(file, &schema).unwrap();
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+        }
+        let dataset = IpcDriver
+            .open(Source::Path(path.clone()), opzioni_lettura())
+            .unwrap();
+        let count = || {
+            APERTURE
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| **p == path)
+                .count()
+        };
+        assert_eq!(count(), 1, "inspect: una sola apertura fisica");
+        let mut reader = dataset
+            .open_layer_reader(&plenora_io_core::ReadRequest {
+                layer: dataset.layers()[0].id,
+                projected_fields: None,
+                projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+                pruning_predicate: None,
+                spatial_pruning_hint: None,
+                scope: plenora_io_core::ReadScope::Complete,
+                batch_target: plenora_io_core::BatchTarget::default(),
+                cancellation: plenora_io_model::CancellationToken::default(),
+            })
+            .unwrap();
+        let mut rows = 0;
+        while let Some(batch) = reader.next_batch().unwrap() {
+            rows += batch.num_rows();
+        }
+        assert_eq!(rows, 2);
+        assert_eq!(count(), 2, "read: aperture fisiche cumulative");
     }
 }

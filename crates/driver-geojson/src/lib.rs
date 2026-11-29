@@ -84,7 +84,12 @@ impl FormatDriver for GeoJsonDriver {
     }
 
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
-        let path = driver_common::structure::preflight_data(self.descriptor(), source, &mut opts)?;
+        let path = driver_common::structure::preflight_aperto(
+            self.descriptor(),
+            source,
+            &mut opts,
+            apri_file,
+        )?;
         // Pass 1: inferenza schema in streaming (RAM O(1)).
         let quote = QuoteInferenza::from_read_options(&opts);
         let (schema, cols, tipi, loss) = infer_schema(&path, quote)?;
@@ -1931,6 +1936,14 @@ fn parse_features(text: &str) -> Result<Vec<geojson::Feature>> {
             "atteso Feature/FeatureCollection",
         ))),
     }
+}
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        tests::APERTURE.lock().unwrap().push(path.to_owned());
+    }
+    std::fs::File::open(path)
 }
 
 #[cfg(test)]

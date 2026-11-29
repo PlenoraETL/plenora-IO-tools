@@ -5,6 +5,8 @@
 //! una riga la superficie pubblica del crate.
 
 use super::*;
+
+pub static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 use plenora_io_model::geometry::is_geometry_field;
 
 fn req() -> ReadRequest {
@@ -1315,4 +1317,40 @@ fn native_missing_and_null_property_containers_are_declared() {
         assert!(batch.column(0).is_null(0));
         assert_eq!(reader.loss_report().counts["native_missing_as_null"], count);
     }
+}
+
+#[test]
+fn inspect_e_streaming_contano_le_aperture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = geojson_con_feature(&dir, 2);
+    let dataset = GeoJsonDriver
+        .open(Source::Path(path.clone()), opzioni_lettura())
+        .unwrap();
+    let count = || {
+        APERTURE
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| **p == path)
+            .count()
+    };
+    assert_eq!(count(), 1, "inspect: una sola apertura fisica");
+    let mut reader = dataset
+        .open_layer_reader(&plenora_io_core::ReadRequest {
+            layer: dataset.layers()[0].id,
+            projected_fields: None,
+            projection_mode: plenora_io_core::ProjectionMode::BestEffort,
+            pruning_predicate: None,
+            spatial_pruning_hint: None,
+            scope: plenora_io_core::ReadScope::Complete,
+            batch_target: plenora_io_core::BatchTarget::default(),
+            cancellation: plenora_io_model::CancellationToken::default(),
+        })
+        .unwrap();
+    let mut rows = 0;
+    while let Some(batch) = reader.next_batch().unwrap() {
+        rows += batch.num_rows();
+    }
+    assert_eq!(rows, 2);
+    assert_eq!(count(), 1, "read: aperture fisiche cumulative");
 }

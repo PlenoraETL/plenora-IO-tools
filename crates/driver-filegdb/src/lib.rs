@@ -53,7 +53,7 @@ use plenora_io_core::registry::descrittori::filegdb::DESCRIPTOR;
 pub struct FileGdbDriver;
 
 // La suite legacy esercita la stessa regola comune anche senza GDAL.
-#[cfg(test)]
+#[cfg(all(test, not(feature = "gdal-backend")))]
 fn rifiuta_piu_geometrie(campi_geometrici: usize) -> plenora_io_model::Result<()> {
     plenora_io_core::driver::ReadConstraints {
         native_geometry_count: Some(campi_geometrici),
@@ -1611,6 +1611,10 @@ mod backend {
     /// Apre con il solo `OpenFileGDB`: una directory `.gdb` contenente CSV
     /// non deve attivare implicitamente un altro driver GDAL.
     fn apri_solo_filegdb(path: &std::path::Path) -> gdal::errors::Result<Dataset> {
+        #[cfg(test)]
+        {
+            prove_aperture::apertura(path);
+        }
         with_native_diagnostics(|| {
             Dataset::open_ex(
                 path,
@@ -1753,7 +1757,44 @@ mod backend {
             }
             std::fs::copy(source, view.path().join(destination))?;
         }
+        #[cfg(test)]
+        {
+            prove_aperture::vista(path, view.path());
+        }
         Ok(std::sync::Arc::new(view))
+    }
+
+    #[cfg(test)]
+    mod prove_aperture {
+        use std::collections::BTreeMap;
+        use std::path::{Path, PathBuf};
+        use std::sync::Mutex;
+        static VISTE: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+        static APERTURE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        pub(super) fn vista(source: &Path, view: &Path) {
+            VISTE
+                .lock()
+                .unwrap()
+                .push((source.to_owned(), view.to_owned()));
+        }
+        pub(super) fn apertura(path: &Path) {
+            APERTURE.lock().unwrap().push(path.to_owned());
+        }
+        pub(super) fn conteggi(source: &Path) -> BTreeMap<PathBuf, usize> {
+            let viste = VISTE.lock().unwrap();
+            let aperture = APERTURE.lock().unwrap();
+            let mut counts = BTreeMap::new();
+            for path in aperture.iter().filter(|path| {
+                viste
+                    .iter()
+                    .any(|(origin, view)| origin == source && path.starts_with(view))
+            }) {
+                *counts.entry(path.clone()).or_default() += 1;
+            }
+            drop(aperture);
+            drop(viste);
+            counts
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -4689,6 +4730,38 @@ mod backend {
             campo.add_to_layer(&tabella).expect("campo aggiunto");
             let campo = FieldDefn::new("peso", OGRFieldType::OFTInteger).expect("campo");
             campo.add_to_layer(&tabella).expect("campo aggiunto");
+        }
+
+        #[test]
+        fn inspect_e_streaming_contano_le_aperture() {
+            for selected in [None, Some(LayerId(0)), Some(LayerId(1))] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("aperto.gdb");
+                gdb_con_tabella(&path);
+                let dataset = super::super::FileGdbDriver
+                    .open_selected(Source::Path(path.clone()), opzioni_lettura(), selected)
+                    .unwrap();
+                let objects = if selected.is_some() { 1 } else { 2 };
+                // Due viste del catalogo (isolato e con metadati condivisi),
+                // poi una vista per oggetto: nessuna viene aperta due volte.
+                let prima = prove_aperture::conteggi(&path);
+                assert_eq!(prima.len(), 2 + objects);
+                assert!(prima.values().all(|&n| n == 1));
+                for layer in dataset.layers() {
+                    let mut reader = dataset
+                        .open_layer_reader(&ReadRequest {
+                            layer: layer.id,
+                            ..read_request()
+                        })
+                        .unwrap();
+                    assert!(reader.next_batch().unwrap().is_none());
+                }
+                let dopo = prove_aperture::conteggi(&path);
+                assert_eq!(dopo.len(), 2 + objects);
+                assert_eq!(dopo.values().sum::<usize>(), 2 + 2 * objects);
+                assert_eq!(dopo.values().filter(|&&n| n == 2).count(), objects);
+                assert!(dopo.values().all(|&n| n <= 2));
+            }
         }
 
         /// Una tabella non spaziale non deve rendere illeggibile la GDB.

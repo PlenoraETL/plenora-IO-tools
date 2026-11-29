@@ -294,7 +294,12 @@ impl FormatDriver for KmlDriver {
             sorgente = sorgente.voce(voce);
         }
         let source = sorgente.per_lettura(&mut opts);
-        let path = driver_common::structure::preflight_data(self.descriptor(), source, &mut opts)?;
+        let path = driver_common::structure::preflight_aperto(
+            self.descriptor(),
+            source,
+            &mut opts,
+            apri_file,
+        )?;
         let mut stream = PlacemarkStream::open(&path)?;
         let mut stats = KmlContractStats::default();
         let mut unsupported_prefix = vec![0_u64];
@@ -2068,6 +2073,14 @@ pub fn __fuzz_read_kml(bytes: &[u8]) -> Result<usize> {
     collect(&document, &mut placemarks, &cancellation, &mut visited)?;
     let (batch, _) = build_batch(&placemarks)?;
     Ok(batch.num_rows())
+}
+
+fn apri_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(test)]
+    {
+        tests::APERTURE.lock().unwrap().push(path.to_owned());
+    }
+    std::fs::File::open(path)
 }
 
 #[cfg(test)]
