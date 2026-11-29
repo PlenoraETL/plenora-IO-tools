@@ -2,7 +2,7 @@
   "schema_version": 1,
   "descrizione": "Gli `#[cfg(test)]` che restano dentro i file di prodotto, e perche' restano.",
   "attributi_su_singoli_elementi": {
-    "quanti": 105,
+    "quanti": 126,
     "perche_non_sono_vietati": "sono su **singoli elementi** -- un aiutante, una fixture, un costruttore che serve solo alle prove -- e non formano un modulo. Spostarli in un file di prove vorrebbe dire renderli visibili al crate per poterli importare: si allargherebbe una superficie interna per far contento un gate, che e' il contrario di quello che il gate vuole ottenere. Restano dove sono, contati: crescono solo per decisione.",
     "crescite": [
       {
@@ -57,6 +57,21 @@
         "da": 104,
         "a": 105,
         "ragione": "Semplificazione 4: facciata legacy prepare_layer conserva la sonda AST MissingLayer solo nelle prove; la regola di produzione vive in prepare_layer_index nel verificatore comune."
+      },
+      {
+        "da": 105,
+        "a": 118,
+        "ragione": "Passo 6 E1/E9/E2: adattatori cfg(test) autorizzati per la suite invariata (contatore e sentinel spool XLSX, default SHP); riallineato anche il conteggio preesistente del passo 5. Nessuna prova rimossa o indebolita."
+      },
+      {
+        "da": 118,
+        "a": 120,
+        "ragione": "Passo 6 E3/E12/E4: mantenuti import cfg(test) CSV e IPC per conservare la suite; nessuna prova rimossa o indebolita."
+      },
+      {
+        "da": 120,
+        "a": 126,
+        "ragione": "Passo 6 E8/E5: import e wrapper cfg(test) conservano senza modifiche le prove dei convertitori scalari e dei CRS dopo la condivisione."
       }
     ]
   }

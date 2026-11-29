@@ -4,6 +4,11 @@
 //! reale (il `FileReader` è un iteratore pull, nessun thread). È il formato di
 //! interscambio canonico fra plenora-IO-tools e plenora-data-tools.
 #![forbid(unsafe_code)]
+
+#[cfg(test)]
+use plenora_io_model::contract::DataContract;
+
+use plenora_io_core::options::FormatOptions;
 use plenora_io_core::{SourceData, SourceReader};
 
 use std::fs::File;
@@ -25,9 +30,7 @@ use plenora_io_core::loss_table::{self, NativeDriver, TransportDirection};
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{with_write_validation, WritePlan};
-use plenora_io_model::contract::{
-    DataContract, FieldId, GeometryColumnContract, LayerContract, LayerId,
-};
+use plenora_io_model::contract::{FieldId, GeometryColumnContract, LayerContract, LayerId};
 
 use plenora_io_model::crs::CrsResolution;
 use plenora_io_model::geometry::{
@@ -211,7 +214,11 @@ impl FormatDriver for IpcDriver {
                 layers: vec![LayerContract {
                     id: LayerId(0),
                     name,
-                    contract: DataContract::new(schema, geometry),
+                    contract: driver_common::schema_assembly::contract(
+                        &DESCRIPTOR,
+                        schema,
+                        geometry,
+                    ),
                 }],
             }),
             &opts,
@@ -245,17 +252,18 @@ impl FormatDriver for IpcDriver {
         // `validate_write` contro lo schema delle opzioni -- `Enumerato(&["file",
         // "stream"])` -- quindi qui l'unico caso da decidere e' l'assenza, che
         // vale il default dichiarato.
-        let flusso = match opts.format_options.get("serialization").map(String::as_str) {
-            Some("stream") => true,
-            None | Some("file") => false,
-            Some(_) => {
-                // Ramo difensivo: il validatore centrale ha gia' respinto ogni
-                // altro valore con il proprio token bounded.
-                return Err(PlenoraIoError::non_supportato_redatto(
-                    &PublicMessage::Curated("Arrow IPC: serializzazione sconosciuta"),
-                ));
-            }
-        };
+        let flusso =
+            match FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("serialization") {
+                Some("stream") => true,
+                None | Some("file") => false,
+                Some(_) => {
+                    // Ramo difensivo: il validatore centrale ha gia' respinto ogni
+                    // altro valore con il proprio token bounded.
+                    return Err(PlenoraIoError::non_supportato_redatto(
+                        &PublicMessage::Curated("Arrow IPC: serializzazione sconosciuta"),
+                    ));
+                }
+            };
         // Lo staging non cambia con la serializzazione, ed e' il punto: i byte
         // si scrivono per intero in un file temporaneo e la pubblicazione e'
         // l'ultima operazione. Il flusso descrive **come** i byte sono
@@ -575,21 +583,33 @@ impl FormatWriter for IpcWriter {
             .map_err(|_| err(&PublicMessage::Curated("scrittura IPC fallita")))
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let w = self
-            .writer
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-        let mut inner = w.chiudi()?;
-        inner.flush()?;
-        drop(inner);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                let w = this
+                    .writer
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+                let mut inner = w.chiudi()?;
+                inner.flush()?;
+                drop(inner);
+
+                Ok((this, ()))
+            },
+            |_| Ok(LossReport::default()),
+            |(mut this, ())| {
+                let (bytes, outcome) = this.staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, ())| std::mem::take(&mut this.loss),
+        )
     }
 }
 

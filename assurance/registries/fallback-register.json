@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "descrizione": "Ogni degradazione a un valore di ripiego, con la sua ragione. Il conteggio e' verificato da scripts/check_assurance_fallbacks.sh, che confronta il codice con questo registro: muovere il numero senza scrivere la ragione e' cio' che il gate esiste per impedire.",
-  "totale": 271,
+  "totale": 270,
   "per_crate": {
     "driver-common": {
       "conteggio": 11,
@@ -20,8 +20,8 @@
       "ragione": "path/stem di staging non semantici; un fallback `custom` è confinato al costruttore dei test; dal 2026-08-24 anche `unwrap_or_else(|errore| panic!(...))` nel lettore della fixture del target `filegdb_reader`, che e' il modo in cui quel modulo di test dice «questa fixture doveva esserci» -- non una degradazione a un default, e la stessa forma gia' registrata per driver-common, driver-shp e plenora-io-tools R4e: conversione saturata del limite righe u64 nel take usize del reader GDAL. CI-114: Conteggio di perdita assente letto come zero nelle sonde del writer; i limiti mantengono la saturazione gia dichiarata. L-IO7: alias di campo `native_aliases.get(nome).unwrap_or_else(|| field.alternative_name())`: se la definizione del layer non porta l'alias, si pubblica il nome alternativo che GDAL espone per il campo, che e' la stessa informazione letta dalla fonte secondaria, non un valore inventato."
     },
     "driver-geojson": {
-      "conteggio": 5,
-      "ragione": "nome diagnostico; geometrie senza coordinate sono ora rifiutate; ai due punti di uscita del deserializzatore il canale laterale porta l'errore vero quando la causa è nostra e resta vuoto quando a fallire è serde sul JSON malformato — il default è il messaggio giusto per quel caso; piu' il messaggio che distingue un JSON malformato da un rifiuto di una nostra regola, quando il canale laterale dell'errore e' vuoto"
+      "conteggio": 4,
+      "ragione": "nome diagnostico; geometrie senza coordinate sono ora rifiutate; ai due punti di uscita del deserializzatore il canale laterale porta l'errore vero quando la causa è nostra e resta vuoto quando a fallire è serde sul JSON malformato — il default è il messaggio giusto per quel caso; piu' il messaggio che distingue un JSON malformato da un rifiuto di una nostra regola, quando il canale laterale dell'errore e' vuoto; passo 6 E11: conversione usize/u64 trasferita a saturating_u64 comune, stessa saturazione, una chiamata unwrap_or locale eliminata"
     },
     "driver-geoparquet": {
       "conteggio": 25,

@@ -114,7 +114,7 @@
   "rimisurazione_dovuta": {
     "perche": "L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 10.1.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
     "impronta_della_misura": "7a908fc72b530378d8a7310e1e61d8871a0247a2fd0ed4abc556d99b3222d1b8",
-    "impronta_attesa": "768d7c8a42dc938c8e72b3c675de9c52638f64d19908d034b773c78cb55d3500",
+    "impronta_attesa": "382fca563ef8ad41de55b3d918bdecfd4407f63bc2e09e66ce9733ea64b12633",
     "non_promette": "La misura della 10.0.0 non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
     "quando": "Al congelamento della 10.1.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
     "comando": "scripts/fuzz-profondita.sh wkt_parse"

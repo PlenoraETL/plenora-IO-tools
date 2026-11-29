@@ -84,8 +84,11 @@ def main(runtime=True):
         "observe": {"driver-csv": 1, "driver-dxf": 1, "driver-filegdb": 1,
                     "driver-geojson": 1, "driver-gpkg": 1, "driver-kml": 1,
                     "driver-shp": 1, "driver-xls": 1},
-        "render": {"driver-csv": 1, "driver-dxf": 1, "driver-geojson": 1,
-                   "driver-kml": 1, "driver-shp": 1, "driver-xls": 1},
+        # E8: anche GPKG e FileGDB validano lo snapshot una volta per batch,
+        # prima dei codec nativi; gli altri siti e tutte le guardie restano.
+        "render": {"driver-csv": 1, "driver-dxf": 1, "driver-filegdb": 1,
+                   "driver-geojson": 1, "driver-gpkg": 1, "driver-kml": 1,
+                   "driver-shp": 1, "driver-xls": 1},
         "memory": {"plenora-io-core/src/request.rs": 1,
                    "plenora-io-core/src/driver/reader_adapters.rs": 1,
                    "plenora-io-core/src/driver/scrittura_limitata.rs": 1},

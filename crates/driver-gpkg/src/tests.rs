@@ -777,7 +777,8 @@ fn wkb_shape_rifiuta_un_membro_di_tipo_non_ammesso() {
 #[test]
 fn wkb_shape_non_rifiuta_i_tipi_che_non_sa_dimensionare() {
     // Tipo 13 (Curve astratta): non trattato, safe-default non vuoto.
-    assert_eq!(forma(&wkb_le_header(13)).unwrap(), WkbShape::NonEmpty);
+    // E7, decisione del titolare: tipo indeterminato ora rifiutato dalla visita severa.
+    assert!(forma(&wkb_le_header(13)).is_err());
 
     // Dentro una collezione il limite si propaga: senza la lunghezza del
     // figlio, i fratelli non sono raggiungibili, e la risposta
@@ -789,10 +790,12 @@ fn wkb_shape_non_rifiuta_i_tipi_che_non_sa_dimensionare() {
     // byte viene rifiutato prima -- correttamente, e per un'altra ragione.
     let ignoto = [wkb_le_header(13), 0_u32.to_le_bytes().to_vec()].concat();
     let con_ignoto = collezione(7, std::slice::from_ref(&ignoto));
-    assert_eq!(forma(&con_ignoto).unwrap(), WkbShape::NonEmpty);
+    // E7, decisione del titolare: tipo indeterminato ora rifiutato dalla visita severa.
+    assert!(forma(&con_ignoto).is_err());
 
     let vuoto_poi_ignoto = collezione(7, &[punto_vuoto(), ignoto]);
-    assert_eq!(forma(&vuoto_poi_ignoto).unwrap(), WkbShape::NonEmpty);
+    // E7, decisione del titolare: tipo indeterminato ora rifiutato dalla visita severa.
+    assert!(forma(&vuoto_poi_ignoto).is_err());
 }
 
 #[test]

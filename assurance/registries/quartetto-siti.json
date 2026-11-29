@@ -12,9 +12,6 @@
     "incompatible_value": [
       "Schema/Validate/Schema/Never"
     ],
-    "json": [
-      "Schema/Validate/Schema/Never"
-    ],
     "new": [
       "Schema/Validate/Schema/Never"
     ],
@@ -25,6 +22,11 @@
   "crates/driver-common/src/prevalida_arrow.rs": {
     "errore": [
       "DataMapping/Read/Format/Never"
+    ]
+  },
+  "crates/driver-common/src/scalar.rs": {
+    "borrowed": [
+      "Schema/Validate/Schema/Never"
     ]
   },
   "crates/driver-common/src/structure.rs": {
@@ -50,9 +52,6 @@
     ]
   },
   "crates/driver-csv/src/lib.rs": {
-    "colonne_geometriche": [
-      "esplicito/esplicito/Generic/esplicito"
-    ],
     "create": [
       "Conflict/Commit/OutputExists/Never",
       "Unsupported/Validate/Unsupported/Never",
@@ -309,7 +308,6 @@
       "esplicito/esplicito/Generic/esplicito",
       "esplicito/esplicito/Generic/esplicito",
       "esplicito/esplicito/Generic/esplicito",
-      "esplicito/esplicito/Generic/esplicito",
       "esplicito/esplicito/Generic/esplicito"
     ],
     "leggi_prj": [
@@ -357,9 +355,6 @@
     "open": [
       "Unsupported/Validate/Unsupported/Never",
       "esplicito/esplicito/Format/esplicito"
-    ],
-    "resolve_geometry": [
-      "esplicito/esplicito/Generic/esplicito"
     ],
     "sheet_error": [
       "Unsupported/Validate/Capability/Never"

@@ -10,11 +10,19 @@
 //! ordinati e `.shp` per ultimo. `.prj` è scritto se c'è una definizione WKT o
 //! per WGS84; nessuna riproiezione (`PRODUCT.md § CRS`).
 #![forbid(unsafe_code)]
+
+use plenora_io_core::crs_output::{self, CrsOutput};
+
+use plenora_io_core::crs_evidence::NativeCrsEvidence;
+
+use driver_common::inferred_columns::InferredColumns;
+
+use plenora_io_core::options::FormatOptions;
 use serde_json::Value as JsonValue;
 
 use plenora_io_model::diagnostics::DiagnosticCause;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -35,7 +43,7 @@ use shapefile::{
 use driver_common::geometry_field;
 use driver_common::{
     classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
-    TypeAccumulator, ValidatedArray,
+    ValidatedArray,
 };
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
@@ -116,6 +124,7 @@ const SHP_MIN_PAROLE_DI_RECORD: i64 = 2;
 const SHP_BYTE_PER_PARTE: i64 = 4;
 const SHP_BYTE_PER_PUNTO: i64 = 16;
 const DBF_VISUAL_FOXPRO_BACKLINK_SIZE: usize = 263;
+#[cfg(test)]
 const DEFAULT_ROW_DIAGNOSTICS_EXAMPLES_LIMIT: u64 = 64;
 use plenora_io_core::registry::descrittori::shp::MAX_ROW_DIAGNOSTICS_EXAMPLES_LIMIT;
 const INNER_RING_WITHOUT_OUTER_CAUSE: DiagnosticCause =
@@ -173,21 +182,12 @@ impl ShpRowDiagnosticsConfig {
         columns: &[ShpColumn],
         dbf_layout: &DbfLayout,
     ) -> Result<Self> {
-        let examples_limit = options.get("row_diagnostics.examples_limit").map_or(
-            Ok(DEFAULT_ROW_DIAGNOSTICS_EXAMPLES_LIMIT),
-            |value| {
-                value.parse::<u64>().map_err(|_| {
-                    PlenoraIoError::redatto(
-                        plenora_io_model::IoErrorCode::Generic,
-                        plenora_io_model::ErrorCategory::InvalidConfiguration,
-                        plenora_io_model::ErrorPhase::Validate,
-                        plenora_io_model::RemoteEffect::None,
-                        plenora_io_model::RetryDisposition::Never,
-                        &PublicMessage::Curated(
-                            "row_diagnostics.examples_limit deve essere un intero",
-                        ),
-                    )
-                })
+        let examples_limit = FormatOptions::new(&DESCRIPTOR, options).parsed::<u64>(
+            "row_diagnostics.examples_limit",
+            || {
+                plenora_io_model::error_table::Situation::InvalidConfiguration.error_with(
+                    &PublicMessage::Curated("row_diagnostics.examples_limit deve essere un intero"),
+                )
             },
         )?;
         if !(1..=MAX_ROW_DIAGNOSTICS_EXAMPLES_LIMIT).contains(&examples_limit) {
@@ -399,21 +399,22 @@ fn publish_mode(path: &Path, opts: &WriteOptions) -> Result<ShapefilePublishMode
     } else {
         return Err(PlenoraIoError::non_supportato_redatto(&PublicMessage::Curated("l'output Shapefile deve terminare con .shp (loose set) o .shp.d (directory dataset)")));
     };
-    let requested = match opts.format_options.get("publish_mode").map(String::as_str) {
-        None => None,
-        Some(DIRECTORY_DATASET_MODE) => Some(ShapefilePublishMode::DirectoryDataset),
-        Some(LOOSE_SET_MODE) => Some(ShapefilePublishMode::LooseSet),
-        Some(_) => {
-            // Il valore non esce: lo schema dichiara `publish_mode` come
-            // `Enumerato`, quindi un valore diverso e' gia' stato respinto da
-            // `valida_opzioni` con il suo token. Questo ramo e' difensivo.
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated(
-                    "publish_mode Shapefile non valido; usare directory-dataset o loose-set",
-                ),
-            ));
-        }
-    };
+    let requested =
+        match FormatOptions::new(&DESCRIPTOR, &opts.format_options).explicit("publish_mode") {
+            None => None,
+            Some(DIRECTORY_DATASET_MODE) => Some(ShapefilePublishMode::DirectoryDataset),
+            Some(LOOSE_SET_MODE) => Some(ShapefilePublishMode::LooseSet),
+            Some(_) => {
+                // Il valore non esce: lo schema dichiara `publish_mode` come
+                // `Enumerato`, quindi un valore diverso e' gia' stato respinto da
+                // `valida_opzioni` con il suo token. Questo ramo e' difensivo.
+                return Err(PlenoraIoError::non_supportato_redatto(
+                    &PublicMessage::Curated(
+                        "publish_mode Shapefile non valido; usare directory-dataset o loose-set",
+                    ),
+                ));
+            }
+        };
     match (inferred, requested) {
         (Some(dedotto), None) => Ok(dedotto),
         (Some(dedotto), Some(chiesto)) if chiesto == dedotto => Ok(dedotto),
@@ -625,8 +626,9 @@ impl FormatDriver for ShpDriver {
             ));
         }
         let schema: SchemaRef = Arc::new(Schema::new(fields));
-        let contract = DataContract::new(
-            plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry_contract),
+        let contract = driver_common::schema_assembly::contract(
+            &DESCRIPTOR,
+            schema,
             Some(geometry_contract.clone()),
         );
         plenora_io_core::with_read_budget(
@@ -1059,95 +1061,113 @@ impl FormatWriter for ShpWriter {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        // Finalizza .shp/.shx/.dbf (header + bounding box) rilasciando il writer.
-        let w = self
-            .writer
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-        drop(w);
-        let staging = self
-            .staging
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("staging mancante")))?;
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                // Finalizza .shp/.shx/.dbf (header + bounding box) rilasciando il writer.
+                let w = this
+                    .writer
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+                drop(w);
+                let staging = this
+                    .staging
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("staging mancante")))?;
 
-        if let Some(wkt) = &self.prj {
-            std::fs::write(staging.path().join("data.prj"), wkt)?;
-        }
+                if let Some(wkt) = &this.prj {
+                    std::fs::write(staging.path().join("data.prj"), wkt)?;
+                }
 
-        std::fs::write(staging.path().join("data.cpg"), b"UTF-8")?;
+                std::fs::write(staging.path().join("data.cpg"), b"UTF-8")?;
 
-        let dimensioni = ["dbf", "shx", "prj", "cpg", "shp"]
-            .into_iter()
-            .map(|ext| staging.path().join(format!("data.{ext}")))
-            .filter(|path| path.exists())
-            .map(|path| std::fs::metadata(path).map(|dati| dati.len()))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        let staged_bytes = byte_dello_staging(dimensioni)?;
-        if staged_bytes > self.max_output_bytes {
-            // Misurata dopo la chiusura dei file: una scadenza passata li'
-            // viene prima della quota.
-            return Err(plenora_io_core::driver::limite_o_scadenza(
-                &self.contesto,
-                self.contesto
-                    .output_quota(self.max_output_bytes)
-                    .exceeded_measured(
+                let dimensioni = ["dbf", "shx", "prj", "cpg", "shp"]
+                    .into_iter()
+                    .map(|ext| staging.path().join(format!("data.{ext}")))
+                    .filter(|path| path.exists())
+                    .map(|path| std::fs::metadata(path).map(|dati| dati.len()))
+                    .collect::<std::io::Result<Vec<_>>>()?;
+                let staged_bytes = byte_dello_staging(dimensioni)?;
+                if staged_bytes > this.max_output_bytes {
+                    // Misurata dopo la chiusura dei file: una scadenza passata li'
+                    // viene prima della quota.
+                    return Err(plenora_io_core::driver::limite_o_scadenza(
+                        &this.contesto,
+                        this.contesto
+                            .output_quota(this.max_output_bytes)
+                            .exceeded_measured(
+                                plenora_io_model::ErrorPhase::Finalize,
+                                staged_bytes,
+                                this.max_output_bytes,
+                            ),
                         plenora_io_model::ErrorPhase::Finalize,
-                        staged_bytes,
-                        self.max_output_bytes,
-                    ),
-                plenora_io_model::ErrorPhase::Finalize,
-            ));
-        }
+                    ));
+                }
 
-        self.loss.merge(&self.metadata_check.compare(
-            &ShpDriver,
-            plenora_io_core::loss_table::NativeDriver::Shp,
-            &staging.path().join("data.shp"),
-        )?);
-        let (bytes, outcome) = match self.publish_mode {
-            ShapefilePublishMode::DirectoryDataset => {
-                let outcome =
-                    publish_dir_atomic(staging.path(), &self.dest, self.durable, &self.contesto)?;
-                (staged_bytes, outcome)
-            }
-            ShapefilePublishMode::LooseSet => {
-                // Companion prima, .shp marker per ultimo.
-                DESCRIPTOR.files().ensure_absent(&self.dest)?;
-                let files = DESCRIPTOR
-                    .files()
-                    .members
-                    .iter()
-                    .filter(|member| member.written)
-                    .filter_map(|member| match member.naming {
-                        plenora_io_core::dataset_files::Naming::Extension(extension) => {
-                            Some(extension)
-                        }
-                        plenora_io_core::dataset_files::Naming::Suffix(_) => None,
-                    })
-                    .chain(std::iter::once("shp"))
-                    .map(|extension| {
-                        (
-                            staging.path().join(format!("data.{extension}")),
-                            plenora_io_core::dataset_files::output_companion(&self.dest, extension),
-                        )
-                    })
-                    .filter(|(source, _)| source.exists())
-                    .collect::<Vec<_>>();
-                publish_files_ordered_limited(
-                    &files,
-                    self.durable,
-                    self.max_output_bytes,
-                    &self.contesto,
-                )?
-            }
-        };
-        Ok(Published {
-            bytes,
-            loss: self.loss.clone(),
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+                Ok((this, (staging, staged_bytes)))
+            },
+            |(this, (staging, _))| {
+                this.metadata_check.compare(
+                    &ShpDriver,
+                    plenora_io_core::loss_table::NativeDriver::Shp,
+                    &staging.path().join("data.shp"),
+                )
+            },
+            |(this, (staging, staged_bytes))| {
+                let (bytes, outcome) = match this.publish_mode {
+                    ShapefilePublishMode::DirectoryDataset => {
+                        let outcome = publish_dir_atomic(
+                            staging.path(),
+                            &this.dest,
+                            this.durable,
+                            &this.contesto,
+                        )?;
+                        (staged_bytes, outcome)
+                    }
+                    ShapefilePublishMode::LooseSet => {
+                        // Companion prima, .shp marker per ultimo.
+                        DESCRIPTOR.files().ensure_absent(&this.dest)?;
+                        let files = DESCRIPTOR
+                            .files()
+                            .members
+                            .iter()
+                            .filter(|member| member.written)
+                            .filter_map(|member| match member.naming {
+                                plenora_io_core::dataset_files::Naming::Extension(extension) => {
+                                    Some(extension)
+                                }
+                                plenora_io_core::dataset_files::Naming::Suffix(_) => None,
+                            })
+                            .chain(std::iter::once("shp"))
+                            .map(|extension| {
+                                (
+                                    staging.path().join(format!("data.{extension}")),
+                                    plenora_io_core::dataset_files::output_companion(
+                                        &this.dest, extension,
+                                    ),
+                                )
+                            })
+                            .filter(|(source, _)| source.exists())
+                            .collect::<Vec<_>>();
+                        publish_files_ordered_limited(
+                            &files,
+                            this.durable,
+                            this.max_output_bytes,
+                            &this.contesto,
+                        )?
+                    }
+                };
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, _)| std::mem::take(&mut this.loss),
+        )
     }
 }
 
@@ -1541,7 +1561,10 @@ fn cell_to_field(array: &ValidatedArray, row: usize, kind: DbfKind) -> Result<Fi
                 };
                 // UTF-8 esplicito nel builder: len misura i byte codificati,
                 // non i caratteri. Mai lasciare il taglio a dbase.
-                if text.len() > 254
+                if DESCRIPTOR
+                    .scalar_constraints()
+                    .text_bytes
+                    .is_some_and(|limit| text.len() > limit)
                     || text.is_empty()
                     || text.starts_with(' ')
                     || text.ends_with(' ')
@@ -1588,8 +1611,10 @@ fn cell_to_field(array: &ValidatedArray, row: usize, kind: DbfKind) -> Result<Fi
 }
 
 fn wkt_for_id(id: Option<&str>) -> Option<String> {
-    id.filter(|id| CRS_CON_DEFINIZIONE_SINTETIZZATA.contains(id))
-        .map(|_| WGS84_WKT.to_owned())
+    id.filter(|id| {
+        crs_output::plan(&DESCRIPTOR, Some(id), None, None, false) == CrsOutput::Synthesize
+    })
+    .map(|_| WGS84_WKT.to_owned())
 }
 
 /// Risolve la definizione CRS Shapefile nelle grammatiche supportate.
@@ -1601,10 +1626,10 @@ fn resolve_prj(
     if let Some(g) = &layer.contract.geometry {
         if let Some(def) = g.crs.definition() {
             let grammatica = g.resolved_crs().and_then(|crs| crs.definition_format);
-            if GRAMMATICHE_DEL_PRJ
-                .iter()
-                .any(|ammessa| grammatica == Some(*ammessa))
-            {
+            if matches!(
+                crs_output::plan(&DESCRIPTOR, g.crs.id(), Some(def), grammatica, false),
+                CrsOutput::Verbatim(_)
+            ) {
                 return Ok(Some(def.to_owned()));
             }
             return wkt_for_id(g.crs.id()).map(Some).ok_or_else(|| {
@@ -1625,10 +1650,6 @@ fn resolve_prj(
         .map(String::as_str);
     Ok(wkt_for_id(id))
 }
-
-/// Le grammatiche che il `.prj` porta tali e quali: il WKT, in una delle due
-/// versioni che il lettore legge.
-use plenora_io_core::registry::descrittori::shp::GRAMMATICHE_DEL_PRJ;
 
 // --- lettura: helpers ------------------------------------------------------
 
@@ -1653,18 +1674,16 @@ fn risolvi_crs(prj: Option<String>, opts: &ReadOptions) -> Result<CrsResolution>
             return Err(PlenoraIoError::crs_non_risolto_redatto("shp", &raw));
         };
 
-        let kind = plenora_io_model::crs::crs_kind_for(Some(&id), Some(&wkt), "shp")?;
-
-        return Ok(ResolvedCrs::new(Some(id), kind, Some(wkt))
-            .stored_east_first()
+        return Ok(NativeCrsEvidence::new(Some(id), Some(wkt))
+            .resolve(&DESCRIPTOR, true)?
             .into());
     }
     let Some(id) = opts.assume_crs.as_deref() else {
         return Ok(CrsResolution::Missing);
     };
-    let kind = plenora_io_model::crs::crs_kind_for(Some(id), None, "shp")?;
-    Ok(ResolvedCrs::new(Some(id.to_owned()), kind, None)
-        .stored_east_first()
+
+    Ok(NativeCrsEvidence::new(Some(id.to_owned()), None)
+        .resolve(&DESCRIPTOR, true)?
         .into())
 }
 
@@ -2999,25 +3018,18 @@ fn infer_schema_aperto(aperto: &ShapefileAperto, row_limit: Option<u64>) -> Resu
     let mut exact_rows = aperto.exact_rows()?;
     let geometry_info = infer_geometria_aperta(aperto, aperto.physical_limit())?;
     let mut reader = aperto.records()?;
-    let mut accs: HashMap<String, TypeAccumulator> = dbf_layout
-        .fields
-        .iter()
-        .map(|field| {
-            let mut accumulator = TypeAccumulator::default();
-            if field.exact_integer_slot.is_some() {
-                // Il tipo e' dichiarato dal descrittore N(width>=10, decimals=0),
-                // anche quando tutti i valori sono nulli.
-                accumulator.observe(ObservedValueClass::Integer);
-            } else {
-                accumulator.observe(match field.field_type {
-                    b'N' | b'F' | b'B' => ObservedValueClass::Number,
-                    b'L' => ObservedValueClass::Boolean,
-                    _ => ObservedValueClass::Text,
-                });
+    let mut accs = InferredColumns::seeded(dbf_layout.fields.iter().map(|field| {
+        let initial = if field.exact_integer_slot.is_some() {
+            ObservedValueClass::Integer
+        } else {
+            match field.field_type {
+                b'N' | b'F' | b'B' => ObservedValueClass::Number,
+                b'L' => ObservedValueClass::Boolean,
+                _ => ObservedValueClass::Text,
             }
-            (field.name.clone(), accumulator)
-        })
-        .collect();
+        };
+        (field.name.clone(), initial)
+    }));
     let mut loss = LossReport::default();
     for (index, field) in dbf_layout.fields.iter().enumerate() {
         observe_native(

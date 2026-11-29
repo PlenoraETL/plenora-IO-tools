@@ -10,6 +10,10 @@
 //! direttamente a WKB, attributi in builder tipizzati (niente intermedio
 //! `serde_json::Value` per colonna). La scrittura resta bufferizzante nella v1.
 #![forbid(unsafe_code)]
+
+use driver_common::observations::AttributeObservations;
+
+use driver_common::inferred_columns::InferredColumns;
 use plenora_io_core::{SourceData, SourceReader};
 use serde_json::Value as JsonValue;
 
@@ -30,9 +34,9 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
-use arrow_array::{
-    Array, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
-};
+#[cfg(test)]
+use arrow_array::StringArray;
+use arrow_array::{Array, BinaryArray, RecordBatch};
 use arrow_schema::{Field, Schema, SchemaRef};
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{
@@ -42,7 +46,7 @@ use serde::Deserialize;
 
 use driver_common::{
     classify_i64, classify_u64, geometry_field, geometry_index, ColType, InferredColumnBuilder,
-    ObservedValueClass, TypeAccumulator, ValidatedArray, OGC_CRS84,
+    ObservedValueClass, ValidatedArray, OGC_CRS84,
 };
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
@@ -57,7 +61,7 @@ use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{read_row_error, with_write_validation, WritePlan};
 use plenora_io_model::contract::{
-    DataContract, FieldId, GeometryColumnContract, GeometryType, LayerContract, LayerId,
+    FieldId, GeometryColumnContract, GeometryType, LayerContract, LayerId,
 };
 use plenora_io_model::crs::ResolvedCrs;
 
@@ -111,22 +115,8 @@ impl FormatDriver for GeoJsonDriver {
         // faceva sembrare ignoranza. Una FeatureCollection vuota veniva
         // rifiutata verso ogni sink che pretende i tipi in anticipo.
         geometria.set_exact_geometry_types(tipi);
-        let fields = schema
-            .fields()
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                if i == 0 {
-                    plenora_io_model::geometry::with_geometry_contract_metadata(f, &geometria)
-                } else {
-                    f.as_ref().clone()
-                }
-            })
-            .collect::<Vec<_>>();
-        let schema = plenora_io_model::geometry::with_contract_version(std::sync::Arc::new(
-            arrow_schema::Schema::new_with_metadata(fields, schema.metadata().clone()),
-        ));
-        let contract = DataContract::new(schema, Some(geometria));
+        let contract =
+            driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometria));
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -268,30 +258,7 @@ impl OpenDatasetHandle for GeoJsonDataset {
 /// Le stesse in inferenza e in lettura: un tetto che vale in una passata e non
 /// nell'altra sarebbe peggio che non averlo, perche' il rifiuto arriverebbe a
 /// meta' lettura invece che all'apertura.
-#[derive(Clone, Copy)]
-struct QuoteInferenza {
-    row_limit: Option<u64>,
-    /// Tetto sui byte del testo grezzo di una geometria, applicato **prima**
-    /// di deserializzarla: e' li' che l'AST verrebbe allocato.
-    cella: WkbLimits,
-    /// Tetto sulle feature visitate.
-    ///
-    /// Non e' `max_input_entries`: quella governa l'enumerazione della
-    /// sorgente e il preflight l'ha gia' applicata al file. Applicarla di
-    /// nuovo alle feature sarebbe la stessa quota contata due volte, e al
-    /// valore predefinito rifiuterebbe un `GeoJSON` di dimensioni ordinarie.
-    feature: u64,
-}
-
-impl QuoteInferenza {
-    fn from_read_options(opts: &ReadOptions) -> Self {
-        Self {
-            row_limit: opts.row_limit,
-            cella: opts.wkb_limits(),
-            feature: u64::try_from(opts.max_rows()).unwrap_or(u64::MAX),
-        }
-    }
-}
+type QuoteInferenza = plenora_io_core::parser_limits::GeometryRows;
 
 /// Cio' che la passata di inferenza sa dire del file: lo schema, le colonne
 /// con il tipo accumulato, e i tipi geometrici visti.
@@ -306,7 +273,7 @@ fn infer_schema(path: &SourceData, quote: QuoteInferenza) -> Result<SchemaInferi
     let file = path.open()?;
     let mut accs = SchemaAccumulators {
         row_limit: quote.row_limit,
-        max_feature: quote.feature,
+        max_feature: driver_common::saturating_u64(quote.righe),
         ..SchemaAccumulators::default()
     };
     let mut de = serde_json::Deserializer::from_reader(json_input(file)?);
@@ -330,9 +297,7 @@ fn infer_schema(path: &SourceData, quote: QuoteInferenza) -> Result<SchemaInferi
     }
     let tipi: Vec<GeometryType> = accs.tipi_geometrici.iter().copied().collect();
     let loss = accs.native_report();
-    let cols = accs
-        .into_columns()
-        .map_err(|motivo| err(&PublicMessage::Curated(motivo)))?;
+    let cols = accs.into_columns();
     let mut fields = vec![geometry_field(GEOMETRY, OGC_CRS84)];
     for (k, ct) in &cols {
         fields.push(Field::new(k, ct.arrow_data_type(), true));
@@ -347,10 +312,8 @@ struct SchemaAccumulators {
     row_limit: Option<u64>,
     limit_reached: bool,
     loss: LossReport,
-    observations: Vec<[u64; 9]>,
-    names: Vec<String>,
-    indices: HashMap<String, usize>,
-    values: Vec<TypeAccumulator>,
+    observations: Vec<AttributeObservations>,
+    columns: InferredColumns<String>,
     source_rows_seen: u64,
     /// Tetto sulle feature visitate dalla passata di inferenza. Zero significa
     /// "non ancora configurato", e non puo' capitare: `infer_schema` lo
@@ -376,7 +339,7 @@ struct SchemaAccumulators {
 impl SchemaAccumulators {
     fn native_report(&self) -> LossReport {
         let mut loss = self.loss.clone();
-        let mut fields: Vec<_> = self.indices.iter().collect();
+        let mut fields: Vec<_> = self.columns.indices().iter().collect();
         fields.sort_by(|a, b| a.0.cmp(b.0));
         if fields
             .iter()
@@ -396,7 +359,7 @@ impl SchemaAccumulators {
         for (field, (_, index)) in fields.iter().enumerate() {
             let counts = self.observations[**index];
             let position = Some(field as u64 + 1);
-            let total: u64 = counts[..6].iter().sum();
+            let total: u64 = counts.total();
             observe_native(
                 &mut loss,
                 NATIVE_READ,
@@ -409,7 +372,7 @@ impl SchemaAccumulators {
                 &mut loss,
                 NATIVE_READ,
                 NativeElement::NumberPrecision,
-                counts[8],
+                counts.precision,
                 0,
                 position,
             );
@@ -417,15 +380,11 @@ impl SchemaAccumulators {
                 &mut loss,
                 NATIVE_READ,
                 NativeElement::StructuredValue,
-                counts[6],
+                counts.structured,
                 0,
                 position,
             );
-            let converted = match self.values[**index].column_type() {
-                ColType::Text => counts[1] + counts[2] + counts[3] + counts[4] + counts[7],
-                ColType::Number => counts[1] + counts[2],
-                ColType::Integer | ColType::Boolean => 0,
-            };
+            let converted = counts.converted(self.columns[**index].column_type());
             observe_native(
                 &mut loss,
                 NATIVE_READ,
@@ -439,14 +398,9 @@ impl SchemaAccumulators {
     }
 
     fn index_for(&mut self, name: &str) -> usize {
-        if let Some(index) = self.indices.get(name) {
-            return *index;
-        }
-        let index = self.values.len();
-        self.indices.insert(name.to_owned(), index);
-        self.values.push(TypeAccumulator::default());
-        self.observations.push([0; 9]);
-        self.names.push(name.to_owned());
+        let index = self.columns.index_for(name);
+        self.observations
+            .resize(self.columns.len(), AttributeObservations::default());
         index
     }
 
@@ -456,26 +410,15 @@ impl SchemaAccumulators {
         value: ObservedValueClass,
     ) -> std::result::Result<(), &'static str> {
         let accumulator = self
-            .values
-            .get_mut(index)
+            .columns
+            .at_mut(index)
             .ok_or("indice di inferenza GeoJSON incoerente")?;
         accumulator.observe(value);
         Ok(())
     }
 
-    fn into_columns(self) -> std::result::Result<Vec<(String, ColType)>, &'static str> {
-        let Self {
-            indices, values, ..
-        } = self;
-        let mut columns = Vec::with_capacity(indices.len());
-        for (name, index) in indices {
-            let accumulator = values
-                .get(index)
-                .ok_or("indice di inferenza GeoJSON incoerente")?;
-            columns.push((name, accumulator.column_type()));
-        }
-        columns.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        Ok(columns)
+    fn into_columns(self) -> Vec<(String, ColType)> {
+        self.columns.into_columns(DESCRIPTOR.column_order())
     }
 }
 
@@ -869,24 +812,15 @@ impl<'de> Visitor<'de> for PropsVisitor<'_> {
         while let Some(index) = map.next_key_seed(SchemaKeySeed { accs: self.accs })? {
             let raw = map.next_value::<Box<serde_json::value::RawValue>>()?;
             let tag: TypeTag = serde_json::from_str(raw.get()).map_err(A::Error::custom)?;
-            if matches!(tag.0, ObservedValueClass::Number)
-                && driver_common::decimal_value_changes(raw.get())
-            {
-                self.accs.observations[index][8] += 1;
-            }
-            let class = match tag.0 {
-                ObservedValueClass::Null => 0,
-                ObservedValueClass::Integer => 1,
-                ObservedValueClass::WideInteger => 2,
-                ObservedValueClass::Number => 3,
-                ObservedValueClass::Boolean => 4,
-                ObservedValueClass::Text => 5,
-            };
-            self.accs.observations[index][class] += 1;
-            self.accs.observations[index][6] += u64::from(tag.1);
-            self.accs.observations[index][7] += u64::from(tag.2);
+            self.accs.observations[index].observe(
+                tag.0,
+                tag.1,
+                tag.2,
+                matches!(tag.0, ObservedValueClass::Number)
+                    && driver_common::decimal_value_changes(raw.get()),
+            );
             if let Some(prior) = previous {
-                if self.accs.names[prior] > self.accs.names[index] {
+                if self.accs.columns.names()[prior] > self.accs.columns.names()[index] {
                     observe_native(
                         &mut self.accs.loss,
                         NATIVE_READ,
@@ -975,7 +909,7 @@ fn spawn_parser(
             output: RowOutput::Worker(emitter),
             geom: include_geometry.then(BinaryBuilder::new),
             wkb_buf: Vec::new(),
-            limiti_wkb: quote.cella,
+            limiti_wkb: quote.cella_wkt,
             builders: cols
                 .iter()
                 .map(|(_, column_type)| InferredColumnBuilder::new(*column_type))
@@ -1707,22 +1641,22 @@ pub fn __fuzz_read_geojson(bytes: &[u8]) -> std::result::Result<usize, String> {
     // incontrare.
     let quote = QuoteInferenza {
         row_limit: None,
-        cella: WkbLimits {
+        cella_wkt: WkbLimits {
             max_cell_bytes: 1_048_576,
             max_components: 100_000,
             max_depth: 32,
         },
-        feature: 100_000,
+        righe: 100_000,
     };
     let mut accs = SchemaAccumulators {
         row_limit: quote.row_limit,
-        max_feature: quote.feature,
+        max_feature: driver_common::saturating_u64(quote.righe),
         ..SchemaAccumulators::default()
     };
     serde_json::Deserializer::from_reader(Cursor::new(bytes))
         .deserialize_map(TopVisitor { accs: &mut accs })
         .map_err(|e| e.to_string())?;
-    let cols = accs.into_columns().map_err(str::to_owned)?;
+    let cols = accs.into_columns();
     let mut fields = vec![geometry_field(GEOMETRY, OGC_CRS84)];
     for (k, ct) in &cols {
         fields.push(Field::new(k, ct.arrow_data_type(), true));
@@ -1744,7 +1678,7 @@ pub fn __fuzz_read_geojson(bytes: &[u8]) -> std::result::Result<usize, String> {
         output: RowOutput::Discard,
         geom: Some(BinaryBuilder::new()),
         wkb_buf: Vec::new(),
-        limiti_wkb: quote.cella,
+        limiti_wkb: quote.cella_wkt,
         builders: cols
             .iter()
             .map(|(_, column_type)| InferredColumnBuilder::new(*column_type))
@@ -1825,26 +1759,39 @@ impl FormatWriter for GeoJsonWriter {
         self.first = first;
         Ok(())
     }
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let mut w = self
-            .writer
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-        w.write_all(b"]}")?;
-        w.flush()?;
-        drop(w);
-        self.loss.merge(&self.metadata_check.compare(
-            &GeoJsonDriver,
-            plenora_io_core::loss_table::NativeDriver::GeoJson,
-            self.staging.path()?,
-        )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                let mut w = this
+                    .writer
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+                w.write_all(b"]}")?;
+                w.flush()?;
+                drop(w);
+
+                Ok((this, ()))
+            },
+            |(this, ())| {
+                this.metadata_check.compare(
+                    &GeoJsonDriver,
+                    plenora_io_core::loss_table::NativeDriver::GeoJson,
+                    this.staging.path()?,
+                )
+            },
+            |(mut this, ())| {
+                let (bytes, outcome) = this.staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, ())| std::mem::take(&mut this.loss),
+        )
     }
 }
 
@@ -1894,17 +1841,20 @@ fn write_feature<W: Write>(
 /// Valore di proprietà scritto DIRETTAMENTE: scalari senza `serde_json::Value`,
 /// stringhe escapate via `to_writer(&str)`, tipi non comuni via fallback.
 fn write_json_value<W: Write>(w: &mut W, col: &ValidatedArray, row: usize) -> Result<()> {
-    if col.is_null(row) {
+    let scalar = col.scalar(row)?;
+    if matches!(scalar, driver_common::scalar::Scalar::Null) {
         w.write_all(b"null")?;
         return Ok(());
     }
-    if let Some(a) = col.as_any().downcast_ref::<StringArray>() {
-        serde_json::to_writer(&mut *w, a.value(row))
+    if let driver_common::scalar::Scalar::Text(value) = scalar {
+        serde_json::to_writer(&mut *w, value)
             .map_err(|_| err(&PublicMessage::Curated("serializzazione JSON fallita")))?;
-    } else if let Some(a) = col.as_any().downcast_ref::<Int64Array>() {
-        write!(w, "{}", a.value(row))?;
-    } else if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
-        let v = a.value(row);
+    } else if let driver_common::scalar::Scalar::Signed(value) = scalar {
+        write!(w, "{value}")?;
+    } else if let (driver_common::scalar::Scalar::Float(value), arrow_schema::DataType::Float64) =
+        (scalar, col.data_type())
+    {
+        let v = value;
         if v.is_finite() {
             // serde_json (ryu): round-trippabile anche per f64 estremi.
             serde_json::to_writer(&mut *w, &v)
@@ -1914,8 +1864,8 @@ fn write_json_value<W: Write>(w: &mut W, col: &ValidatedArray, row: usize) -> Re
                 "Float64 non finito non rappresentabile in GeoJSON",
             )));
         }
-    } else if let Some(a) = col.as_any().downcast_ref::<BooleanArray>() {
-        w.write_all(if a.value(row) { b"true" } else { b"false" })?;
+    } else if let driver_common::scalar::Scalar::Boolean(value) = scalar {
+        w.write_all(if value { b"true" } else { b"false" })?;
     } else {
         serde_json::to_writer(&mut *w, &col.json(row)?)
             .map_err(|_| err(&PublicMessage::Curated("serializzazione JSON fallita")))?;

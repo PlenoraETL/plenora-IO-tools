@@ -4,12 +4,18 @@
 #![forbid(unsafe_code)]
 
 pub mod capabilities;
+pub mod crs_evidence;
+pub mod crs_output;
 pub mod dataset_files;
 pub mod descriptor;
 pub mod driver;
 pub mod ewkb;
+pub mod finalization;
 pub mod loss;
 pub mod loss_table;
+pub mod native_spool;
+pub mod options;
+pub mod parser_limits;
 pub mod property_plan;
 pub mod publish;
 // Le radici che l'artefatto porta con se': il **piano** sta qui, in un posto

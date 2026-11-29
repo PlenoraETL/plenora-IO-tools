@@ -2,14 +2,19 @@
 //! Lettura a pagine su rowid; scrittura transazionale su file di staging.
 #![forbid(unsafe_code)]
 
+use plenora_io_core::crs_output::{self, CrsOutput};
+
+use plenora_io_core::crs_evidence::NativeCrsEvidence;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use arrow_array::builder::{BinaryBuilder, Float64Builder, Int64Builder, StringBuilder};
+use arrow_array::{Array, ArrayRef, BinaryArray, RecordBatch, RecordBatchOptions};
+#[cfg(test)]
 use arrow_array::{
-    Array, ArrayRef, BinaryArray, BinaryViewArray, BooleanArray, FixedSizeBinaryArray,
-    Float16Array, Float32Array, Float64Array, Int16Array, Int32Array, Int64Array, Int8Array,
-    LargeBinaryArray, LargeStringArray, RecordBatch, RecordBatchOptions, StringArray,
+    BinaryViewArray, BooleanArray, FixedSizeBinaryArray, Float16Array, Float32Array, Float64Array,
+    Int16Array, Int32Array, Int64Array, Int8Array, LargeBinaryArray, LargeStringArray, StringArray,
     StringViewArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
 };
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
@@ -35,11 +40,10 @@ use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
 };
-use plenora_io_model::crs::{CrsDefinitionFormat, CrsResolution, RawCrs, ResolvedCrs};
+use plenora_io_model::crs::{RawCrs, ResolvedCrs};
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::wkb::decode_wkb;
 
-use plenora_io_model::wkb::membro_ammesso;
 use plenora_io_model::{NumeroStrutturale, PlenoraIoError, PublicMessage, Result};
 
 fn err(reason: &PublicMessage) -> PlenoraIoError {
@@ -337,12 +341,8 @@ impl FormatDriver for GpkgDriver {
                 let mut crs = crs_for(&conn, table_meta.srs_id)?;
                 if matches!(table_meta.srs_id, 0 | -1) {
                     if let Some(id) = opts.assume_crs.as_deref() {
-                        crs = ResolvedCrs::new(
-                            Some(id.to_owned()),
-                            plenora_io_model::crs::crs_kind_for(Some(id), None, "gpkg")?,
-                            None,
-                        )
-                        .stored_east_first();
+                        crs = NativeCrsEvidence::new(Some(id.to_owned()), None)
+                            .resolve(&DESCRIPTOR, true)?;
                     }
                 }
                 let rtree_table = registered_rtree(&conn, &table_meta.table, &table_meta.geom_col)?;
@@ -371,21 +371,19 @@ impl FormatDriver for GpkgDriver {
                 } else {
                     i32::try_from(table_meta.srs_id).ok()
                 };
-                if let Some(geometry_type) = gpkg_geometry_type(&table_meta.geometry_type_name) {
+                let declared_type = gpkg_geometry_type(&table_meta.geometry_type_name);
+                let (observed, strict_error) = tipi_geometrici_osservati(
+                    &conn,
+                    &table_meta.table,
+                    &table_meta.geom_col,
+                    opts.max_rows(),
+                    &opts.wkb_limits(),
+                    declared_type.is_none(),
+                )?;
+                if let Some(geometry_type) = declared_type {
                     geometry.set_exact_geometry_types(vec![geometry_type]);
-                } else {
-                    // Il tipo dichiarato e' generico: quali tipi ci siano lo dicono
-                    // le geometrie, non l'intestazione della tabella.
-                    let osservati = tipi_geometrici_osservati(
-                        &conn,
-                        &table_meta.table,
-                        &table_meta.geom_col,
-                        opts.max_rows(),
-                        &opts.wkb_limits(),
-                    )?;
-                    if !osservati.is_empty() {
-                        geometry.set_exact_geometry_types(osservati);
-                    }
+                } else if !observed.is_empty() {
+                    geometry.set_exact_geometry_types(observed);
                 }
                 geometry.native_metadata.insert(
                     "gpkg.geometry_type_name".to_owned(),
@@ -401,10 +399,8 @@ impl FormatDriver for GpkgDriver {
                     "gpkg.rtree_index".to_owned(),
                     rtree_table.is_some().to_string(),
                 );
-                let contract = DataContract::new(
-                    plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry),
-                    Some(geometry),
-                );
+                let contract =
+                    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometry));
                 #[cfg(test)]
                 {
                     plenora_io_model::primary::validate_contract(&contract)?;
@@ -428,6 +424,10 @@ impl FormatDriver for GpkgDriver {
                         "gpkg_geometry_columns.srs_id fuori dal range i32; GeoPackage non conforme",
                     ))
                 })?;
+                // Le verifiche native del catalogo mantengono la precedenza.
+                if let Some(error) = strict_error {
+                    return Err(error);
+                }
                 let meta = LayerRead {
                     rtree_table,
                     table: table_meta.table.clone(),
@@ -1215,25 +1215,35 @@ impl FormatWriter for GpkgWriter {
         insert_batch(conn, a, batch, &self.limiti_wkb)
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let conn = self
-            .conn
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-        conn.execute_batch("COMMIT").map_err(sql_err)?;
-        drop(conn);
-        self.loss.merge(&self.metadata_check.compare(
-            &GpkgDriver,
-            NativeDriver::Gpkg,
-            self.staging.path()?,
-        )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss.clone(),
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                let conn = this
+                    .conn
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+                conn.execute_batch("COMMIT").map_err(sql_err)?;
+                drop(conn);
+
+                Ok((this, ()))
+            },
+            |(this, ())| {
+                this.metadata_check
+                    .compare(&GpkgDriver, NativeDriver::Gpkg, this.staging.path()?)
+            },
+            |(mut this, ())| {
+                let (bytes, outcome) = this.staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, ())| std::mem::take(&mut this.loss),
+        )
     }
 }
 
@@ -1252,6 +1262,7 @@ fn insert_batch(
         .filter(|i| *i != a.geom_idx)
         .collect();
     let mut stmt = conn.prepare_cached(&a.insert_sql).map_err(sql_err)?;
+    let cells = driver_common::ValidatedArray::columns(batch.columns())?;
     let mut geometry_blob = Vec::new();
     for row in 0..batch.num_rows() {
         geometry_blob.clear();
@@ -1268,7 +1279,7 @@ fn insert_batch(
             geometry_blob.extend_from_slice(payload);
             Some(geometry_blob.as_slice())
         };
-        execute_insert_row(&mut stmt, batch, &attr_idx, row, geometry)?;
+        execute_insert_row(&mut stmt, batch, &cells, &attr_idx, row, geometry)?;
     }
     Ok(())
 }
@@ -1276,6 +1287,7 @@ fn insert_batch(
 fn execute_insert_row(
     statement: &mut Statement<'_>,
     batch: &RecordBatch,
+    cells: &[driver_common::ValidatedArray],
     attribute_indices: &[usize],
     row: usize,
     geometry: Option<&[u8]>,
@@ -1283,7 +1295,7 @@ fn execute_insert_row(
     let mut params = Vec::with_capacity(1 + attribute_indices.len());
     params.push(geometry.map_or(BorrowedSqlValue::Null, BorrowedSqlValue::Blob));
     for &index in attribute_indices {
-        let value = arrow_cell_to_sql_ref(batch.column(index), row)?;
+        let value = sql_scalar(cells[index].scalar(row)?, cells[index].data_type())?;
         affinity::validate_value(batch.schema().field(index), &value)?;
         params.push(value);
     }
@@ -1314,6 +1326,7 @@ impl ToSql for BorrowedSqlValue<'_> {
     }
 }
 
+#[cfg(test)]
 fn arrow_cell_to_sql_ref(array: &ArrayRef, row: usize) -> Result<BorrowedSqlValue<'_>> {
     if array.is_null(row) {
         return Ok(BorrowedSqlValue::Null);
@@ -1404,10 +1417,47 @@ fn arrow_cell_to_sql_ref(array: &ArrayRef, row: usize) -> Result<BorrowedSqlValu
     ))
 }
 
+fn sql_scalar<'a>(
+    scalar: driver_common::scalar::Scalar<'a>,
+    data_type: &DataType,
+) -> Result<BorrowedSqlValue<'a>> {
+    use driver_common::scalar::Scalar;
+    Ok(match scalar {
+        Scalar::Null => BorrowedSqlValue::Null,
+        Scalar::Signed(v) => BorrowedSqlValue::Integer(v),
+        Scalar::Unsigned(v) => BorrowedSqlValue::Integer(i64::try_from(v).map_err(|_| {
+            err(&PublicMessage::Curated(
+                "UInt64 oltre i64::MAX non rappresentabile come INTEGER GeoPackage",
+            ))
+        })?),
+        Scalar::Boolean(v) => BorrowedSqlValue::Integer(i64::from(v)),
+        Scalar::Float(v) => {
+            if !v.is_finite() {
+                return Err(err(&PublicMessage::Curated(match data_type {
+                    DataType::Float16 => "Float16 non finito non rappresentabile in GeoPackage",
+                    DataType::Float32 => "Float32 non finito non rappresentabile in GeoPackage",
+                    _ => "Float64 non finito non rappresentabile in GeoPackage",
+                })));
+            }
+            real_to_sql_ref(v)?
+        }
+        Scalar::Text(v) => BorrowedSqlValue::Text(v),
+        Scalar::Binary(v) => BorrowedSqlValue::Blob(v),
+        Scalar::Other => {
+            return Err(plenora_io_core::capabilities::unsupported_arrow_type(
+                data_type,
+            ))
+        }
+    })
+}
+
 // --- helpers comuni --------------------------------------------------------
 
 fn real_to_sql_ref(value: f64) -> Result<BorrowedSqlValue<'static>> {
-    if value == 0.0 && value.is_sign_negative() {
+    if DESCRIPTOR.scalar_constraints().reject_negative_zero
+        && value == 0.0
+        && value.is_sign_negative()
+    {
         return Err(err(&PublicMessage::Curated(
             "zero negativo non rappresentabile senza perdita del segno in REAL GeoPackage",
         )));
@@ -1636,15 +1686,18 @@ const fn gpkg_dimensions(z: i64, m: i64) -> CoordinateDimensions {
 /// Inferisce i tipi geometrici presenti con una scansione O(righe), memoria O(tipi distinti), quota
 /// righe e limiti WKB per cella.
 ///
-/// Salta i blob illeggibili: il rifiuto e la diagnostica di riga
-/// spettano alla lettura effettiva.
+/// Conserva inferenza e quote native; differisce il nuovo rifiuto strutturale
+/// finche le verifiche del catalogo hanno mantenuto la propria precedenza.
 fn tipi_geometrici_osservati(
     conn: &Connection,
     tabella: &str,
     colonna: &str,
     max_righe: usize,
     limiti: &plenora_io_model::limits::WkbLimits,
-) -> Result<Vec<GeometryType>> {
+    infer_types: bool,
+) -> Result<(Vec<GeometryType>, Option<PlenoraIoError>)> {
+    use driver_common::wkb_visit::VisitError;
+
     let sql = format!(
         "SELECT \"{}\" FROM \"{}\" WHERE \"{}\" IS NOT NULL LIMIT {}",
         colonna.replace('"', "\"\""),
@@ -1655,16 +1708,43 @@ fn tipi_geometrici_osservati(
     let mut statement = conn.prepare(&sql).map_err(sql_err)?;
     let mut righe = statement.query([]).map_err(sql_err)?;
     let mut visti = BTreeSet::new();
+    let mut strict_error = None;
     while let Some(riga) = righe.next().map_err(sql_err)? {
-        let blob: Vec<u8> = riga.get(0).map_err(sql_err)?;
+        let blob = if infer_types {
+            std::borrow::Cow::Owned(riga.get::<_, Vec<u8>>(0).map_err(sql_err)?)
+        } else if let ValueRef::Blob(blob) = riga.get_ref(0).map_err(sql_err)? {
+            std::borrow::Cow::Borrowed(blob)
+        } else {
+            // Un tipo SQLite incompatibile conserva la diagnostica del reader.
+            continue;
+        };
         let Ok(payload) = strip_gpkg_header(&blob) else {
             continue;
         };
+        // 10.1.0: i difetti strutturali si rilevano gia' durante inspect.
+        // Le quote configurate mantengono invece la precedenza e la fase del reader.
+        match driver_common::wkb_visit::visit(payload, limiti, DESCRIPTOR.wkb_visit_policy()) {
+            Err(VisitError::Quota(_)) => continue,
+            Err(VisitError::Depth)
+                if limiti.max_depth < DESCRIPTOR.wkb_visit_policy().max_depth =>
+            {
+                continue
+            }
+            Err(error) => {
+                strict_error.get_or_insert_with(|| {
+                    error.into_error(err, plenora_io_model::ErrorPhase::Read)
+                });
+            }
+            Ok(_) => {}
+        }
+        if !infer_types {
+            continue;
+        }
         if let Ok(ispezione) = plenora_io_model::wkb::inspect_wkb(payload, limiti) {
             visti.insert(ispezione.geometry_type);
         }
     }
-    Ok(visti.into_iter().collect())
+    Ok((visti.into_iter().collect(), strict_error))
 }
 
 fn gpkg_geometry_type(name: &str) -> Option<GeometryType> {
@@ -1771,12 +1851,11 @@ fn crs_for(conn: &Connection, srs_id: i64) -> Result<ResolvedCrs> {
             // Il genere dalla radice della definizione, con la regola comune
             // dei driver. Fino al 24/10 si cercava `PROJCS[` nel testo, e un
             // `PROJECTEDCRS[...]` usciva geografico, `lon_lat`.
-            let kind =
-                plenora_io_model::crs::crs_kind_for(Some(&id), definition.as_deref(), "gpkg")?;
+
             // GeoPackage memorizza x = easting o longitudine, y = northing o
             // latitudine, qualunque sia il CRS (GPKG 1.3, 2.1.3.1.1): l'ordine
             // si dichiara dal formato, non dal registro (GEO-002).
-            Ok(ResolvedCrs::new(Some(id), kind, definition).stored_east_first())
+            NativeCrsEvidence::new(Some(id), definition).resolve(&DESCRIPTOR, true)
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             let raw = RawCrs::new(format!("GeoPackage srs_id={srs_id}"), None);
@@ -1879,426 +1958,15 @@ impl WkbShape {
     }
 }
 
-/// I budget della visita ricorsiva, presi dal contratto del bordo.
-///
-/// La profondita' viaggia come parametro — come in `read_geometry` di
-/// `wkb_lossless` — perche' un contatore condiviso andrebbe ripristinato su
-/// ogni via d'uscita; i componenti sono invece un budget **consumato**, e non
-/// si ripristinano: contano quanto e' costata la visita in tutto.
-struct BudgetForma {
-    profondita_massima: usize,
-    componenti_residui: usize,
-}
-
-impl BudgetForma {
-    const fn nuovo(limiti: &WkbLimits) -> Self {
-        // Lo stesso tetto effettivo del parser condiviso: la profondita' di
-        // GEO-011, che una quota puo' stringere e non allargare.
-        let profondita = plenora_io_model::limits::PROFONDITA_WKB_CONTRATTO;
-        Self {
-            profondita_massima: if limiti.max_depth < profondita {
-                limiti.max_depth
-            } else {
-                profondita
-            },
-            componenti_residui: limiti.max_components,
-        }
-    }
-
-    /// Addebita coordinate e geometrie figlie come il parser condiviso, escludendo radice e
-    /// anelli. L’esaurimento rifiuta il payload senza restituire un verdetto parziale di vuoto.
-    fn addebita(&mut self, quanti: usize) -> Result<()> {
-        self.componenti_residui = self.componenti_residui.checked_sub(quanti).ok_or_else(|| {
-            plenora_io_model::quota::Quota::WkbComponents
-                .exceeded(plenora_io_model::ErrorPhase::Write)
-        })?;
-        Ok(())
-    }
-}
-
-/// Un conteggio dichiarato sta nei byte che restano?
-///
-/// E' `Reader::ensure_count` del parser condiviso: prima di addebitare o
-/// allocare qualunque cosa, un conteggio che pretende piu' byte di quanti il
-/// payload ne abbia e' gia' falso. Senza, un `count` ostile veniva scoperto
-/// solo dal primo elemento troncato -- stesso esito, ma dopo aver lavorato.
-fn conteggio_plausibile(dichiarati: u32, unita: usize, rimanenti: usize) -> Result<usize> {
-    let quanti = usize::try_from(dichiarati).map_err(|_| oltre_il_tipo())?;
-    match quanti.checked_mul(unita) {
-        Some(richiesti) if richiesti <= rimanenti => Ok(quanti),
-        _ => Err(err(&PublicMessage::Curated(
-            "conteggio WKB oltre i byte disponibili",
-        ))),
-    }
-}
-
-/// La forma di una geometria, con la sua lunghezza quando e' misurabile.
-enum FormaMisurata {
-    /// Forma, lunghezza e tipo base: la scansione dei fratelli puo'
-    /// proseguire, e il genitore puo' chiedersi se quel figlio gli e' ammesso.
-    Nota {
-        forma: WkbShape,
-        byte: usize,
-        tipo: u32,
-    },
-    /// Tipo che questa classificazione non sa dimensionare. Non e' un errore
-    /// del payload: e' il limite dichiarato di questa funzione, e da qui in
-    /// poi nemmeno i fratelli sono raggiungibili.
-    Indeterminata,
-}
-
-/// Un `u32` nell'endianess del payload, se il payload arriva fin li'.
-///
-/// Restituisce `Option` invece di `Result` perche' il messaggio dipende da
-/// **che cosa** mancava, e la scelta appartiene al chiamante: qui non si sa se
-/// il numero assente fosse un conteggio, un tipo o un SRID.
-fn leggi_u32(payload: &[u8], posizione: usize, little_endian: bool) -> Option<u32> {
-    let fine = posizione.checked_add(4)?;
-    let grezzo = payload.get(posizione..fine)?;
-    let byte: [u8; 4] = grezzo.try_into().ok()?;
-    Some(if little_endian {
-        u32::from_le_bytes(byte)
-    } else {
-        u32::from_be_bytes(byte)
-    })
-}
-
-fn troncato() -> PlenoraIoError {
-    err(&PublicMessage::Curated("WKB troncato: manca il conteggio"))
-}
-
-fn oltre_il_tipo() -> PlenoraIoError {
-    err(&PublicMessage::Curated("overflow delle dimensioni WKB"))
-}
-
-/// Forma e lunghezza di un punto: tutte le coordinate `NaN` significa vuoto.
-fn forma_del_punto(
-    payload: &[u8],
-    cursore: usize,
-    byte_coordinata: usize,
-    little_endian: bool,
-    budget: &mut BudgetForma,
-) -> Result<FormaMisurata> {
-    // Una coordinata, come `charge_coordinate` nel parser condiviso.
-    budget.addebita(1)?;
-    let fine = cursore
-        .checked_add(byte_coordinata)
-        .ok_or_else(oltre_il_tipo)?;
-    let coordinate = payload.get(cursore..fine).ok_or_else(|| {
-        err(&PublicMessage::Curated(
-            "WKB Point troncato: mancano le coordinate",
-        ))
-    })?;
-    let mut tutte_nan = true;
-    // `as_chunks` invece di `chunks_exact`: da' `&[[u8; 8]]` e non `&[&[u8]]`,
-    // quindi la conversione all'array -- che qui non poteva fallire, e il cui
-    // ramo d'errore era codice morto -- non serve piu'.
-    for byte in coordinate.as_chunks::<8>().0 {
-        let valore = if little_endian {
-            f64::from_le_bytes(*byte)
-        } else {
-            f64::from_be_bytes(*byte)
-        };
-        if !valore.is_nan() {
-            tutte_nan = false;
-            break;
-        }
-    }
-    Ok(FormaMisurata::Nota {
-        forma: if tutte_nan {
-            WkbShape::Empty
-        } else {
-            WkbShape::NonEmpty
-        },
-        byte: fine,
-        tipo: 1,
-    })
-}
-
-/// Una sequenza di punti — `LineString` e `CircularString`, stesso layout.
-fn forma_della_sequenza(
-    payload: &[u8],
-    cursore: usize,
-    byte_coordinata: usize,
-    little_endian: bool,
-    tipo: u32,
-    budget: &mut BudgetForma,
-) -> Result<FormaMisurata> {
-    let (punti, fine) = salta_i_punti(payload, cursore, byte_coordinata, little_endian, budget)?;
-    Ok(FormaMisurata::Nota {
-        forma: if punti == 0 {
-            WkbShape::Empty
-        } else {
-            WkbShape::NonEmpty
-        },
-        byte: fine,
-        tipo,
-    })
-}
-
-/// Legge un conteggio di punti e salta le loro coordinate: `(punti, fine)`.
-///
-/// Le coordinate non vengono guardate — per la forma basta sapere quante sono
-/// — ma la loro **presenza** si': un conteggio che dichiara punti che il
-/// payload non contiene e' troncamento, non una sequenza vuota.
-fn salta_i_punti(
-    payload: &[u8],
-    posizione: usize,
-    byte_coordinata: usize,
-    little_endian: bool,
-    budget: &mut BudgetForma,
-) -> Result<(usize, usize)> {
-    let dichiarati = leggi_u32(payload, posizione, little_endian).ok_or_else(troncato)?;
-    let dopo = posizione.checked_add(4).ok_or_else(oltre_il_tipo)?;
-    let rimanenti = payload.len().saturating_sub(dopo);
-    // Prima la plausibilita' in byte, poi l'addebito: e' l'ordine di
-    // `skip_coordinates`, e conta -- un conteggio ostile non deve poter
-    // esaurire il budget prima di essere riconosciuto impossibile.
-    let punti = conteggio_plausibile(dichiarati, byte_coordinata, rimanenti)?;
-    budget.addebita(punti)?;
-    let corpo = punti
-        .checked_mul(byte_coordinata)
-        .ok_or_else(oltre_il_tipo)?;
-    let fine = dopo.checked_add(corpo).ok_or_else(oltre_il_tipo)?;
-    if payload.len() < fine {
-        return Err(err(&PublicMessage::Curated(
-            "WKB troncato: mancano le coordinate dichiarate",
-        )));
-    }
-    Ok((punti, fine))
-}
-
-/// Poligono e triangolo: vuoti quando **nessun** anello porta punti.
-///
-/// Zero anelli e' la forma canonica del vuoto; un anello dichiarato con zero
-/// punti non aggiunge contenuto, e trattarlo come contenuto direbbe «non
-/// vuoto» di una geometria che non ha un solo vertice.
-fn forma_del_poligono(
-    payload: &[u8],
-    cursore: usize,
-    byte_coordinata: usize,
-    little_endian: bool,
-    tipo: u32,
-    budget: &mut BudgetForma,
-) -> Result<FormaMisurata> {
-    let dichiarati = leggi_u32(payload, cursore, little_endian).ok_or_else(troncato)?;
-    let mut posizione = cursore.checked_add(4).ok_or_else(oltre_il_tipo)?;
-    // Quattro byte a testa: e' l'intestazione minima di un anello, e l'unita'
-    // che `inspect_geometry` usa per lo stesso conteggio. Gli anelli **non**
-    // vengono addebitati: a costare sono i loro punti.
-    let anelli = conteggio_plausibile(dichiarati, 4, payload.len().saturating_sub(posizione))?;
-    let mut con_punti = false;
-    for _ in 0..anelli {
-        let (punti, fine) =
-            salta_i_punti(payload, posizione, byte_coordinata, little_endian, budget)?;
-        posizione = fine;
-        if punti > 0 {
-            con_punti = true;
-        }
-    }
-    Ok(FormaMisurata::Nota {
-        forma: if con_punti {
-            WkbShape::NonEmpty
-        } else {
-            WkbShape::Empty
-        },
-        byte: posizione,
-        tipo,
-    })
-}
-
-/// Una collezione: vuota quando **ogni** figlio e' vuoto.
-///
-/// Ogni figlio e' un WKB completo, con il proprio byte order e il proprio
-/// tipo: per raggiungere il secondo bisogna aver misurato il primo, ed e'
-/// questa la ragione per cui la misura della lunghezza e la classificazione
-/// viaggiano insieme.
-fn forma_della_collezione(
-    payload: &[u8],
-    cursore: usize,
-    profondita: usize,
-    little_endian: bool,
-    tipo: u32,
-    budget: &mut BudgetForma,
-) -> Result<FormaMisurata> {
-    let dichiarati = leggi_u32(payload, cursore, little_endian).ok_or_else(troncato)?;
-    let mut posizione = cursore.checked_add(4).ok_or_else(oltre_il_tipo)?;
-    // Nove byte a testa -- byte order, tipo e almeno un conteggio -- e
-    // l'addebito **anticipato** dell'intero conteggio: entrambi vengono da
-    // `inspect_geometry`, e l'ordine e' la sua difesa contro un `count` ostile.
-    let figli = conteggio_plausibile(dichiarati, 9, payload.len().saturating_sub(posizione))?;
-    budget.addebita(figli)?;
-    let mut forma = WkbShape::Empty;
-    for _ in 0..figli {
-        let resto = payload.get(posizione..).ok_or_else(|| {
-            err(&PublicMessage::Curated(
-                "WKB troncato: manca un figlio dichiarato",
-            ))
-        })?;
-        let profondita_figlio = profondita.checked_add(1).ok_or_else(oltre_il_tipo)?;
-        match forma_e_lunghezza(resto, profondita_figlio, budget)? {
-            FormaMisurata::Nota {
-                forma: figlia,
-                byte,
-                tipo: tipo_figlio,
-            } => {
-                // La regola dei membri e' quella del parser condiviso, chiesta
-                // a lui: un `MULTIPOINT` che contiene una `LINESTRING` non e'
-                // una geometria di cui abbia senso dire se sia vuota, ed e'
-                // gia' rifiutata da `inspect_wkb` a monte. Riscriverne la
-                // tabella qui avrebbe creato una seconda verita'.
-                if !membro_ammesso(tipo, tipo_figlio) {
-                    return Err(err(&PublicMessage::Curated(
-                        "aggregato WKB con membro di tipo non ammesso",
-                    )));
-                }
-                if !figlia.is_empty() {
-                    forma = WkbShape::NonEmpty;
-                }
-                posizione = posizione.checked_add(byte).ok_or_else(oltre_il_tipo)?;
-            }
-            // Un figlio non misurabile rende irraggiungibili i fratelli: da
-            // qui in poi non si sa piu' dove comincia il prossimo.
-            FormaMisurata::Indeterminata => return Ok(FormaMisurata::Indeterminata),
-        }
-    }
-    Ok(FormaMisurata::Nota {
-        forma,
-        byte: posizione,
-        tipo,
-    })
-}
-
-/// Classifica una geometria e ne misura la lunghezza, scendendo nei figli.
-fn forma_e_lunghezza(
-    payload: &[u8],
-    profondita: usize,
-    budget: &mut BudgetForma,
-) -> Result<FormaMisurata> {
-    if profondita > budget.profondita_massima {
-        return Err(err(&PublicMessage::Curated(
-            "WKB annidato troppo in profondita'",
-        )));
-    }
-    if payload.len() < 5 {
-        return Err(err(&PublicMessage::Curated(
-            "WKB troppo corto per l'header base",
-        )));
-    }
-    let little_endian = match payload[0] {
-        0x00 => false,
-        0x01 => true,
-        // Il byte non esce: e' un valore letto dal payload, e il vincolo di
-        // S9 ammette solo indici, conteggi, tetti e codici strutturali.
-        _ => return Err(err(&PublicMessage::Curated("byte order WKB non valido"))),
-    };
-    let raw_type = leggi_u32(payload, 1, little_endian).ok_or_else(troncato)?;
-    let mut cursore: usize = 5;
-    let (tipo_base, dimensioni) = tipo_e_dimensioni(raw_type, payload.len(), &mut cursore)?;
-    let byte_coordinata = dimensioni.checked_mul(8).ok_or_else(oltre_il_tipo)?;
-
-    match tipo_base {
-        1 => forma_del_punto(payload, cursore, byte_coordinata, little_endian, budget),
-        2 | 8 => forma_della_sequenza(
-            payload,
-            cursore,
-            byte_coordinata,
-            little_endian,
-            tipo_base,
-            budget,
-        ),
-        3 | 17 => forma_del_poligono(
-            payload,
-            cursore,
-            byte_coordinata,
-            little_endian,
-            tipo_base,
-            budget,
-        ),
-        4..=7 | 9..=12 | 15 | 16 => forma_della_collezione(
-            payload,
-            cursore,
-            profondita,
-            little_endian,
-            tipo_base,
-            budget,
-        ),
-        _ => Ok(FormaMisurata::Indeterminata),
-    }
-}
-
-// `read_u32` / `read_f64` sono le due primitive canoniche di lettura WKB
-// nella stessa endianess: rinominarle per soddisfare `similar_names`
-// renderebbe meno chiaro il pattern.
-#[allow(clippy::similar_names)]
-/// Decodifica tipo base e dimensionalita' dal `type` di un WKB.
-///
-/// Distingue EWKB da ISO WKB dai bit di flag alti, e avanza il cursore oltre il
-/// SRID quando EWKB lo dichiara. Nessun valore letto dal payload finisce nei
-/// messaggi: il codice del flavor e i bit di flag restano dentro.
-fn tipo_e_dimensioni(
-    raw_type: u32,
-    payload_len: usize,
-    cursor: &mut usize,
-) -> Result<(u32, usize)> {
-    // EWKB (PostGIS): riconosciuto dai bit di flag alti del type. Un
-    // qualsiasi bit alto attivo classifica il payload come EWKB; ISO WKB
-    // resta l'ipotesi di default.
-    let ewkb_flag_z = raw_type & 0x8000_0000 != 0;
-    let ewkb_flag_m = raw_type & 0x4000_0000 != 0;
-    let ewkb_flag_srid = raw_type & 0x2000_0000 != 0;
-
-    if ewkb_flag_z || ewkb_flag_m || ewkb_flag_srid {
-        let base = raw_type & 0x0000_00FF;
-        let dims: usize = 2 + usize::from(ewkb_flag_z) + usize::from(ewkb_flag_m);
-        if ewkb_flag_srid {
-            if payload_len < *cursor + 4 {
-                return Err(err(&PublicMessage::Curated(
-                    "WKB EWKB troncato: manca il SRID",
-                )));
-            }
-            *cursor += 4;
-        }
-        return Ok((base, dims));
-    }
-
-    let base = raw_type % 1000;
-    let dims = match raw_type / 1000 {
-        0 => 2,     // XY
-        1 | 2 => 3, // XYZ o XYM
-        3 => 4,     // XYZM
-        // Il codice del flavor non esce: viene dal payload.
-        _ => {
-            return Err(err(&PublicMessage::Curated(
-                "flavor WKB ISO non riconosciuto",
-            )))
-        }
-    };
-    Ok((base, dims))
-}
-
 fn wkb_shape(payload: &[u8], limiti: &WkbLimits) -> Result<WkbShape> {
-    // Il tetto per cella e' il primo dei tre, e si applica prima di leggere un
-    // solo byte: una cella oltre il contratto non e' una geometria di cui
-    // valga la pena chiedersi la forma.
-    if payload.len() > limiti.max_cell_bytes {
-        return Err(plenora_io_model::quota::Quota::WkbCellBytes
-            .exceeded(plenora_io_model::ErrorPhase::Write));
-    }
-    let mut budget = BudgetForma::nuovo(limiti);
-    Ok(match forma_e_lunghezza(payload, 0, &mut budget)? {
-        FormaMisurata::Nota { forma, .. } => forma,
-        // Il safe-default dichiarato: un tipo che non sappiamo dimensionare
-        // conta come non vuoto. Segnalare vuoto un payload con contenuto reale
-        // sarebbe il verso sbagliato dell'errore.
-        FormaMisurata::Indeterminata => WkbShape::NonEmpty,
+    let measured = driver_common::wkb_visit::visit(payload, limiti, DESCRIPTOR.wkb_visit_policy())
+        .map_err(|error| error.into_error(err, plenora_io_model::ErrorPhase::Write))?;
+    Ok(if measured.empty {
+        WkbShape::Empty
+    } else {
+        WkbShape::NonEmpty
     })
 }
-
-// I byte che seguono la geometria di primo livello non vengono guardati:
-// `wkb_shape` decide un flag, non convalida la cella. `decode_wkb` li rifiuta,
-// ed e' il posto giusto per farlo -- qui pretenderlo cambierebbe il contratto
-// di scrittura fuori dal perimetro di questo lotto.
 
 /// Gli identificatori la cui riga di `gpkg_spatial_ref_sys` il writer
 /// registra sempre, con una definizione canonica.
@@ -2374,12 +2042,14 @@ fn layer_crs(layer: &plenora_io_core::WriteLayer, geom_idx: usize) -> Result<Lay
     if let Some(g) = &layer.contract.geometry {
         // La colonna `definition` porta un WKT 1: un PROJJSON o un WKT 2 non
         // ci vanno (la capability ne dichiara la perdita, `verbatim_solo`).
-        let definition = match &g.crs {
-            CrsResolution::Resolved(crs)
-                if crs.definition_format == Some(CrsDefinitionFormat::Wkt) =>
-            {
-                crs.definition.clone()
-            }
+        let definition = match crs_output::plan(
+            &DESCRIPTOR,
+            g.crs.id(),
+            g.crs.definition(),
+            g.resolved_crs().and_then(|crs| crs.definition_format),
+            false,
+        ) {
+            CrsOutput::Verbatim(text) => Some(text.to_owned()),
             _ => None,
         };
         return Ok(LayerCrs {

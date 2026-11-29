@@ -5,8 +5,14 @@
 
 pub mod csv_wire;
 pub mod filegdb_names;
+pub mod inferred_columns;
+pub mod observations;
 pub mod prevalida_arrow;
+pub mod scalar;
+pub mod schema_assembly;
 pub mod structure;
+pub mod tabular_geometry;
+pub mod wkb_visit;
 pub mod wkt_lossless;
 // L'analisi progressiva del WKT: usata da `wkt_lossless`, non esposta.
 // Il confine pubblico resta `parse_wkt_bounded`, che aggiunge il tetto in byte
@@ -19,11 +25,10 @@ use std::sync::Arc;
 
 use arrow_array::builder::{BooleanBuilder, Float64Builder, Int64Builder, StringBuilder};
 use arrow_array::{
-    Array, ArrayRef, BooleanArray, Date32Array, Date64Array, Float32Array, Float64Array,
-    Int16Array, Int32Array, Int64Array, Int8Array, StringArray, Time32MillisecondArray,
-    Time32SecondArray, Time64MicrosecondArray, Time64NanosecondArray, TimestampMicrosecondArray,
-    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray, UInt16Array,
-    UInt32Array, UInt64Array, UInt8Array,
+    Array, ArrayRef, BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array, StringArray,
+    Time32MillisecondArray, Time32SecondArray, Time64MicrosecondArray, Time64NanosecondArray,
+    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+    TimestampSecondArray,
 };
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use serde_json::{Number, Value as JsonValue};
@@ -851,11 +856,6 @@ impl ValidatedArray {
     /// # Errors
     /// Rifiuta indici fuori limite e valori non rappresentabili.
     pub fn json(&self, row: usize) -> Result<JsonValue> {
-        if row >= self.0.len() {
-            return Err(PlenoraIoError::schema_redatto(&PublicMessage::Curated(
-                "indice cella Arrow fuori limite",
-            )));
-        }
         json_validated(&self.0, row)
     }
 
@@ -872,6 +872,16 @@ impl ValidatedArray {
 }
 
 impl ValidatedArray {
+    /// # Errors
+    /// Rifiuta indici fuori limite; il valore prende in prestito lo snapshot validato.
+    pub fn scalar(&self, row: usize) -> Result<scalar::Scalar<'_>> {
+        scalar::borrowed(self.0.as_ref(), row)
+    }
+    #[must_use]
+    pub fn data_type(&self) -> &DataType {
+        self.0.data_type()
+    }
+
     /// Accesso al tipo concreto dello snapshot gia' validato.
     #[must_use]
     pub fn as_any(&self) -> &dyn std::any::Any {
@@ -886,53 +896,19 @@ impl ValidatedArray {
 }
 
 fn json_validated(array: &ArrayRef, row: usize) -> Result<JsonValue> {
-    if array.is_null(row) {
-        return Ok(JsonValue::Null);
-    }
-    let a = array.as_any();
-    macro_rules! as_i64 {
-        ($t:ty) => {
-            if let Some(x) = a.downcast_ref::<$t>() {
-                return Ok(JsonValue::from(i64::from(x.value(row))));
-            }
-        };
-    }
-    as_i64!(Int8Array);
-    as_i64!(Int16Array);
-    as_i64!(Int32Array);
-    as_i64!(Int64Array);
-    as_i64!(UInt8Array);
-    as_i64!(UInt16Array);
-    as_i64!(UInt32Array);
-    if let Some(x) = a.downcast_ref::<UInt64Array>() {
-        return Ok(JsonValue::from(x.value(row)));
-    }
-    if let Some(x) = a.downcast_ref::<arrow_array::Float16Array>() {
-        return Number::from_f64(x.value(row).to_f64())
-            .map(JsonValue::Number)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::NonFiniteWriteValue.error());
-    }
-    if let Some(x) = a.downcast_ref::<Float32Array>() {
-        return Number::from_f64(f64::from(x.value(row)))
-            .map(JsonValue::Number)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::NonFiniteWriteValue.error());
-    }
-    if let Some(x) = a.downcast_ref::<Float64Array>() {
-        return Number::from_f64(x.value(row))
-            .map(JsonValue::Number)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::NonFiniteWriteValue.error());
-    }
-    if let Some(x) = a.downcast_ref::<BooleanArray>() {
-        return Ok(JsonValue::Bool(x.value(row)));
-    }
-    if let Some(x) = a.downcast_ref::<StringArray>() {
-        return Ok(JsonValue::String(x.value(row).to_owned()));
-    }
-    if let Some(x) = a.downcast_ref::<arrow_array::LargeStringArray>() {
-        return Ok(JsonValue::String(x.value(row).to_owned()));
-    }
-    if let Some(x) = a.downcast_ref::<arrow_array::StringViewArray>() {
-        return Ok(JsonValue::String(x.value(row).to_owned()));
+    use scalar::Scalar;
+    match scalar::borrowed(array.as_ref(), row)? {
+        Scalar::Null => return Ok(JsonValue::Null),
+        Scalar::Signed(v) => return Ok(JsonValue::from(v)),
+        Scalar::Unsigned(v) => return Ok(JsonValue::from(v)),
+        Scalar::Float(v) => {
+            return Number::from_f64(v).map(JsonValue::Number).ok_or_else(|| {
+                plenora_io_model::error_table::Situation::NonFiniteWriteValue.error()
+            })
+        }
+        Scalar::Boolean(v) => return Ok(JsonValue::Bool(v)),
+        Scalar::Text(v) => return Ok(JsonValue::String(v.to_owned())),
+        Scalar::Binary(_) | Scalar::Other => {}
     }
     if let Some(testo) = testo_temporale(array, row)? {
         return Ok(JsonValue::String(testo));
@@ -1171,13 +1147,17 @@ pub fn finish_geometry_batch(
         arrays.push(Arc::new(builder.finish()));
     }
     arrays.extend(builders);
-    let options = arrow_array::RecordBatchOptions::new().with_row_count(Some(row_count));
-    arrow_array::RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(|_| {
-        error(&PublicMessage::Curated(
-            "costruzione del RecordBatch fallita",
-        ))
-    })
+    schema_assembly::batch(
+        schema.clone(),
+        arrays,
+        Some(row_count),
+        error,
+        "costruzione del RecordBatch fallita",
+    )
 }
 
 #[cfg(test)]
 mod proposte_tests;
+
+#[cfg(test)]
+mod wkb_visit_tests;

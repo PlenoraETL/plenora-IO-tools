@@ -114,6 +114,20 @@
         "driver_common::ValidatedArray"
       ]
     },
+    "driver-common/src/lib.rs::driver_common::ValidatedArray::scalar": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "E8: visita lo snapshot privato validato una sola volta da new; controlla row e restituisce riferimenti con la vita dello snapshot. Il dispatcher grezzo e pub(super), non un ingresso esterno.",
+      "tipi": [
+        "driver_common::ValidatedArray"
+      ]
+    },
+    "driver-common/src/lib.rs::driver_common::ValidatedArray::data_type": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "E8: legge il tipo dello snapshot privato gia costruito da ValidatedArray::new dopo validate_full; nessun nuovo array in ingresso.",
+      "tipi": [
+        "driver_common::ValidatedArray"
+      ]
+    },
     "driver-common/src/lib.rs::driver_common::ValidatedArray::as_any": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Accessorio allo snapshot costruito esclusivamente dopo validate_full; non accetta nuovi array esterni.",
@@ -163,6 +177,21 @@
       "motivazione": "Prevalidazione del FlatBuffer IPC: controlla i tipi e i limiti prima della conversione dello schema Arrow.",
       "tipi": [
         "arrow_ipc::Schema"
+      ]
+    },
+    "driver-common/src/schema_assembly.rs::driver_common::schema_assembly::contract": {
+      "classificazione": "non riceve dati esterni",
+      "motivazione": "E4: riceve schema e metadati del contratto geometrico, senza buffer di celle; applica soltanto la politica di assemblaggio del descrittore.",
+      "tipi": [
+        "arrow_schema::SchemaRef"
+      ]
+    },
+    "driver-common/src/schema_assembly.rs::driver_common::schema_assembly::batch": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "E4: assembla tramite RecordBatch::try_new_with_options, verificando schema e cardinalita, come finish_geometry_batch; i codec e le guardie native prima dell'allocazione rimangono nei chiamanti.",
+      "tipi": [
+        "arrow_array::ArrayRef",
+        "arrow_schema::SchemaRef"
       ]
     },
     "driver-csv/src/lib.rs::driver_csv::CsvDriver[FormatDriver]::create": {

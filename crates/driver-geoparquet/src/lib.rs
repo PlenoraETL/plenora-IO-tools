@@ -5,6 +5,12 @@
 //! snappy default, oppure zstd/gzip/brotli/lz4) — zstd via zstd-sys.
 #![forbid(unsafe_code)]
 
+use plenora_io_core::crs_output::{self, CrsOutput};
+
+use plenora_io_core::crs_evidence::NativeCrsEvidence;
+
+use plenora_io_core::options::FormatOptions;
+
 use plenora_io_core::SourceData;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -847,7 +853,7 @@ fn open_arrow_parquet(
         })
         .transpose()?;
     let schema = plenora_io_model::primary::emit(schema, primary)?;
-    let contract = DataContract::new(schema, geometry);
+    let contract = driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry);
     let out_schema = contract.schema.clone();
     let name = path
         .file_stem()
@@ -1269,7 +1275,8 @@ fn contract_from_footer(
     let out_schema = plenora_io_model::geometry::with_contract_version(Arc::new(
         Schema::new_with_metadata(fields, out_schema.metadata().clone()),
     ));
-    let mut contract = DataContract::new(out_schema, Some(geometry));
+    let mut contract =
+        driver_common::schema_assembly::contract(&DESCRIPTOR, out_schema, Some(geometry));
     contract.schema = plenora_io_model::primary::emit(&contract.schema, Some(geom_idx))?;
     // Verifica il contratto contro lo schema prodotto dal mapping del footer;
     // anche i batch runtime devono usare questo schema definitivo.
@@ -1362,21 +1369,20 @@ enum CrsDaScrivere {
     Documento(String),
 }
 
-/// Gli identificatori che, dentro `GeoParquet`, **sono** CRS84.
-///
-/// `OGC:CRS84` lo e' per definizione. `EPSG:4326` lo e' per una ragione che sta
-/// nel formato e non nel registro EPSG: `GeoParquet` impone l'ordine degli assi
-/// longitudine-latitudine alle coordinate che memorizza, quindi un dataset
-/// dichiarato `EPSG:4326` e scritto qui ha le stesse coordinate, nello stesso
-/// ordine, di uno dichiarato `OGC:CRS84`. I due sono equivalenti **in questo
-/// formato**, e non lo sarebbero altrove.
-///
-/// La canonicalizzazione e' percio' a CRS84, e si esprime **omettendo** il
-/// campo: la specifica dice che assente vuol dire CRS84. Non e' una perdita --
-/// il dato che esce e' identico al dato che entra -- ed e' l'unico modo di
-/// tenere scrivibile il caso comune senza sintetizzare un PROJJSON che nessuno
-/// ci ha dato.
-const EQUIVALENTI_A_CRS84: [&str; 2] = ["OGC:CRS84", "EPSG:4326"];
+// Gli identificatori che, dentro `GeoParquet`, **sono** CRS84.
+//
+// `OGC:CRS84` lo e' per definizione. `EPSG:4326` lo e' per una ragione che sta
+// nel formato e non nel registro EPSG: `GeoParquet` impone l'ordine degli assi
+// longitudine-latitudine alle coordinate che memorizza, quindi un dataset
+// dichiarato `EPSG:4326` e scritto qui ha le stesse coordinate, nello stesso
+// ordine, di uno dichiarato `OGC:CRS84`. I due sono equivalenti **in questo
+// formato**, e non lo sarebbero altrove.
+//
+// La canonicalizzazione e' percio' a CRS84, e si esprime **omettendo** il
+// campo: la specifica dice che assente vuol dire CRS84. Non e' una perdita --
+// il dato che esce e' identico al dato che entra -- ed e' l'unico modo di
+// tenere scrivibile il caso comune senza sintetizzare un PROJJSON che nessuno
+// ci ha dato.
 
 /// La versione che questo writer dichiara, e contro cui valida cio' che scrive.
 const VERSIONE_SCRITTA: &str = "1.1.0";
@@ -1410,7 +1416,16 @@ fn crs_da_scrivere(
             serde_json::from_str::<serde_json::Value>(testo)
         {
             let documento = serde_json::Value::Object(oggetto);
-            if schema_ufficiale::e_projjson(&documento)? {
+            if matches!(
+                crs_output::plan(
+                    &DESCRIPTOR,
+                    identificatore_risolto,
+                    Some(testo),
+                    None,
+                    schema_ufficiale::e_projjson(&documento)?
+                ),
+                CrsOutput::Verbatim(_)
+            ) {
                 return documento_da_scrivere(testo, &documento, identificatore_risolto);
             }
             // Si nomina il campo, mai il contenuto: il documento arriva dal
@@ -1430,7 +1445,7 @@ fn crs_da_scrivere(
         // «CRS ignoto» per un CRS che il contratto conosceva, in una
         // conversione `lossless`.
         match identificatore_risolto {
-            Some(id) if EQUIVALENTI_A_CRS84.contains(&id) => {
+            Some(id) if DESCRIPTOR.crs_omitted_ids().contains(&id) => {
                 plenora_io_model::crs::crs_kind_for(Some(id), Some(testo), "geoparquet")?;
                 return Ok(CrsDaScrivere::Omesso);
             }
@@ -1452,15 +1467,15 @@ fn crs_da_scrivere(
         None => legacy_crs_meta,
     };
 
-    match identificatore {
-        None => Ok(CrsDaScrivere::Nullo),
-        Some(id) if EQUIVALENTI_A_CRS84.contains(&id.as_str()) => Ok(CrsDaScrivere::Omesso),
+    match crs_output::plan(&DESCRIPTOR, identificatore.as_deref(), None, None, false) {
+        CrsOutput::Unknown => Ok(CrsDaScrivere::Nullo),
+        CrsOutput::Omit => Ok(CrsDaScrivere::Omesso),
         // Conosciuto per identificatore e non rappresentabile: rifiuto. La
         // tentazione sarebbe scrivere `null` -- «CRS sconosciuto» -- ma noi lo
         // conosciamo, e dichiarare di non saperlo sarebbe una perdita semantica
         // che nessuno ha dichiarato. Anche `{"id": ...}` sarebbe una scorciatoia:
         // non e' PROJJSON, e il file non sarebbe conforme.
-        Some(_) => Err(PlenoraIoError::non_supportato_redatto(
+        _ => Err(PlenoraIoError::non_supportato_redatto(
             &PublicMessage::Curated(
                 "il CRS e' noto solo per identificatore e GeoParquet pretende un documento PROJJSON: \
                  nessuna definizione PROJJSON disponibile per questa scrittura",
@@ -1943,57 +1958,70 @@ impl FormatWriter for GeoParquetWriter {
             .map_err(|_| fmt_err(&PublicMessage::Curated("scrittura Parquet fallita")))
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let mut writer = self.writer.take().ok_or_else(|| {
-            fmt_err(&PublicMessage::Curated(
-                "writer Parquet non disponibile al finish",
-            ))
-        })?;
-        let geo = build_geo_metadata(
-            &self.geom_name,
-            &self.geometry_types,
-            &self.crs_meta,
-            self.epoca.as_deref(),
-        )?;
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                let mut writer = this.writer.take().ok_or_else(|| {
+                    fmt_err(&PublicMessage::Curated(
+                        "writer Parquet non disponibile al finish",
+                    ))
+                })?;
+                let geo = build_geo_metadata(
+                    &this.geom_name,
+                    &this.geometry_types,
+                    &this.crs_meta,
+                    this.epoca.as_deref(),
+                )?;
 
-        let geo = multigeometria::aggiungi_colonne(geo, &self.secondarie)?;
+                let geo = multigeometria::aggiungi_colonne(geo, &this.secondarie)?;
 
-        // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
-        //
-        // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
-        // il covering altrove -- e ciascuna copre il caso che conosce. Questa
-        // copre il documento **intero**, cioe' anche le combinazioni che nessuno
-        // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
-        // se il metadato non e' conforme quel file non deve esistere.
-        let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
-            fmt_err(&PublicMessage::Curated(
-                "metadato `geo` costruito e non rileggibile come JSON",
-            ))
-        })?;
-        schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
+                // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
+                //
+                // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
+                // il covering altrove -- e ciascuna copre il caso che conosce. Questa
+                // copre il documento **intero**, cioe' anche le combinazioni che nessuno
+                // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
+                // se il metadato non e' conforme quel file non deve esistere.
+                let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
+                    fmt_err(&PublicMessage::Curated(
+                        "metadato `geo` costruito e non rileggibile come JSON",
+                    ))
+                })?;
+                schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
 
-        writer.append_key_value_metadata(KeyValue::new(
-            "ARROW:schema".to_owned(),
-            schema_arrow_con_geo(&self.write_schema, &geo)?,
-        ));
-        writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
-        writer.close().map_err(|_| {
-            fmt_err(&PublicMessage::Curated(
-                "chiusura del writer Parquet fallita",
-            ))
-        })?;
-        let loss = self.metadata_check.compare(
-            &GeoParquetDriver,
-            NativeDriver::GeoParquet,
-            self.staging.path()?,
-        )?;
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+                writer.append_key_value_metadata(KeyValue::new(
+                    "ARROW:schema".to_owned(),
+                    schema_arrow_con_geo(&this.write_schema, &geo)?,
+                ));
+                writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
+                writer.close().map_err(|_| {
+                    fmt_err(&PublicMessage::Curated(
+                        "chiusura del writer Parquet fallita",
+                    ))
+                })?;
+
+                Ok((this, ()))
+            },
+            |(this, ())| {
+                this.metadata_check.compare(
+                    &GeoParquetDriver,
+                    NativeDriver::GeoParquet,
+                    this.staging.path()?,
+                )
+            },
+            |(mut this, ())| {
+                let (bytes, outcome) = this.staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |_| LossReport::default(),
+        )
     }
 }
 
@@ -2237,16 +2265,13 @@ fn compression_from(opts: &WriteOptions) -> Result<Compression> {
     // ammessa e' l'opzione non specificata, che vale il default dichiarato
     // nello schema; ogni altro caso e' gia' stato respinto da `validate_write`,
     // e il ramo finale lo riafferma invece di assorbirlo.
-    let Some(valore) = opts.format_options.get("compression").map(String::as_str) else {
-        return Ok(Compression::SNAPPY);
-    };
-    match valore {
-        "snappy" => Ok(Compression::SNAPPY),
-        "zstd" => Ok(Compression::ZSTD(ZstdLevel::default())),
-        "gzip" => Ok(Compression::GZIP(GzipLevel::default())),
-        "brotli" => Ok(Compression::BROTLI(BrotliLevel::default())),
-        "lz4" => Ok(Compression::LZ4),
-        "none" | "uncompressed" => Ok(Compression::UNCOMPRESSED),
+    match FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("compression") {
+        Some("snappy") => Ok(Compression::SNAPPY),
+        Some("zstd") => Ok(Compression::ZSTD(ZstdLevel::default())),
+        Some("gzip") => Ok(Compression::GZIP(GzipLevel::default())),
+        Some("brotli") => Ok(Compression::BROTLI(BrotliLevel::default())),
+        Some("lz4") => Ok(Compression::LZ4),
+        Some("none" | "uncompressed") => Ok(Compression::UNCOMPRESSED),
         // Il valore non esce: lo schema dichiara `compression` come
         // `Enumerato`, quindi un valore diverso e' gia' stato respinto da
         // `valida_opzioni` con il suo token bounded. Questo ramo e' difensivo.
@@ -2372,13 +2397,11 @@ fn resolve_geometry_and_crs(
     if !matches!(declared.crs, CrsResolution::Missing) {
         return Ok((primary, declared.crs));
     }
-    let crs = assume_crs.map_or(CrsResolution::Missing, |id| {
-        CrsResolution::Resolved(ResolvedCrs::new(
-            Some(id.to_owned()),
-            crs_kind_for_authority_id(id),
-            None,
-        ))
-    });
+    let crs = assume_crs.map_or(Ok(CrsResolution::Missing), |id| {
+        NativeCrsEvidence::known(Some(id.to_owned()), crs_kind_for_authority_id(id), None)
+            .resolve(&DESCRIPTOR, false)
+            .map(CrsResolution::Resolved)
+    })?;
     Ok((primary, crs))
 }
 
@@ -2416,13 +2439,12 @@ fn crs_della_colonna(colonna: &metadati::ColonnaGeo) -> Result<CrsResolution> {
             // Il genere con la regola comune dei driver, dal `type` della radice.
             // Fino al 24/10 l'identificatore `EPSG:4326` vinceva su un `type`
             // `ProjectedCRS`, e il documento usciva geografico, `lon_lat`.
-            let kind =
-                plenora_io_model::crs::crs_kind_for(Some(&id), Some(&definition), "geoparquet")?;
+
             // GeoParquet memorizza longitudine o easting prima qualunque sia
             // l'ordine che il PROJJSON elenca (GeoParquet 1.1, «crs»): EPSG:4326
             // qui e' `lon_lat`, non l'ordine del registro (GEO-002).
-            Ok(ResolvedCrs::new(Some(id), kind, Some(definition))
-                .stored_east_first()
+            Ok(NativeCrsEvidence::new(Some(id), Some(definition))
+                .resolve(&DESCRIPTOR, true)?
                 .into())
         }
     }
@@ -2834,140 +2856,18 @@ fn bbox_field(geometria_nullable: bool) -> Field {
     )
 }
 
-fn upd(bb: &mut [f64; 4], x: f64, y: f64) {
-    if x < bb[0] {
-        bb[0] = x;
-    }
-    if y < bb[1] {
-        bb[1] = y;
-    }
-    if x > bb[2] {
-        bb[2] = x;
-    }
-    if y > bb[3] {
-        bb[3] = y;
-    }
-}
-
-fn rd_u32(b: &[u8], off: &mut usize, le: bool) -> Option<u32> {
-    let s = b.get(*off..*off + 4)?;
-    *off += 4;
-    let a = [s[0], s[1], s[2], s[3]];
-    Some(if le {
-        u32::from_le_bytes(a)
-    } else {
-        u32::from_be_bytes(a)
-    })
-}
-
-fn rd_f64(b: &[u8], off: &mut usize, le: bool) -> Option<f64> {
-    let s = b.get(*off..*off + 8)?;
-    *off += 8;
-    let mut a = [0u8; 8];
-    a.copy_from_slice(s);
-    Some(if le {
-        f64::from_le_bytes(a)
-    } else {
-        f64::from_be_bytes(a)
-    })
-}
-
-fn scan_wkb(bytes: &[u8], off: &mut usize, bb: &mut [f64; 4], depth: u32) -> Option<()> {
-    if depth > 32 {
-        return None;
-    }
-    let le = match *bytes.get(*off)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    *off += 1;
-    let raw = rd_u32(bytes, off, le)?;
-    let (base, has_z, has_m, srid) = if raw & 0xE000_0000 != 0 {
-        (
-            raw & 0x1FFF_FFFF,
-            raw & 0x8000_0000 != 0,
-            raw & 0x4000_0000 != 0,
-            raw & 0x2000_0000 != 0,
-        )
-    } else {
-        let dimension = raw / 1000;
-        if dimension > 3 {
-            return None;
-        }
-        (
-            raw % 1000,
-            dimension == 1 || dimension == 3,
-            dimension == 2 || dimension == 3,
-            false,
-        )
-    };
-    if srid {
-        rd_u32(bytes, off, le)?;
-    }
-    let scan_coord = |off: &mut usize, bb: &mut [f64; 4]| -> Option<()> {
-        let x = rd_f64(bytes, off, le)?;
-        let y = rd_f64(bytes, off, le)?;
-        if has_z {
-            rd_f64(bytes, off, le)?;
-        }
-        if has_m {
-            rd_f64(bytes, off, le)?;
-        }
-        upd(bb, x, y);
-        Some(())
-    };
-    match base {
-        1 => {
-            scan_coord(off, bb)?;
-        }
-        2 => {
-            let count = rd_u32(bytes, off, le)?;
-            for _ in 0..count {
-                scan_coord(off, bb)?;
-            }
-        }
-        3 => {
-            let rings = rd_u32(bytes, off, le)?;
-            for _ in 0..rings {
-                let npts = rd_u32(bytes, off, le)?;
-                for _ in 0..npts {
-                    scan_coord(off, bb)?;
-                }
-            }
-        }
-        4..=7 => {
-            let count = rd_u32(bytes, off, le)?;
-            for _ in 0..count {
-                scan_wkb(bytes, off, bb, depth + 1)?;
-            }
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-/// Bounding box 2D da WKB senza costruire geometrie. `None` se non-2D o malformato
-/// (robusto al fuzzing: nessun panic, nessun loop illimitato).
-#[doc(hidden)] // esposto solo per il fuzzer (plenora-fuzz)
+/// Bounding box 2D senza costruire geometrie; visita severa condivisa.
+#[doc(hidden)]
 #[must_use]
 pub fn wkb_bbox(bytes: &[u8]) -> Option<[f64; 4]> {
-    let mut bb = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    let mut off = 0usize;
-    scan_wkb(bytes, &mut off, &mut bb, 0)?;
-    if off != bytes.len() {
-        return None;
-    }
-    if bb.iter().all(|v| v.is_finite()) {
-        Some(bb)
-    } else {
-        None
-    }
+    let limits = WkbLimits {
+        max_cell_bytes: bytes.len(),
+        max_components: usize::MAX,
+        max_depth: 32,
+    };
+    driver_common::wkb_visit::visit(bytes, &limits, DESCRIPTOR.wkb_visit_policy())
+        .ok()?
+        .bbox
 }
 
 /// Costruisce le 4 colonne bbox per un batch, dalla colonna geometria WKB.

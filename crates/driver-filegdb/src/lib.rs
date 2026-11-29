@@ -4,6 +4,8 @@
 //! tipizzato (il binario di default resta puro-Rust). Multi-layer.
 #![forbid(unsafe_code)]
 
+use plenora_io_core::options::FormatOptions;
+
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     Curve, FormatDriver, FormatWriter, OpenDatasetHandle, ReadOptions, Sink, Source, WriteOptions,
@@ -31,14 +33,17 @@ fn curve_di_lettura(opts: &ReadOptions) -> Result<Curve> {
             ),
         )
     };
-    let mut curve = match opts.format_options.get("curve").map(String::as_str) {
+    let options = FormatOptions::new(&DESCRIPTOR, &opts.format_options);
+    let mut curve = match options.explicit("curve") {
         Some("conserva") => Curve::Conserva,
         Some("rifiuta") => Curve::Rifiuta,
-        Some("linearizza") => Curve::Linearizza { passo_gradi: 4.0 },
+        Some("linearizza") => Curve::Linearizza {
+            passo_gradi: options.parsed("curve.passo_gradi", errore)?,
+        },
         _ => opts.curve,
     };
     if let Curve::Linearizza { passo_gradi } = &mut curve {
-        if let Some(passo) = opts.format_options.get("curve.passo_gradi") {
+        if let Some(passo) = options.explicit("curve.passo_gradi") {
             *passo_gradi = passo.parse().map_err(|_| errore())?;
         }
         if !passo_gradi.is_finite() || *passo_gradi <= 0.0 {
@@ -373,6 +378,8 @@ impl FormatDriver for FileGdbDriver {
 #[cfg(feature = "gdal-backend")]
 mod backend {
     use super::DESCRIPTOR;
+    use plenora_io_core::crs_evidence::NativeCrsEvidence;
+    use plenora_io_core::crs_output::{self, CrsOutput};
 
     use std::collections::{HashMap, HashSet};
     #[cfg(test)]
@@ -385,7 +392,9 @@ mod backend {
         BinaryBuilder, Date32Builder, Float64Builder, Int32Builder, Int64Builder, StringBuilder,
         TimestampMicrosecondBuilder,
     };
-    use arrow_array::{ArrayRef, BinaryArray, Float64Array, Int32Array, RecordBatch, StringArray};
+    use arrow_array::{ArrayRef, BinaryArray, RecordBatch};
+    #[cfg(test)]
+    use arrow_array::{Float64Array, Int32Array, StringArray};
     use arrow_schema::{Field, Schema, SchemaRef};
     use gdal::vector::LayerAccess;
     use gdal::{Dataset, Metadata};
@@ -683,20 +692,25 @@ mod backend {
                     "FileGDB richiede un CRS risolto per ogni layer",
                 ))
             })?;
-        let definition = resolved
-            .definition
-            .as_deref()
-            .filter(|definition| !definition.trim().is_empty())
-            .or(resolved.id.as_deref())
-            .ok_or_else(|| {
-                PlenoraIoError::crs_non_risolto_redatto(
-                    "filegdb",
-                    &RawCrs::new(
-                        "ResolvedCrs senza identificatore o definizione".to_owned(),
-                        None,
-                    ),
-                )
-            })?;
+        let definition = match crs_output::plan(
+            &DESCRIPTOR,
+            resolved.id.as_deref(),
+            resolved.definition.as_deref(),
+            resolved.definition_format,
+            false,
+        ) {
+            CrsOutput::Verbatim(text) | CrsOutput::Identifier(text) => Some(text),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            PlenoraIoError::crs_non_risolto_redatto(
+                "filegdb",
+                &RawCrs::new(
+                    "ResolvedCrs senza identificatore o definizione".to_owned(),
+                    None,
+                ),
+            )
+        })?;
         let spatial_ref = SpatialRef::from_definition(definition).map_err(|_| {
             PlenoraIoError::crs_non_risolto_redatto(
                 "filegdb",
@@ -898,50 +912,33 @@ mod backend {
 
     fn field_value(
         kind: FieldKind,
-        array: &ArrayRef,
+        array: &driver_common::ValidatedArray,
         row: usize,
     ) -> Result<Option<gdal::vector::FieldValue>> {
+        use driver_common::scalar::Scalar;
         use gdal::vector::FieldValue as F;
-        if array.is_null(row) {
+        let scalar = array.scalar(row)?;
+        if matches!(scalar, Scalar::Null) {
             return Ok(None);
         }
-        let value = match kind {
-            FieldKind::Int32 => F::IntegerValue(
-                array
-                    .as_any()
-                    .downcast_ref::<Int32Array>()
-                    .ok_or_else(|| {
-                        err(&PublicMessage::Curated(
-                            "schema Int32 ma array runtime differente",
-                        ))
-                    })?
-                    .value(row),
+        let mismatch = |message| err(&PublicMessage::Curated(message));
+        Ok(Some(match (kind, array.data_type(), scalar) {
+            (FieldKind::Int32, DataType::Int32, Scalar::Signed(v)) => F::IntegerValue(
+                i32::try_from(v)
+                    .map_err(|_| mismatch("schema Int32 ma array runtime differente"))?,
             ),
-            FieldKind::Float64 => F::RealValue(
-                array
-                    .as_any()
-                    .downcast_ref::<Float64Array>()
-                    .ok_or_else(|| {
-                        err(&PublicMessage::Curated(
-                            "schema Float64 ma array runtime differente",
-                        ))
-                    })?
-                    .value(row),
-            ),
-            FieldKind::Utf8 => F::StringValue(
-                array
-                    .as_any()
-                    .downcast_ref::<StringArray>()
-                    .ok_or_else(|| {
-                        err(&PublicMessage::Curated(
-                            "schema Utf8 ma array runtime differente",
-                        ))
-                    })?
-                    .value(row)
-                    .to_owned(),
-            ),
-        };
-        Ok(Some(value))
+            (FieldKind::Float64, DataType::Float64, Scalar::Float(v)) => F::RealValue(v),
+            (FieldKind::Utf8, DataType::Utf8, Scalar::Text(v)) => F::StringValue(v.to_owned()),
+            (FieldKind::Int32, _, _) => {
+                return Err(mismatch("schema Int32 ma array runtime differente"))
+            }
+            (FieldKind::Float64, _, _) => {
+                return Err(mismatch("schema Float64 ma array runtime differente"))
+            }
+            (FieldKind::Utf8, _, _) => {
+                return Err(mismatch("schema Utf8 ma array runtime differente"))
+            }
+        }))
     }
 
     fn dir_size(p: &Path) -> u64 {
@@ -1382,6 +1379,7 @@ mod backend {
                     })
                 })
                 .collect::<Result<Vec<usize>>>()?;
+            let cells = driver_common::ValidatedArray::columns(batch.columns())?;
             for row in 0..batch.num_rows() {
                 let mut feature = Feature::new(gl.defn())
                     .map_err(|_| err(&PublicMessage::Curated("creazione della feature fallita")))?;
@@ -1398,7 +1396,7 @@ mod backend {
                     })?;
                 }
                 for (field, ogr_index) in fields.iter().zip(&indici_ogr) {
-                    match field_value(field.kind, batch.column(field.index), row)? {
+                    match field_value(field.kind, &cells[field.index], row)? {
                         Some(value) => feature.set_field(*ogr_index, &value).map_err(|_| {
                             err(&PublicMessage::Curated("scrittura di un campo fallita"))
                         })?,
@@ -1443,56 +1441,65 @@ mod backend {
             Ok(())
         }
 
-        fn finish(mut self: Box<Self>) -> Result<Published> {
+        fn finish(self: Box<Self>) -> Result<Published> {
             let _scope = self.diagnostics.enter();
-            let ds = self
-                .ds
-                .take()
-                .ok_or_else(|| err(&PublicMessage::Curated("dataset writer già chiuso")))?;
-            drop(ds); // chiude e flush della .gdb
-            self.compare_written_geometry()?;
-            self.loss.merge(&self.metadata_check.compare(
-                &crate::FileGdbDriver,
-                plenora_io_core::loss_table::NativeDriver::FileGdb,
-                self.staging.path(),
-            )?);
-            let bytes = dir_size(self.staging.path());
-            if bytes > self.max_output_bytes {
-                // Misurata dopo la chiusura della .gdb: una scadenza passata
-                // li' viene prima della quota.
-                return Err(plenora_io_core::driver::limite_o_scadenza(
-                    &self.contesto,
-                    self.contesto
-                        .output_quota(self.max_output_bytes)
-                        .exceeded_measured(
+            plenora_io_core::finalization::finish(
+                &DESCRIPTOR,
+                self,
+                |mut this| {
+                    let ds = this
+                        .ds
+                        .take()
+                        .ok_or_else(|| err(&PublicMessage::Curated("dataset writer già chiuso")))?;
+                    drop(ds); // chiude e flush della .gdb
+
+                    Ok((this, ()))
+                },
+                |(this, ())| {
+                    this.compare_written_geometry()?;
+                    this.metadata_check.compare(
+                        &crate::FileGdbDriver,
+                        plenora_io_core::loss_table::NativeDriver::FileGdb,
+                        this.staging.path(),
+                    )
+                },
+                |(mut this, ())| {
+                    let bytes = dir_size(this.staging.path());
+                    if bytes > this.max_output_bytes {
+                        // Misurata dopo la chiusura della .gdb: una scadenza passata
+                        // li' viene prima della quota.
+                        return Err(plenora_io_core::driver::limite_o_scadenza(
+                            &this.contesto,
+                            this.contesto
+                                .output_quota(this.max_output_bytes)
+                                .exceeded_measured(
+                                    plenora_io_model::ErrorPhase::Finalize,
+                                    bytes,
+                                    this.max_output_bytes,
+                                ),
                             plenora_io_model::ErrorPhase::Finalize,
-                            bytes,
-                            self.max_output_bytes,
-                        ),
-                    plenora_io_model::ErrorPhase::Finalize,
-                ));
-            }
-            #[cfg(test)]
-            crash_failpoint("before_publish");
-            DESCRIPTOR.files().ensure_absent_except_staging(
-                &self.dest,
-                &[self.staging.path(), &self.staging.lock_path],
-            )?;
-            let outcome = publish_dir_atomic(
-                self.staging.path(),
-                &self.dest,
-                self.durable,
-                &self.contesto,
-            )?;
-            #[cfg(test)]
-            crash_failpoint("after_publish");
-            self.staging.disarm();
-            Ok(Published {
-                bytes,
-                loss: self.loss.clone(),
-                fidelity: self.diagnostics.assessment(),
-                outcome,
-            })
+                        ));
+                    }
+                    #[cfg(test)]
+                    crash_failpoint("before_publish");
+                    DESCRIPTOR.files().ensure_absent_except_staging(
+                        &this.dest,
+                        &[this.staging.path(), &this.staging.lock_path],
+                    )?;
+                    let outcome = publish_dir_atomic(
+                        this.staging.path(),
+                        &this.dest,
+                        this.durable,
+                        &this.contesto,
+                    )?;
+                    #[cfg(test)]
+                    crash_failpoint("after_publish");
+                    this.staging.disarm();
+
+                    Ok((bytes, outcome, this.diagnostics.assessment()))
+                },
+                |(this, ())| std::mem::take(&mut this.loss),
+            )
         }
     }
 
@@ -1566,7 +1573,7 @@ mod backend {
         // leggeva da `axis_name`, e un EPSG:4326 usciva `lat_lon` con i
         // valori in longitudine prima. Il WKT di GDAL dice ancora se gli assi
         // sono una coppia est/nord: una polare (EPSG:3031) e' `other`.
-        Ok(ResolvedCrs::new(id, kind, Some(definition)).stored_east_first())
+        NativeCrsEvidence::known(id, kind, Some(definition)).resolve(&DESCRIPTOR, true)
     }
 
     fn geometry_contract_from_ogr(
@@ -2033,10 +2040,8 @@ mod backend {
                 let schema: SchemaRef =
                     Arc::new(Schema::new_with_metadata(arrow_fields, schema_metadata));
                 let ha_geometria = geometry.is_some();
-                let contract = DataContract::new(
-                    plenora_io_model::geometry::with_contract_version(schema),
-                    geometry,
-                );
+                let contract =
+                    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry);
                 plenora_io_model::primary::reconcile_schema_contract(&contract)?;
                 // Indice di layer di un FileGDB: il formato ne ammette al piu'
                 // qualche migliaio, il cast a u32 non puo' troncare.

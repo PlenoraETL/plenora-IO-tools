@@ -31,13 +31,14 @@ use plenora_io_core::loss::LossReport;
 use plenora_io_core::loss_table::{
     observe_native, NativeDriver, NativeElement, TransportDirection,
 };
+use plenora_io_core::native_spool::{self, SpoolBudget};
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
     check_cancelled, check_cancelled_periodically, read_row_error, with_write_validation,
     write_row_rejection, SingleReaderGate, WritePlan,
 };
-use plenora_io_model::budget::{OperationBudget, SpillLease};
+use plenora_io_model::budget::OperationBudget;
 
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, LayerContract, LayerId,
@@ -585,12 +586,13 @@ impl LayerReader for KmlReader {
             Arc::new(StringArray::from(names)),
             Arc::new(StringArray::from(descriptions)),
         ];
-        let batch =
-            RecordBatch::try_new(self.layer.contract.schema.clone(), arrays).map_err(|_| {
-                err(&PublicMessage::Curated(
-                    "batch KML da spool non ricostruibile",
-                ))
-            })?;
+        let batch = driver_common::schema_assembly::batch(
+            self.layer.contract.schema.clone(),
+            arrays,
+            None,
+            err,
+            "batch KML da spool non ricostruibile",
+        )?;
         plenora_io_core::driver::validate_external_batch(
             &batch,
             plenora_io_model::ErrorPhase::Read,
@@ -600,68 +602,40 @@ impl LayerReader for KmlReader {
     }
 }
 
-const SPOOL_NULL: u32 = u32::MAX;
-
 struct KmlSpoolWriter<'a> {
     output: BufWriter<&'a File>,
-    bytes: u64,
-    limit: u64,
-    budget: OperationBudget,
-    /// Le prenotazioni di spill restano vive quanto il file temporaneo.
-    ///
-    /// Nel modello legacy si faceva `commit`, cioe' consumo definitivo: la
-    /// quota non tornava mai, nemmeno dopo che il file era stato rimosso. Nel
-    /// modello unificato lo spill e' occupazione trattenuta e la `SpillLease`
-    /// la restituisce al drop, insieme allo spool che l'ha creata.
-    leases: Vec<SpillLease>,
+    accounting: SpoolBudget,
 }
 
 impl<'a> KmlSpoolWriter<'a> {
     fn new(file: &'a File, limit: u64, budget: OperationBudget) -> Self {
         Self {
             output: BufWriter::new(file),
-            bytes: 0,
-            limit,
-            budget,
-            leases: Vec::new(),
+            accounting: SpoolBudget::new(limit, budget),
         }
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        let length = u64::try_from(bytes.len())
-            .map_err(|_| err(&PublicMessage::Curated("spool KML non rappresentabile")))?;
-        let next = self.bytes.checked_add(length).ok_or_else(|| {
-            err(&PublicMessage::Curated(
-                "dimensione spool KML fuori intervallo",
-            ))
-        })?;
-        if next > self.limit {
-            return Err(plenora_io_model::quota::Quota::InputBytes
-                .exceeded(plenora_io_model::ErrorPhase::Read));
-        }
-        let lease = self.budget.context().lease_spill(length)?;
-        self.output.write_all(bytes)?;
-        self.leases.push(lease);
-        self.bytes = next;
-        Ok(())
+        self.accounting.write(
+            &mut self.output,
+            bytes,
+            err,
+            "spool KML non rappresentabile",
+            "dimensione spool KML fuori intervallo",
+        )
     }
 
     fn value(&mut self, value: Option<&[u8]>) -> Result<()> {
-        let length = match value {
-            None => SPOOL_NULL,
-            Some(bytes) => u32::try_from(bytes.len()).map_err(|_| {
-                plenora_io_model::quota::Quota::InputBytes
-                    .exceeded(plenora_io_model::ErrorPhase::Read)
-            })?,
-        };
-        self.write(&length.to_le_bytes())?;
-        if let Some(bytes) = value {
-            self.write(bytes)?;
-        }
-        Ok(())
+        native_spool::write_value(
+            value,
+            |length| {
+                u32::try_from(length).map_err(|_| {
+                    plenora_io_model::quota::Quota::InputBytes
+                        .exceeded(plenora_io_model::ErrorPhase::Read)
+                })
+            },
+            |bytes| self.write(bytes),
+        )
     }
 
     fn row(
@@ -682,24 +656,14 @@ impl<'a> KmlSpoolWriter<'a> {
 }
 
 fn read_spool_value(input: &mut impl Read) -> Result<Option<Vec<u8>>> {
-    let mut length = [0_u8; 4];
-    input
-        .read_exact(&mut length)
-        .map_err(|_| err(&PublicMessage::Curated("spool KML troncato")))?;
-    let length = u32::from_le_bytes(length);
-    if length == SPOOL_NULL {
-        return Ok(None);
-    }
-    let mut value = vec![
-        0;
-        usize::try_from(length).map_err(|_| err(&PublicMessage::Curated(
-            "lunghezza spool KML non valida"
-        )))?
-    ];
-    input
-        .read_exact(&mut value)
-        .map_err(|_| err(&PublicMessage::Curated("spool KML troncato")))?;
-    Ok(Some(value))
+    let mut value = Vec::new();
+    let present = native_spool::read_value(
+        input,
+        &mut value,
+        || err(&PublicMessage::Curated("spool KML troncato")),
+        || err(&PublicMessage::Curated("lunghezza spool KML non valida")),
+    )?;
+    Ok(present.then_some(value))
 }
 
 fn read_spool_string(input: &mut impl Read) -> Result<Option<String>> {
@@ -1582,22 +1546,37 @@ impl FormatWriter for KmlWriterState {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        self.output.write_all(b"</Document></kml>")?;
-        self.output.flush()?;
-        drop(self.output);
-        self.loss.merge(&self.metadata_check.compare(
-            &KmlDriver,
-            plenora_io_core::loss_table::NativeDriver::Kml,
-            self.staging.path()?,
-        )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                this.output.write_all(b"</Document></kml>")?;
+                this.output.flush()?;
+                drop(this.output);
+
+                let sealed = (this.metadata_check, this.loss, this.staging);
+
+                Ok(sealed)
+            },
+            |(metadata_check, _, staging)| {
+                metadata_check.compare(
+                    &KmlDriver,
+                    plenora_io_core::loss_table::NativeDriver::Kml,
+                    staging.path()?,
+                )
+            },
+            |(_, _, mut staging)| {
+                let (bytes, outcome) = staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(_, loss, _)| std::mem::take(loss),
+        )
     }
 }
 
@@ -2001,10 +1980,7 @@ fn kml_contract(
         Field::new("description", DataType::Utf8, true),
     ];
     let schema: SchemaRef = Arc::new(Schema::new(fields));
-    DataContract::new(
-        plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry_contract),
-        Some(geometry_contract),
-    )
+    driver_common::schema_assembly::contract(&DESCRIPTOR, schema, Some(geometry_contract))
 }
 
 fn build_batch_cancellable(
@@ -2045,11 +2021,13 @@ fn build_batch_cancellable(
         Arc::new(StringArray::from(names)),
         Arc::new(StringArray::from(descs)),
     ];
-    let batch = RecordBatch::try_new(contract.schema.clone(), arrays).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "costruzione del RecordBatch fallita",
-        ))
-    })?;
+    let batch = driver_common::schema_assembly::batch(
+        contract.schema.clone(),
+        arrays,
+        None,
+        err,
+        "costruzione del RecordBatch fallita",
+    )?;
     Ok((batch, contract))
 }
 

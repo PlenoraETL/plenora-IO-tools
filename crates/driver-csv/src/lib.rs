@@ -11,7 +11,16 @@
 //! builder tipizzati (niente intermedio `serde_json::Value`). Scrittura streaming
 //! per righe (niente buffering dei batch).
 #![forbid(unsafe_code)]
+
+use plenora_io_core::crs_evidence::NativeCrsEvidence;
+
+#[cfg(test)]
+use plenora_io_model::contract::DataContract;
+
+use driver_common::inferred_columns::InferredColumns;
+
 use driver_common::csv_wire as wire;
+use plenora_io_core::options::FormatOptions;
 use plenora_io_core::{SourceData, SourceReader};
 use serde_json::Value as JsonValue;
 use std::fmt::Write as _;
@@ -22,33 +31,32 @@ use std::fs::File;
 use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
-use arrow_array::{
-    Array, BinaryArray, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray,
-};
+use arrow_array::{Array, BinaryArray, RecordBatch};
+#[cfg(test)]
+use arrow_array::{BooleanArray, Float64Array, Int64Array, StringArray};
 use arrow_schema::{Field, Schema, SchemaRef};
 
+use driver_common::tabular_geometry::{self, TabularGeometry};
 use driver_common::wkt_lossless::{format_wkt_into, parse_wkt_bounded};
 use driver_common::{
     classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
-    TypeAccumulator, ValidatedArray,
+    ValidatedArray,
 };
-use driver_common::{colonna_per_nome, ColonnaPerNome};
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     spawn_batch_reader, BatchEmitter, FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle,
     Published, ReadOptions, Sink, Source, WriteOptions,
 };
 use plenora_io_core::loss::LossReport;
-use plenora_io_core::loss_table::{self, NativeDriver, NativeElement, TransportDirection};
+use plenora_io_core::loss_table::{self, NativeDriver};
 
 use plenora_io_core::publish::StagedFile;
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{with_write_validation, WritePlan};
 use plenora_io_model::contract::{
-    CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
-    LayerContract, LayerId,
+    CoordinateDimensions, FieldId, GeometryColumnContract, GeometryType, LayerContract, LayerId,
 };
-use plenora_io_model::crs::{CrsResolution, ResolvedCrs};
+use plenora_io_model::crs::CrsResolution;
 use plenora_io_model::proposte::Proposte;
 
 fn native_read_loss(
@@ -80,17 +88,13 @@ fn native_read_loss(
         })? {
             opts.ensure_active()?;
             for index in [x, y] {
-                if row
-                    .get(index)
-                    .is_some_and(driver_common::decimal_value_changes)
-                {
-                    loss_table::observe_native(
+                if let Some(text) = row.get(index) {
+                    driver_common::observations::coordinate_precision(
                         &mut loss,
-                        (NativeDriver::Csv, TransportDirection::Read),
-                        NativeElement::CoordinatePrecision,
-                        1,
+                        NativeDriver::Csv,
+                        text,
                         0,
-                        Some(index as u64),
+                        index as u64,
                     );
                 }
             }
@@ -128,9 +132,7 @@ pub struct CsvDriver;
 /// piu' lunga. Il `None` finale e' irraggiungibile dopo la validazione, e
 /// resta perche' la funzione non deve dipendere dall'averla eseguita.
 fn delimiter(opts: &std::collections::BTreeMap<String, String>) -> Option<u8> {
-    let Some(dichiarato) = opts.get("delimiter") else {
-        return Some(b',');
-    };
+    let dichiarato = FormatOptions::new(&DESCRIPTOR, opts).text("delimiter")?;
     let mut byte = dichiarato.bytes();
     match (byte.next(), byte.next()) {
         (Some(uno), None) if uno.is_ascii() && !b"\"\r\n".contains(&uno) => Some(uno),
@@ -152,69 +154,17 @@ fn colonne_geometriche(
     headers: &[String],
     format_options: &std::collections::BTreeMap<String, String>,
 ) -> Result<(Option<GeomSpec>, HashSet<usize>)> {
-    // Un nome che l'intestazione ripete e' ambiguo: prendere la prima
-    // occorrenza sceglieva in silenzio da quale colonna leggere la geometria.
-    let idx = |name: &str, assente: &'static str, ambigua: &'static str| match colonna_per_nome(
-        headers, name,
-    ) {
-        ColonnaPerNome::Unica(indice) => Ok(indice),
-        ColonnaPerNome::Assente => Err(
-            plenora_io_model::error_table::Situation::MissingOptionColumn
-                .error_with(&PublicMessage::Curated(assente)),
-        ),
-        ColonnaPerNome::Ambigua => Err(
-            plenora_io_model::error_table::Situation::InvalidConfiguration
-                .error_with(&PublicMessage::Curated(ambigua)),
-        ),
-    };
-    // Due dichiarazioni di geometria per lo stesso layer: vinceva `wkt_column`
-    // e le colonne x/y uscivano come attributi, una scelta fatta al posto di
-    // chi legge. La richiesta si contraddice, e si corregge la richiesta.
-    if format_options.contains_key("wkt_column")
-        && (format_options.contains_key("x_column") || format_options.contains_key("y_column"))
-    {
-        return Err(PlenoraIoError::redatto(
-            plenora_io_model::IoErrorCode::Generic,
-            plenora_io_model::ErrorCategory::InvalidConfiguration,
-            plenora_io_model::ErrorPhase::Validate,
-            plenora_io_model::RemoteEffect::None,
-            plenora_io_model::RetryDisposition::Never,
-            &PublicMessage::Curated(
-                "csv: wkt_column esclude x_column e y_column; dichiarare una sola geometria",
-            ),
-        ));
-    }
-    if let Some(w) = format_options.get("wkt_column") {
-        let wi = idx(
-            w,
-            "colonna WKT assente dall'intestazione",
-            "colonna WKT ambigua: il nome compare piu' volte nell'intestazione",
-        )?;
-        return Ok((Some(GeomSpec::Wkt(wi)), HashSet::from([wi])));
-    }
-    if let (Some(x), Some(y)) = (
-        format_options.get("x_column"),
-        format_options.get("y_column"),
-    ) {
-        let xi = idx(
-            x,
-            "colonna X assente dall'intestazione",
-            "colonna X ambigua: il nome compare piu' volte nell'intestazione",
-        )?;
-        let yi = idx(
-            y,
-            "colonna Y assente dall'intestazione",
-            "colonna Y ambigua: il nome compare piu' volte nell'intestazione",
-        )?;
-        return Ok((Some(GeomSpec::Xy(xi, yi)), HashSet::from([xi, yi])));
-    }
-    if !format_options.contains_key("x_column") && !format_options.contains_key("y_column") {
-        return Ok((None, HashSet::new()));
-    }
-    Err(
-        plenora_io_model::error_table::Situation::InvalidConfiguration.error_with(
-            &PublicMessage::Curated("specificare entrambe le opzioni x_column e y_column"),
-        ),
+    Ok(
+        match tabular_geometry::select(
+            headers,
+            format_options,
+            "csv: wkt_column esclude x_column e y_column; dichiarare una sola geometria",
+            Ok,
+        )? {
+            TabularGeometry::None => (None, HashSet::new()),
+            TabularGeometry::Wkt(i) => (Some(GeomSpec::Wkt(i)), HashSet::from([i])),
+            TabularGeometry::Xy(x, y) => (Some(GeomSpec::Xy(x, y)), HashSet::from([x, y])),
+        },
     )
 }
 
@@ -360,16 +310,15 @@ impl FormatDriver for CsvDriver {
                 // Il genere con la regola comune dei driver: prima un elenco
                 // proprio, che distingueva le maiuscole (`epsg:4326` era
                 // ignoto) e non conosceva `EPSG:3857`.
-                let kind = plenora_io_model::crs::crs_kind_for(Some(&crs), None, "csv")?;
+
                 // L'ordine memorizzato lo dichiara la richiesta (GEO-002):
                 // con `x_column`/`y_column` la x e' l'est, e i valori escono
                 // (x, y). Una colonna WKT non fissa l'ordine e la richiesta
                 // non lo dice: il produttore non lo sa, e dichiara `unknown`.
-                let crs_dichiarato = ResolvedCrs::new(Some(crs), kind, None);
-                CrsResolution::from(match geom {
-                    GeomSpec::Xy(_, _) => crs_dichiarato.stored_east_first(),
-                    GeomSpec::Wkt(_) => crs_dichiarato,
-                })
+                CrsResolution::from(
+                    NativeCrsEvidence::new(Some(crs), None)
+                        .resolve(&DESCRIPTOR, matches!(geom, GeomSpec::Xy(_, _)))?,
+                )
             } else {
                 let mut errore = plenora_io_model::error_table::Situation::CrsRequired.error();
                 errore.driver = Some("csv".to_owned());
@@ -415,14 +364,8 @@ impl FormatDriver for CsvDriver {
         }
         let loss = native_read_loss(&path, delim, &headers, geom, &opts)?;
         let schema: SchemaRef = Arc::new(Schema::new(fields));
-        let contract = if let Some(geometry) = geometry_contract {
-            DataContract::new(
-                plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry),
-                Some(geometry),
-            )
-        } else {
-            DataContract::new(schema, None)
-        };
+        let contract =
+            driver_common::schema_assembly::contract(&DESCRIPTOR, schema, geometry_contract);
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -487,29 +430,26 @@ impl FormatDriver for CsvDriver {
         // da "xy" — compreso "XY", "WKB" o un refuso — significava WKT senza
         // dirlo. Ora le due grafie ammesse sono trattate come due casi, e
         // l'assenza vale il default dichiarato nello schema.
-        let xy = match opts
-            .format_options
-            .get("geometry_encoding")
-            .map(String::as_str)
-        {
-            Some("xy") => true,
-            None | Some("wkt") => false,
-            Some(_) => {
-                // Il valore non esce da qui. Lo schema dichiara
-                // `geometry_encoding` come `Enumerato(&["wkt", "xy"])`, quindi
-                // un valore diverso e' gia' stato respinto da `valida_opzioni`
-                // con il suo token bounded: questo ramo e' difensivo, e il
-                // token nasce solo nel validatore centrale.
-                return Err(PlenoraIoError::redatto(
-                    plenora_io_model::IoErrorCode::Generic,
-                    plenora_io_model::ErrorCategory::InvalidConfiguration,
-                    plenora_io_model::ErrorPhase::Validate,
-                    plenora_io_model::RemoteEffect::None,
-                    plenora_io_model::RetryDisposition::Never,
-                    &PublicMessage::Curated("csv: geometry_encoding non riconosciuto"),
-                ));
-            }
-        };
+        let xy =
+            match FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("geometry_encoding") {
+                Some("xy") => true,
+                None | Some("wkt") => false,
+                Some(_) => {
+                    // Il valore non esce da qui. Lo schema dichiara
+                    // `geometry_encoding` come `Enumerato(&["wkt", "xy"])`, quindi
+                    // un valore diverso e' gia' stato respinto da `valida_opzioni`
+                    // con il suo token bounded: questo ramo e' difensivo, e il
+                    // token nasce solo nel validatore centrale.
+                    return Err(PlenoraIoError::redatto(
+                        plenora_io_model::IoErrorCode::Generic,
+                        plenora_io_model::ErrorCategory::InvalidConfiguration,
+                        plenora_io_model::ErrorPhase::Validate,
+                        plenora_io_model::RemoteEffect::None,
+                        plenora_io_model::RetryDisposition::Never,
+                        &PublicMessage::Curated("csv: geometry_encoding non riconosciuto"),
+                    ));
+                }
+            };
         let staging = StagedFile::new(
             &path,
             opts.durable,
@@ -659,34 +599,7 @@ fn classify(cell: &str) -> ObservedValueClass {
 /// due che servono, e passarli tutti darebbe all'inferenza accesso a quote che
 /// non le competono — la memoria, per esempio, che governa il batch e non il
 /// parsing di una cella.
-#[derive(Clone, Copy)]
-struct QuoteInferenza {
-    /// I tetti del bordo per una cella WKT.
-    ///
-    /// Era il solo tetto in byte. Da S12 l'analisi e' progressiva e applica
-    /// anche componenti e profondita' **durante** il parse: il tipo che
-    /// viaggia e' quindi il contratto intero, non una sua meta'.
-    cella_wkt: WkbLimits,
-    /// Tetto sulle righe visitate dalle passate di inferenza.
-    ///
-    /// Non e' `max_input_entries`: quella quota governa l'enumerazione della
-    /// **sorgente** e il preflight l'ha gia' applicata al file. Applicarla di
-    /// nuovo ai record sarebbe la stessa quota contata due volte, e al valore
-    /// predefinito — decine di migliaia, calibrato sui file di una directory —
-    /// rifiuterebbe un CSV di dimensioni ordinarie.
-    righe: usize,
-    row_limit: Option<u64>,
-}
-
-impl QuoteInferenza {
-    fn from_read_options(opts: &ReadOptions) -> Self {
-        Self {
-            cella_wkt: opts.wkb_limits(),
-            righe: opts.max_rows(),
-            row_limit: opts.row_limit,
-        }
-    }
-}
+type QuoteInferenza = plenora_io_core::parser_limits::GeometryRows;
 
 /// Errore di una passata di inferenza che supera il tetto di righe.
 fn oltre_le_righe(_righe: usize) -> PlenoraIoError {
@@ -703,7 +616,7 @@ fn infer_types(
     let attr_idx: Vec<usize> = (0..headers.len())
         .filter(|i| !geom_cols.contains(i))
         .collect();
-    let mut accs = vec![TypeAccumulator::default(); attr_idx.len()];
+    let mut accs = InferredColumns::seeded(attr_idx.iter().map(|&i| (i, ObservedValueClass::Null)));
     let mut rdr = csv_reader(path, delim)?;
     let mut rec = csv::StringRecord::new();
     let mut visitate = 0_usize;
@@ -735,11 +648,7 @@ fn infer_types(
             });
         }
     }
-    Ok(attr_idx
-        .into_iter()
-        .zip(accs)
-        .map(|(ci, accumulator)| (ci, accumulator.column_type()))
-        .collect())
+    Ok(accs.into_columns(DESCRIPTOR.column_order()))
 }
 
 fn infer_wkt_geometry(
@@ -1148,26 +1057,39 @@ impl FormatWriter for CsvWriter {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let mut w = self
-            .writer
-            .take()
-            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-        w.flush()
-            .map_err(|_| err(&PublicMessage::Curated("flush del CSV fallito")))?;
-        drop(w);
-        self.loss.merge(&self.metadata_check.compare(
-            &CsvDriver,
-            plenora_io_core::loss_table::NativeDriver::Csv,
-            self.staging.path()?,
-        )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |mut this| {
+                let mut w = this
+                    .writer
+                    .take()
+                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+                w.flush()
+                    .map_err(|_| err(&PublicMessage::Curated("flush del CSV fallito")))?;
+                drop(w);
+
+                Ok((this, ()))
+            },
+            |(this, ())| {
+                this.metadata_check.compare(
+                    &CsvDriver,
+                    plenora_io_core::loss_table::NativeDriver::Csv,
+                    this.staging.path()?,
+                )
+            },
+            |(mut this, ())| {
+                let (bytes, outcome) = this.staging.publish()?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, ())| std::mem::take(&mut this.loss),
+        )
     }
 }
 
@@ -1180,34 +1102,34 @@ fn write_cell<W: std::io::Write>(
     row: usize,
     fbuf: &mut String,
 ) -> Result<()> {
-    if col.is_null(row) {
+    let scalar = col.scalar(row)?;
+    if matches!(scalar, driver_common::scalar::Scalar::Null) {
         return w
             .write_field("")
             .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")));
     }
-    if let Some(a) = col.as_any().downcast_ref::<StringArray>() {
-        w.write_text(a.value(row))
+    if let driver_common::scalar::Scalar::Text(value) = scalar {
+        w.write_text(value)
             .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")))
-    } else if let Some(a) = col.as_any().downcast_ref::<Int64Array>() {
+    } else if let driver_common::scalar::Scalar::Signed(value) = scalar {
         fbuf.clear();
-        let _ = write!(fbuf, "{}", a.value(row));
+        let _ = write!(fbuf, "{value}");
         w.write_field(&*fbuf)
             .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")))
-    } else if let Some(a) = col.as_any().downcast_ref::<Float64Array>() {
-        if !a.value(row).is_finite() {
+    } else if let (driver_common::scalar::Scalar::Float(value), arrow_schema::DataType::Float64) =
+        (scalar, col.data_type())
+    {
+        if !value.is_finite() {
             return Err(err(&PublicMessage::Curated(
                 "float CSV non finito non rappresentabile",
             )));
         }
         fbuf.clear();
-        let _ = write!(fbuf, "{}", a.value(row));
+        let _ = write!(fbuf, "{value}");
         w.write_field(&*fbuf)
             .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")))
-    } else if let Some(a) = col.as_any().downcast_ref::<arrow_array::LargeStringArray>() {
-        w.write_text(a.value(row))
-            .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")))
-    } else if let Some(a) = col.as_any().downcast_ref::<BooleanArray>() {
-        w.write_field(if a.value(row) { "true" } else { "false" })
+    } else if let driver_common::scalar::Scalar::Boolean(value) = scalar {
+        w.write_field(if value { "true" } else { "false" })
             .map_err(|_| err(&PublicMessage::Curated("scrittura di un campo CSV fallita")))
     } else {
         // Tipo non comune (Date, ecc.): fallback via il convertitore generico.

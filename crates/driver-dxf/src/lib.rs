@@ -9,6 +9,10 @@
 //! esplicitamente quando il metadato è assente o non risolvibile.
 #![forbid(unsafe_code)]
 
+use plenora_io_core::crs_output::{self, CrsOutput};
+
+use plenora_io_core::crs_evidence::NativeCrsEvidence;
+
 use plenora_io_model::diagnostics::DiagnosticCause;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
@@ -40,13 +44,14 @@ use plenora_io_core::loss_table::{
     native_write_report, observe_native, NativeDriver, NativeElement, TransportDirection,
 };
 
+use plenora_io_core::native_spool::{self, SpoolBudget};
 use plenora_io_core::publish::{create_staged_file, publish_file_atomic_limited};
 use plenora_io_core::request::ReadRequest;
 use plenora_io_core::{
     check_cancelled, check_cancelled_periodically, read_row_error, with_write_validation,
     write_row_rejection, SingleReaderGate, WritePlan,
 };
-use plenora_io_model::budget::{OperationBudget, SpillLease};
+use plenora_io_model::budget::OperationBudget;
 use plenora_io_model::contract::{
     CoordinateDimensions, DataContract, FieldId, GeometryColumnContract, GeometryType,
     LayerContract, LayerId,
@@ -220,8 +225,8 @@ fn resolve_dxf_crs(drawing: &Drawing, options: &ReadOptions) -> Result<ResolvedC
                 "DXF senza GEODATA risolvibile: fornire --assume-crs",
             ))
         })?;
-        let kind = plenora_io_model::crs::crs_kind_for(Some(id), None, "dxf")?;
-        return Ok(ResolvedCrs::new(Some(id.to_owned()), kind, None).stored_east_first());
+
+        return NativeCrsEvidence::new(Some(id.to_owned()), None).resolve(&DESCRIPTOR, true);
     };
     // Il BOM iniziale l'ha gia' tolto `embedded_crs_definition`, prima del
     // confronto fra i `GEODATA`: toglierlo di nuovo qui ne toglierebbe un
@@ -259,10 +264,10 @@ fn resolve_dxf_crs(drawing: &Drawing, options: &ReadOptions) -> Result<ResolvedC
     };
     // Il genere dalla radice della definizione, con la regola comune dei
     // driver: `EPSG:4326` nominato su un `PROJCS` anonimo e' un rifiuto.
-    let kind = plenora_io_model::crs::crs_kind_for(Some(&id), Some(&definition), "dxf")?;
+
     // Le coordinate di disegno sono x poi y, e x e' easting o longitudine:
     // l'ordine viene dal formato, non dal registro (GEO-002).
-    Ok(ResolvedCrs::new(Some(id), kind, Some(definition)).stored_east_first())
+    NativeCrsEvidence::new(Some(id), Some(definition)).resolve(&DESCRIPTOR, true)
 }
 
 /// Riconosce EPSG, URN OGC, OGC:CRS84 completi e XML Autodesk con alias EPSG del sistema di
@@ -308,8 +313,8 @@ fn resolve_dxf_crs_testuale(definition: &str, assunta: Option<&str>) -> Result<R
         let raw = RawCrs::from_authority_hint(dichiarato);
         return Err(PlenoraIoError::crs_non_risolto_redatto("dxf", &raw));
     }
-    let kind = plenora_io_model::crs::crs_kind_for(Some(&dichiarato), None, "dxf")?;
-    Ok(ResolvedCrs::new(Some(dichiarato), kind, None).stored_east_first())
+
+    NativeCrsEvidence::new(Some(dichiarato), None).resolve(&DESCRIPTOR, true)
 }
 
 /// Gli identificatori per cui il writer sintetizza la definizione.
@@ -318,43 +323,38 @@ fn resolve_dxf_crs_testuale(definition: &str, assunta: Option<&str>) -> Result<R
 /// `GEODATA`, e dalla capability `crs_id`, che la dichiara.
 pub use plenora_io_core::registry::descrittori::dxf::CRS_CON_DEFINIZIONE_SINTETIZZATA;
 
-/// Le grammatiche che il `GEODATA` porta tali e quali.
-use plenora_io_core::registry::descrittori::dxf::GRAMMATICHE_DEL_GEODATA;
-
 fn definition_for_write(geometry: &GeometryColumnContract) -> Result<String> {
     let resolved = geometry.resolved_crs().ok_or_else(|| {
         PlenoraIoError::crs_redatto(&PublicMessage::Curated(
             "DXF richiede un CRS risolto nel contratto",
         ))
     })?;
-    if let Some(definition) = &resolved.definition {
-        // Il `GEODATA` porta un WKT (o la forma XML, che il contratto etichetta
-        // `wkt`): un PROJJSON scritto li' non si rileggeva piu', e la
-        // conversione riusciva lo stesso. Fuori da quelle grammatiche la
-        // definizione si sostituisce con quella sintetizzata, e la perdita la
-        // dichiara la capability, oppure la scrittura si rifiuta.
-        let verbatim = GRAMMATICHE_DEL_GEODATA
-            .iter()
-            .any(|ammessa| resolved.definition_format == Some(*ammessa));
-        if verbatim && !definition.trim().is_empty() {
-            return Ok(definition.clone());
-        }
-        if !verbatim {
-            return match resolved.id.as_deref() {
-                Some(id) if CRS_CON_DEFINIZIONE_SINTETIZZATA.contains(&id) => {
-                    Ok(WGS84_ESRI_WKT.to_owned())
-                }
-                _ => Err(PlenoraIoError::non_supportato_redatto(
-                    &PublicMessage::Curated(
-                        "DXF: il GEODATA porta un WKT, e la definizione del CRS e' in un'altra \
-                     grammatica che il writer non sa convertire",
-                    ),
-                )),
-            };
-        }
+    let plan = crs_output::plan(
+        &DESCRIPTOR,
+        resolved.id.as_deref(),
+        resolved.definition.as_deref(),
+        resolved.definition_format,
+        false,
+    );
+    match plan {
+        CrsOutput::Verbatim(text) => return Ok(text.to_owned()),
+        CrsOutput::Synthesize => return Ok(WGS84_ESRI_WKT.to_owned()),
+        _ => {}
     }
+    if resolved.definition.is_some()
+        && !resolved
+            .definition_format
+            .is_some_and(|grammar| DESCRIPTOR.crs_verbatim_grammars().contains(&grammar))
+    {
+        return Err(PlenoraIoError::non_supportato_redatto(
+            &PublicMessage::Curated(
+                "DXF: il GEODATA porta un WKT, e la definizione del CRS e' in un'altra \
+                     grammatica che il writer non sa convertire",
+            ),
+        ));
+    }
+
     match resolved.id.as_deref() {
-        Some(id) if CRS_CON_DEFINIZIONE_SINTETIZZATA.contains(&id) => Ok(WGS84_ESRI_WKT.to_owned()),
         // L'identificativo non esce: viene dal contratto, che chi legge
         // l'errore ha gia'. Un CRS risolto noto per il solo identificatore e'
         // un ingresso conforme che il `GEODATA` non sa scrivere: un limite del
@@ -742,38 +742,52 @@ impl FormatWriter for DxfWriterState {
         Ok(())
     }
 
-    fn finish(mut self: Box<Self>) -> Result<Published> {
-        let mut temp = create_staged_file(&self.path)?;
-        let buffered = BufWriter::with_capacity(1024 * 1024, temp.as_file_mut());
-        let mut output = BoundedOutput::new(buffered, self.max_output_bytes);
-        let save_result = self.drawing.save(&mut output);
-        if output.exceeded() {
-            return Err(plenora_io_model::quota::Quota::OutputBytes
-                .exceeded(plenora_io_model::ErrorPhase::Write));
-        }
-        save_result.map_err(|_| err(&PublicMessage::Curated("serializzazione DXF fallita")))?;
-        output.flush()?;
-        let mut buffered = output.into_inner();
-        buffered.flush()?;
-        drop(buffered);
-        self.loss.merge(&self.metadata_check.compare(
-            &DxfDriver,
-            plenora_io_core::loss_table::NativeDriver::Dxf,
-            temp.path(),
-        )?);
-        let (bytes, outcome) = publish_file_atomic_limited(
-            temp,
-            &self.path,
-            self.durable,
-            self.max_output_bytes,
-            &self.contesto,
-        )?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+    fn finish(self: Box<Self>) -> Result<Published> {
+        plenora_io_core::finalization::finish(
+            &DESCRIPTOR,
+            self,
+            |this| {
+                let mut temp = create_staged_file(&this.path)?;
+                let buffered = BufWriter::with_capacity(1024 * 1024, temp.as_file_mut());
+                let mut output = BoundedOutput::new(buffered, this.max_output_bytes);
+                let save_result = this.drawing.save(&mut output);
+                if output.exceeded() {
+                    return Err(plenora_io_model::quota::Quota::OutputBytes
+                        .exceeded(plenora_io_model::ErrorPhase::Write));
+                }
+                save_result
+                    .map_err(|_| err(&PublicMessage::Curated("serializzazione DXF fallita")))?;
+                output.flush()?;
+                let mut buffered = output.into_inner();
+                buffered.flush()?;
+                drop(buffered);
+
+                Ok((this, temp))
+            },
+            |(this, temp)| {
+                this.metadata_check.compare(
+                    &DxfDriver,
+                    plenora_io_core::loss_table::NativeDriver::Dxf,
+                    temp.path(),
+                )
+            },
+            |(this, temp)| {
+                let (bytes, outcome) = publish_file_atomic_limited(
+                    temp,
+                    &this.path,
+                    this.durable,
+                    this.max_output_bytes,
+                    &this.contesto,
+                )?;
+
+                Ok((
+                    bytes,
+                    outcome,
+                    plenora_io_core::FidelityAssessment::lossless(),
+                ))
+            },
+            |(this, _)| std::mem::take(&mut this.loss),
+        )
     }
 }
 
@@ -1053,7 +1067,6 @@ fn add_geometry(
     Ok(())
 }
 
-const DXF_SPOOL_NULL: u32 = u32::MAX;
 const DXF_SPOOL_MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
 
 enum DxfSpoolOutput {
@@ -1174,17 +1187,8 @@ impl DxfSpoolReader {
 
 struct DxfSpoolWriter {
     output: DxfSpoolOutput,
-    bytes: u64,
-    limit: u64,
+    accounting: SpoolBudget,
     memory_limit: u64,
-    budget: OperationBudget,
-    /// Le prenotazioni di spill restano vive quanto il file temporaneo.
-    ///
-    /// Nel modello legacy si faceva `commit`, cioe' consumo definitivo: la
-    /// quota non tornava mai, nemmeno dopo che il file era stato rimosso. Nel
-    /// modello unificato lo spill e' occupazione trattenuta e la `SpillLease`
-    /// la restituisce al drop, insieme allo spool che l'ha creata.
-    leases: Vec<SpillLease>,
 }
 
 /// Budget dell'operazione per i costruttori di prova dello spool DXF.
@@ -1206,11 +1210,8 @@ impl DxfSpoolWriter {
                 rows: Vec::new(),
                 bytes: 0,
             },
-            bytes: 0,
-            limit,
+            accounting: SpoolBudget::new(limit, budget),
             memory_limit: DXF_SPOOL_MEMORY_LIMIT,
-            budget,
-            leases: Vec::new(),
         }
     }
 
@@ -1221,34 +1222,35 @@ impl DxfSpoolWriter {
                 rows: Vec::new(),
                 bytes: 0,
             },
-            bytes: 0,
-            limit,
             memory_limit,
             // Il test misura solo la soglia di migrazione in memoria: una
             // pipeline coi limiti predefiniti basta, e non serve un pool.
             // Passa dalle opzioni e non dalla decomposizione delle parti:
             // quest'ultima e' riservata a model/core (INV-13).
-            budget: match budget_di_prova() {
-                Ok(budget) => budget,
-                Err(error) => unreachable!("budget di test: {error:?}"),
-            },
-            leases: Vec::new(),
+            accounting: SpoolBudget::new(
+                limit,
+                match budget_di_prova() {
+                    Ok(budget) => budget,
+                    Err(error) => unreachable!("budget di test: {error:?}"),
+                },
+            ),
         }
     }
 
     fn write_file_value(output: &mut impl Write, value: Option<&[u8]>) -> Result<()> {
-        let length = match value {
-            None => DXF_SPOOL_NULL,
-            Some(bytes) => u32::try_from(bytes.len()).map_err(|_| {
-                plenora_io_model::quota::Quota::InputBytes
-                    .exceeded(plenora_io_model::ErrorPhase::Read)
-            })?,
-        };
-        output.write_all(&length.to_le_bytes())?;
-        if let Some(bytes) = value {
-            output.write_all(bytes)?;
-        }
-        Ok(())
+        native_spool::write_value(
+            value,
+            |length| {
+                u32::try_from(length).map_err(|_| {
+                    plenora_io_model::quota::Quota::InputBytes
+                        .exceeded(plenora_io_model::ErrorPhase::Read)
+                })
+            },
+            |bytes| {
+                output.write_all(bytes)?;
+                Ok(())
+            },
+        )
     }
 
     fn write_file_row(output: &mut impl Write, row: &DxfSpoolRow) -> Result<()> {
@@ -1275,30 +1277,24 @@ impl DxfSpoolWriter {
         };
         let tempfile = Arc::new(tempfile::NamedTempFile::new()?);
         let mut output = BufWriter::new(tempfile.reopen()?);
-        let lease = (self.bytes > 0)
-            .then(|| self.budget.context().lease_spill(self.bytes))
+        let lease = (self.accounting.bytes() > 0)
+            .then(|| self.accounting.reserve(self.accounting.bytes()))
             .transpose()?;
         for row in &rows {
             Self::write_file_row(&mut output, row)?;
         }
-        if let Some(lease) = lease {
-            self.leases.push(lease);
-        }
+        self.accounting.retain(lease, self.accounting.bytes());
         self.output = DxfSpoolOutput::File { tempfile, output };
         Ok(())
     }
 
     fn push(&mut self, row: DxfSpoolRow) -> Result<()> {
         let logical_bytes = dxf_spool_row_length(&row);
-        let next = self.bytes.checked_add(logical_bytes).ok_or_else(|| {
+        let next = self.accounting.next(logical_bytes, || {
             err(&PublicMessage::Curated(
                 "dimensione spool DXF fuori intervallo",
             ))
         })?;
-        if next > self.limit {
-            return Err(plenora_io_model::quota::Quota::InputBytes
-                .exceeded(plenora_io_model::ErrorPhase::Read));
-        }
         let memory_bytes = dxf_spool_row_memory(&row);
         let spill = matches!(
             &self.output,
@@ -1309,7 +1305,7 @@ impl DxfSpoolWriter {
             self.spill_to_file()?;
         }
         let file_lease = matches!(&self.output, DxfSpoolOutput::File { .. })
-            .then(|| self.budget.context().lease_spill(logical_bytes))
+            .then(|| self.accounting.reserve(logical_bytes))
             .transpose()?;
         match &mut self.output {
             DxfSpoolOutput::Memory { rows, bytes } => {
@@ -1318,10 +1314,7 @@ impl DxfSpoolWriter {
             }
             DxfSpoolOutput::File { output, .. } => Self::write_file_row(output, &row)?,
         }
-        if let Some(lease) = file_lease {
-            self.leases.push(lease);
-        }
-        self.bytes = next;
+        self.accounting.retain(file_lease, next);
         Ok(())
     }
 
@@ -1397,35 +1390,7 @@ fn dxf_spool_row_length(row: &DxfSpoolRow) -> u64 {
 }
 
 fn wkb_iso_length(geometry: &WkbGeometry) -> usize {
-    let coordinate_bytes = match geometry.dimensions {
-        CoordinateDimensions::Xy | CoordinateDimensions::Unknown => 16,
-        CoordinateDimensions::Xyz | CoordinateDimensions::Xym => 24,
-        CoordinateDimensions::Xyzm => 32,
-    };
-    let coordinates = |values: &[WkbCoordinate]| {
-        4_usize.saturating_add(values.len().saturating_mul(coordinate_bytes))
-    };
-    5_usize.saturating_add(match &geometry.value {
-        WkbValue::Point(_) => coordinate_bytes,
-        WkbValue::LineString(values) | WkbValue::CircularString(values) => coordinates(values),
-        WkbValue::Polygon(rings) | WkbValue::Triangle(rings) => {
-            rings.iter().fold(4_usize, |length, ring| {
-                length.saturating_add(coordinates(ring))
-            })
-        }
-        WkbValue::MultiPoint(children)
-        | WkbValue::MultiLineString(children)
-        | WkbValue::MultiPolygon(children)
-        | WkbValue::GeometryCollection(children)
-        | WkbValue::CompoundCurve(children)
-        | WkbValue::CurvePolygon(children)
-        | WkbValue::MultiCurve(children)
-        | WkbValue::MultiSurface(children)
-        | WkbValue::PolyhedralSurface(children)
-        | WkbValue::Tin(children) => children.iter().fold(4_usize, |length, child| {
-            length.saturating_add(wkb_iso_length(child))
-        }),
-    })
+    driver_common::wkb_visit::geometry_measurement(geometry).iso_bytes
 }
 
 fn dxf_spool_row_memory(row: &DxfSpoolRow) -> u64 {
@@ -1472,24 +1437,14 @@ fn geometry_heap_memory_bytes(geometry: &WkbGeometry) -> u64 {
 }
 
 fn read_dxf_spool_value(input: &mut impl Read) -> Result<Option<Vec<u8>>> {
-    let mut length = [0_u8; 4];
-    input
-        .read_exact(&mut length)
-        .map_err(|_| err(&PublicMessage::Curated("spool DXF troncato")))?;
-    let length = u32::from_le_bytes(length);
-    if length == DXF_SPOOL_NULL {
-        return Ok(None);
-    }
-    let mut value = vec![
-        0;
-        usize::try_from(length).map_err(|_| err(&PublicMessage::Curated(
-            "lunghezza spool DXF non valida"
-        )))?
-    ];
-    input
-        .read_exact(&mut value)
-        .map_err(|_| err(&PublicMessage::Curated("spool DXF troncato")))?;
-    Ok(Some(value))
+    let mut value = Vec::new();
+    let present = native_spool::read_value(
+        input,
+        &mut value,
+        || err(&PublicMessage::Curated("spool DXF troncato")),
+        || err(&PublicMessage::Curated("lunghezza spool DXF non valida")),
+    )?;
+    Ok(present.then_some(value))
 }
 
 fn read_dxf_spool_string(input: &mut impl Read) -> Result<Option<String>> {
@@ -1648,12 +1603,13 @@ impl LayerReader for DxfReader {
             Arc::new(StringArray::from(types)),
             Arc::new(StringArray::from(texts)),
         ];
-        let batch =
-            RecordBatch::try_new(self.layer.contract.schema.clone(), arrays).map_err(|_| {
-                err(&PublicMessage::Curated(
-                    "batch DXF da spool non ricostruibile",
-                ))
-            })?;
+        let batch = driver_common::schema_assembly::batch(
+            self.layer.contract.schema.clone(),
+            arrays,
+            None,
+            err,
+            "batch DXF da spool non ricostruibile",
+        )?;
         plenora_io_core::driver::validate_external_batch(
             &batch,
             plenora_io_model::ErrorPhase::Read,
@@ -2321,26 +2277,7 @@ impl Walker {
 }
 
 fn value_coordinate_count(value: &WkbValue) -> usize {
-    match value {
-        WkbValue::Point(_) => 1,
-        WkbValue::LineString(coordinates) | WkbValue::CircularString(coordinates) => {
-            coordinates.len()
-        }
-        WkbValue::Polygon(rings) | WkbValue::Triangle(rings) => rings.iter().map(Vec::len).sum(),
-        WkbValue::MultiPoint(children)
-        | WkbValue::MultiLineString(children)
-        | WkbValue::MultiPolygon(children)
-        | WkbValue::GeometryCollection(children)
-        | WkbValue::CompoundCurve(children)
-        | WkbValue::CurvePolygon(children)
-        | WkbValue::MultiCurve(children)
-        | WkbValue::MultiSurface(children)
-        | WkbValue::PolyhedralSurface(children)
-        | WkbValue::Tin(children) => children
-            .iter()
-            .map(|geometry| value_coordinate_count(&geometry.value))
-            .sum(),
-    }
+    driver_common::wkb_visit::value_measurement(value, CoordinateDimensions::Unknown).coordinates
 }
 
 /// Punti di una polilinea con eventuali archi (bulge) tassellati fra i vertici.
@@ -2507,8 +2444,9 @@ fn dxf_contract(
         Field::new("text", DataType::Utf8, true),
     ];
     let schema: SchemaRef = Arc::new(Schema::new(fields));
-    Ok(DataContract::new(
-        plenora_io_model::geometry::schema_from_native_fields(&schema, &geometry_contract),
+    Ok(driver_common::schema_assembly::contract(
+        &DESCRIPTOR,
+        schema,
         Some(geometry_contract),
     ))
 }
@@ -2546,43 +2484,17 @@ fn batch_from_walker(
         Arc::new(StringArray::from(std::mem::take(&mut walker.types))),
         Arc::new(StringArray::from(std::mem::take(&mut walker.texts))),
     ];
-    RecordBatch::try_new(contract.schema.clone(), arrays).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "batch DXF progressivo non costruibile",
-        ))
-    })
+    driver_common::schema_assembly::batch(
+        contract.schema.clone(),
+        arrays,
+        None,
+        err,
+        "batch DXF progressivo non costruibile",
+    )
 }
 
 /// Tre quote scalari per il percorso non streaming del driver.
-#[derive(Clone, Copy)]
-struct DxfQuote {
-    row_limit: Option<u64>,
-    colonne: usize,
-    righe: usize,
-    vertici: usize,
-}
-
-impl DxfQuote {
-    /// Quote esplicite e stabili per fuzz harness e test unitari del batch, indipendenti dai
-    /// default di produzione.
-    const fn predefinite() -> Self {
-        Self {
-            row_limit: None,
-            colonne: 4_096,
-            righe: 10_000_000,
-            vertici: 50_000_000,
-        }
-    }
-
-    fn from_read_options(opts: &ReadOptions) -> Self {
-        Self {
-            row_limit: opts.row_limit,
-            colonne: opts.max_columns(),
-            righe: opts.max_rows(),
-            vertici: opts.max_vertices(),
-        }
-    }
-}
+type DxfQuote = plenora_io_core::parser_limits::EntityLimits;
 
 fn build_batch(
     drawing: &Drawing,
