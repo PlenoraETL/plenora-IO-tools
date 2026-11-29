@@ -67,6 +67,7 @@ pub static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
     // dedurre dal fatto che il formato compare nel catalogo.
     Some("1.1.0"),
     Some(FormatWriteCapabilities {
+        requires_geometry: false,
         field_names: UTF8_FIELD_NAMES,
         allowed_types: crate::loss_table::GEOPARQUET.allowed_types,
         type_coercion: TypeCoercionPolicy::Reject,

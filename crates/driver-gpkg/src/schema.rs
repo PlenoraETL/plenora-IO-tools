@@ -228,7 +228,11 @@ pub fn build_schema(
         },
         |id| geometry_field(geom_col, id),
     );
-    let mut fields = vec![geometry.with_nullable(geometry_nullable)];
+    let mut fields = if geom_col.is_empty() {
+        Vec::new()
+    } else {
+        vec![geometry.with_nullable(geometry_nullable)]
+    };
     if let Some((name, dt, field)) = primary {
         attrs.push((name, dt));
         attribute_fields.push(field);
@@ -369,18 +373,20 @@ fn sql_constraint_observation_ignores_quoted_payload_and_comments() {
     assert!(has_unrepresented_sql(&conn, "constrained").unwrap());
 }
 
-pub fn columns_ddl(schema: &Schema, geom_idx: usize) -> Vec<String> {
-    let geom_name = schema.field(geom_idx).name();
+pub fn columns_ddl(schema: &Schema, geom_idx: Option<usize>) -> Vec<String> {
     let mut cols_ddl = Vec::new();
-    cols_ddl.push(format!(
-        "\"{}\" BLOB{}",
-        geom_name.replace('"', "\"\""),
-        if schema.field(geom_idx).is_nullable() {
-            ""
-        } else {
-            " NOT NULL"
-        }
-    ));
+    if let Some(geom_idx) = geom_idx {
+        let geom_name = schema.field(geom_idx).name();
+        cols_ddl.push(format!(
+            "\"{}\" BLOB{}",
+            geom_name.replace('"', "\"\""),
+            if schema.field(geom_idx).is_nullable() {
+                ""
+            } else {
+                " NOT NULL"
+            }
+        ));
+    }
     for (i, f) in schema
         .fields()
         .iter()
@@ -394,7 +400,7 @@ pub fn columns_ddl(schema: &Schema, geom_idx: usize) -> Vec<String> {
                 .filter(|(_, f)| f.metadata().contains_key(PRIMARY_KEY)),
         )
     {
-        if i == geom_idx {
+        if Some(i) == geom_idx {
             continue;
         }
         cols_ddl.push(format!(

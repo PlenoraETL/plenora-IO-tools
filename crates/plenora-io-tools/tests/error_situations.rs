@@ -341,7 +341,7 @@ fn missing_geometry_is_checked_for_every_writer() {
             driver.to_owned(),
         ];
         let (_, result) = esegui(&args, &CancellationToken::new());
-        if ["csv", "xls", "ipc"].contains(&driver) {
+        if ["csv", "xls", "ipc", "geoparquet", "gpkg"].contains(&driver) {
             assert!(result.is_ok(), "{driver}: {result:?}");
         } else {
             let (_, doc) = result.expect_err(driver);

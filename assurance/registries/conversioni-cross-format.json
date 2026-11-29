@@ -382,9 +382,9 @@
         "4"
       ],
       "profilo": "filegdb",
-      "esito_atteso": "rifiuto_capability",
-      "test": "conversioni::tabella_non_spaziale_a_geoparquet_rifiuta_per_capability_del_bersaglio",
-      "prova": "la tabella non spaziale verso un formato che una geometria la pretende. Il rifiuto e' una **capability del bersaglio**, in fase di validazione: prima del 2026-09-04 arrivava come errore di formato in fase di lettura, cioe' nominando la fase sbagliata e senza dire che era la destinazione a non poter rappresentare quel layer."
+      "esito_atteso": "successo",
+      "test": "conversioni::tabella_non_spaziale_a_geoparquet_conserva_attributi",
+      "prova": "La tabella FileGDB senza geometria viene scritta e riletta come Parquet puro."
     },
     {
       "id": "filegdb-su-base-rifiuta",

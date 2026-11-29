@@ -2,6 +2,17 @@
 
 ## 11.1.0 - non rilasciata
 
+- Correzione del supporto ai dataset senza colonna geometrica: Parquet/GeoParquet
+  legge e scrive Parquet puro senza metadati `geo` per tabelle, GeoParquet per
+  layer geometrici; GeoPackage legge e scrive tabelle `attributes` registrate
+  in `gpkg_contents`; XLSX, CSV e IPC mantengono lettura e scrittura tabellare.
+  GeoJSON, KML, DXF e Shapefile richiedono geometria; FileGDB legge tabelle con
+  GDAL, mentre il writer richiede geometria. Ogni descrittore dichiara
+  `requires_geometry`, usato dalla verifica comune per il rifiuto tipizzato
+  `UNSUPPORTED` / `geometry_not_supported` in fase `write`.
+  Test per enumerazione dei dieci formati, file nativi tabellari e round trip
+  CSV -> Parquet -> CSV con tipi e null; esempio CLI eseguito dal test binario.
+
 ### Processo
 
 - Seconda passata dei gate: per ogni proprieta serve una modifica concreta di

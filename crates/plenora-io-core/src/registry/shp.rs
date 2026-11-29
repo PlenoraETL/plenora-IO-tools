@@ -125,6 +125,7 @@ pub static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
     // il driver possa dichiarare per intero.
     None,
     Some(FormatWriteCapabilities {
+        requires_geometry: true,
         field_names: DBF_FIELD_NAMES,
         allowed_types: crate::loss_table::SHP.allowed_types,
         type_coercion: TypeCoercionPolicy::Reject,

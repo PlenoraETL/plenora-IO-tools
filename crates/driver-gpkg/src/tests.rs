@@ -2616,13 +2616,6 @@ fn r2_oggetti_non_leggibili_conservano_indici_e_motivi() {
             R::ObjectView,
         ),
         (
-            "b_attributes",
-            "CREATE TABLE b_attributes(id INTEGER)",
-            "attributes",
-            "geometry",
-            R::ObjectAttributes,
-        ),
-        (
             "c_tiles",
             "CREATE TABLE c_tiles(id INTEGER)",
             "tiles",
@@ -2734,7 +2727,7 @@ fn native_layer_accessories_are_counted_without_payload() {
 #[test]
 fn generated_primary_key_does_not_emit_unrepresented_autoincrement() {
     let schema = Schema::new(vec![Field::new("geometry", DataType::Binary, true)]);
-    let ddl = schema::columns_ddl(&schema, 0).join(",");
+    let ddl = schema::columns_ddl(&schema, Some(0)).join(",");
     assert!(!ddl.contains("AUTOINCREMENT"));
     assert!(ddl.contains("INTEGER PRIMARY KEY"));
 }

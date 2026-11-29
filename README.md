@@ -1,7 +1,7 @@
 # IO — leggere e scrivere file
 
 IO è una libreria di I/O generale, usabile da qualsiasi strumento che legge e scrive file, geometrici e non.\
-La versione descritta qui è **11.0.0**.\
+La release pubblicata è **11.0.0**; gli esempi del checkout includono la correzione tabellare **11.1.0**, non ancora rilasciata.\
 Offre una CLI, un SDK Python e un'API Rust pubblica.\
 Legge tabelle, attributi e geometrie attraverso dieci driver di formato.\
 Usa Arrow come modello comune per trasferire i dati tra lettura e scrittura.\
@@ -21,9 +21,9 @@ La tabella descrive il supporto di IO, non tutte le possibilità delle specifich
 | CSV / `csv` | Sì | Sì | WKT o colonne X/Y esplicite | Sì, lettura e scrittura | `.csv`; separatore configurabile; tipi e metadati dipendono dalla rappresentazione testuale |
 | Excel / `xls` | Sì | Sì | WKT o X/Y espliciti | Sì, lettura e scrittura | `.xlsx`; l'id `xls` non promette supporto del vecchio `.xls` |
 | Arrow IPC / `ipc` | Sì | Sì | Sì, metadati Arrow | Sì, lettura e scrittura | `.arrow` file e `.arrows` stream; scrittura stream con `serialization=stream` |
-| GeoParquet / `geoparquet` | Sì | Sì | Sì | Parquet tabellare ordinario non supportato | `.parquet`, GeoParquet 1.0/1.1; singolo file, non directory; la scrittura richiede geometria |
+| GeoParquet / `geoparquet` | Sì | Sì | Sì | Lettura e scrittura Parquet puro | `.parquet`, GeoParquet 1.0/1.1 con geometria; singolo file, non directory |
 | GeoJSON / `geojson` | Sì | Sì | Sì | Non come layer tabellare; geometrie nulle ammesse | `.geojson`, `.json`; coordinate geografiche; vincoli sui tipi delle proprietà |
-| GeoPackage / `gpkg` | Sì | Sì | Sì | Tabelle `attributes` non leggibili; scrittura richiede geometria | `.gpkg`; `inspect` può elencare oggetti non leggibili; selezionare un layer |
+| GeoPackage / `gpkg` | Sì | Sì | Sì | Lettura e scrittura tabelle `attributes` | `.gpkg`; `inspect` può elencare oggetti non leggibili; selezionare un layer |
 | Shapefile / `shp` | Sì | Sì | Sì | Scrittura richiede geometria | `.shp` con companion `.shx`, `.dbf`, `.prj`, `.cpg`; bundle `.shp.d`; limiti DBF su nomi e tipi |
 | KML / `kml` | KML e KMZ | KML | Sì | Scrittura richiede geometria | `.kml`, `.kmz` in ingresso; non crea archivi KMZ; proprietà e geometrie possono perdere informazioni |
 | DXF / `dxf` | Sì | Sì | Sì | Scrittura richiede geometria | `.dxf`; entità CAD, geometrie approssimate e attributi non conservati integralmente |
@@ -101,19 +101,18 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 Esito: exit 0, versione `11.0.0`, catalogo di dieci driver. Su Linux usare il
 binario `target/release/plenora-io`; argomenti e JSON delle operazioni sono identici.
 
-### 1. Leggere un CSV senza geometria e tentare la scrittura Parquet
+### 1. Convertire un CSV senza geometria in Parquet
 
 ```powershell
 & $io read tabella.csv --output tabella.arrow
 & $io write tabella.arrow tabella.parquet --to geoparquet
 ```
 
-La lettura riesce: exit 0, `rows_read: 2`, `truncated: false`, geometria `null`,
-consegna Arrow IPC. **La scrittura Parquet senza geometria non è disponibile
-in questa versione**: exit 3, `category: unsupported`, `code: UNSUPPORTED`,
-`phase: write`, `details.capability_reason: geometry_not_supported`.
-`tabella.parquet` non viene pubblicato; `tabella.arrow` resta utilizzabile.
-Per scrivere GeoParquet con geometria vedere [gli esempi per formato](docs/ESEMPI.md).
+Entrambe le operazioni riescono: exit 0, due righe senza geometria.
+`tabella.parquet` e' Parquet puro, senza metadati `geo`; con geometria il medesimo
+driver scrive GeoParquet. Questo supporto tabellare e quello GeoPackage
+`attributes` sono inclusi nella correzione 11.1.0 del checkout.
+Vedere [gli esempi per formato](docs/ESEMPI.md) per il ritorno a CSV.
 
 `read` senza `--output` legge e conta le righe: il JSON è un resoconto, non un dump
 delle celle. `write` prende un dataset Arrow IPC; `convert` prende direttamente
@@ -178,13 +177,11 @@ with TemporaryDirectory(prefix='io-esempi-', dir='target') as tmp:
         '"properties":{"nome":"Roma"},"geometry":{"type":"Point",'
         '"coordinates":[12.5,41.9]}}]}', encoding='utf-8')
 
-    # 1. CSV senza geometria: lettura riuscita, Parquet non supportato.
+    # 1. CSV senza geometria: lettura e scrittura Parquet puro.
     letto = client.read(csv, d / 'tabella.arrow')
     print('CSV:', letto.rows_read)
-    try:
-        client.write(d / 'tabella.arrow', d / 'tabella.parquet', format='geoparquet')
-    except PlenoraError as e:
-        print(e.code, e.category, e.phase, e.remote_effect, dict(e.retry))
+    scritto = client.write(d / 'tabella.arrow', d / 'tabella.parquet', format='geoparquet')
+    print('Parquet pubblicato:', scritto.published)
 
     # 2. Preparare uno Shapefile senza .prj e leggere la proposta.
     shp = d / 'senza-prj.shp'
@@ -241,16 +238,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         esito.map_err(|busta| std::io::Error::other(busta.to_string()).into())
     };
 
-    // 1. CSV senza geometria: lettura riuscita, Parquet non supportato.
+    // 1. CSV senza geometria: lettura e scrittura Parquet puro.
     let letto = esegui(io::read(Richiesta::sulla_sorgente(d.join("tabella.csv"))
         .con_destinazione(d.join("tabella.arrow"))))?;
     println!("CSV: {}", letto["rows_read"]);
-    match io::write(Richiesta::sulla_sorgente(d.join("tabella.arrow"))
+    let scritto = esegui(io::write(Richiesta::sulla_sorgente(d.join("tabella.arrow"))
         .con_destinazione(d.join("tabella.parquet"))
-        .con_formato_destinazione("geoparquet")) {
-        Ok(valore) => println!("{valore}"),
-        Err(busta) => println!("{}", busta["error"]),
-    }
+        .con_formato_destinazione("geoparquet")))?;
+    println!("Parquet: {}", scritto["publish_outcome"]);
 
     // 2. Shapefile senza .prj: inspect riesce anche con layer non leggibile.
     esegui(io::convert(Richiesta::sulla_sorgente(d.join("punto.geojson"))
@@ -277,7 +272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 ```
 
-Esito verificato: due righe CSV; busta `UNSUPPORTED` in scrittura Parquet;
+Esito atteso: due righe CSV; Parquet puro `published`;
 layer Shapefile non leggibile con proposta `EPSG:4326`; una riga dopo l'assunzione;
 GeoPackage `published`, una riga riletta. `Ok` contiene il risultato dell'operazione;
 `Err` contiene la busta d'errore, senza codice d'uscita di processo.

@@ -65,6 +65,7 @@ fn descriptor(crs: CrsWriteSupport) -> FormatDescriptor {
         // nessun formato reale, quindi non ne dichiara la versione.
         None,
         Some(FormatWriteCapabilities {
+            requires_geometry: false,
             field_names: DBF_FIELD_NAMES,
             allowed_types: SCALAR_TYPES,
             type_coercion: TypeCoercionPolicy::Reject,

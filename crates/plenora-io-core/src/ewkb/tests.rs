@@ -221,6 +221,7 @@ fn descrittore(geometry: crate::descriptor::GeometryWriteSupport) -> FormatDescr
         // nessun formato reale, quindi non ne dichiara la versione.
         None,
         Some(crate::descriptor::FormatWriteCapabilities {
+            requires_geometry: false,
             field_names: crate::descriptor::DBF_FIELD_NAMES,
             allowed_types: crate::descriptor::SCALAR_TYPES,
             type_coercion: crate::descriptor::TypeCoercionPolicy::Reject,

@@ -82,6 +82,7 @@ pub static DESCRIPTOR: FormatDescriptor = FormatDescriptor::const_new(
     // il driver possa dichiarare per intero.
     None,
     Some(FormatWriteCapabilities {
+        requires_geometry: false,
         field_names: UTF8_FIELD_NAMES,
         allowed_types: crate::loss_table::XLS.allowed_types,
         type_coercion: TypeCoercionPolicy::Reject,

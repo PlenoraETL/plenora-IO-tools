@@ -1514,6 +1514,7 @@ fn descrittore_che_dichiara_perdite() -> crate::descriptor::FormatDescriptor {
         false,
         None,
         Some(crate::descriptor::FormatWriteCapabilities {
+            requires_geometry: false,
             field_names: crate::descriptor::DBF_FIELD_NAMES,
             // Nessun tipo ammesso: cosi' il ramo della coercizione si
             // accende su ogni attributo invece che su alcuni.

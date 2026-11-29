@@ -675,6 +675,8 @@ impl SinkPathConstraint {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct FormatWriteCapabilities {
+    /// Il formato richiede una colonna geometrica in ogni layer scritto.
+    pub requires_geometry: bool,
     pub field_names: FieldNamePolicy,
     pub allowed_types: &'static [ArrowTypeClass],
     pub type_coercion: TypeCoercionPolicy,

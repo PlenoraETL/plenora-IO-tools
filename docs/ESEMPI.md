@@ -1,7 +1,7 @@
 # Esempi CLI per i dieci formati
 
 Questi esempi creano le proprie fixture, scrivono un file per formato e lo
-rileggono con IO 11.0.0. I comandi sono PowerShell e vanno eseguiti in ordine,
+rileggono con il checkout IO che include la correzione 11.1.0. I comandi sono PowerShell e vanno eseguiti in ordine,
 dalla radice del checkout. Ogni blocco indica l'esito osservato sul binario locale.
 Su Linux gli argomenti della CLI restano identici; adattare la preparazione dei
 file alla propria shell e usare l'eseguibile senza `.exe`.
@@ -85,15 +85,19 @@ già avvenute in scrittura. Il driver legge GeoParquet 1.0/1.1 e singoli file,
 non directory Parquet. Può usare metadati geometrici Arrow o, nei file privi di
 metadati `geo`, il riconoscimento della colonna geometrica previsto dal driver.
 
-Il **Parquet tabellare ordinario senza geometria non è supportato**; in particolare:
+Il driver scrive **Parquet puro senza metadati `geo` quando il layer non ha
+geometria**, e GeoParquet quando la geometria e' presente. Il caso tabellare:
 
 ```powershell
 & $io write tabella.arrow tabella.parquet --to geoparquet
+& $io read tabella.parquet --output riletta.arrow
+& $io convert tabella.parquet ritorno.csv --from geoparquet --to csv
+& $io read ritorno.csv
 ```
 
-Exit 3, `UNSUPPORTED`, categoria `unsupported`, fase `write`, effetto `none`,
-`details.capability_reason: geometry_not_supported`. Non viene pubblicato alcun
-Parquet. Per una consegna tabellare con IO usare Arrow IPC, CSV o XLSX.
+Tutti exit 0, due righe senza geometria. Il test del binario esegue questa
+sequenza anche con celle nulle e confronta valori, tipi e null nel round trip
+CSV -> Parquet -> CSV. Restano i limiti di rappresentazione dei tipi del CSV.
 
 ## 5. GeoJSON — `geojson`
 
@@ -116,10 +120,17 @@ una conversione non è una riproiezione.
 ```
 
 Entrambi exit 0; una riga scritta e riletta. Scrittura `approximating`, lettura
-`conditional`. Il driver opera sui layer geometrici; può elencare in `inspect`
-anche oggetti non leggibili, incluse le tabelle `attributes`.
-Controllare `layers[].status` e scegliere `--layer <id>` quando necessario.
-La scrittura di un layer senza geometria non è supportata.
+`conditional`. Il driver legge e scrive anche tabelle senza geometria,
+registrate in `gpkg_contents` con `data_type = 'attributes'`:
+
+```powershell
+& $io write tabella.arrow tabella.gpkg --to gpkg
+& $io read tabella.gpkg
+```
+
+Entrambi exit 0, due righe. Il GeoPackage aggiunge una chiave primaria intera
+quando manca; la rilettura la espone. `inspect` puo' elencare anche oggetti non
+leggibili, per esempio tiles e viste: controllare `layers[].status`.
 
 ## 7. Shapefile — `shp`
 
@@ -208,6 +219,12 @@ Le tabelle senza geometria sono leggibili, ma il writer richiede geometria.
 ```powershell
 Pop-Location
 ```
+
+Il catalogo dichiara `write_capabilities.requires_geometry`: `false` per
+Parquet/GeoParquet, GeoPackage, XLSX, CSV e IPC; `true` per GeoJSON, KML, DXF,
+Shapefile e il writer FileGDB. La verifica comune rifiuta un layer tabellare per
+questi ultimi con `UNSUPPORTED`, fase `write`, ragione `geometry_not_supported`,
+prima di pubblicare file. FileGDB senza backend dichiara invece il backend assente.
 
 Le fixture restano nella directory `target/io-formati-*` creata all'inizio.
 I risultati sopra riassumono esecuzioni reali su Windows x86-64; non dimostrano

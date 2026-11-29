@@ -871,23 +871,23 @@ fn gpkg_proiettato_a_kml_rifiuta_il_crs() {
     );
 }
 
-/// La tabella verso un bersaglio che una geometria la pretende.
+/// La tabella FileGDB si scrive come Parquet puro.
 #[cfg(feature = "gdal-backend")]
 #[test]
-fn tabella_non_spaziale_a_geoparquet_rifiuta_per_capability_del_bersaglio() {
+fn tabella_non_spaziale_a_geoparquet_conserva_attributi() {
     let dir = temporanea();
     let uscita = dir.path().join("uscita.parquet");
-    let opzioni = ["--layer", "4"];
-    let esito = converti("canonico.gdb", &uscita, &opzioni);
-    assert!(!esito.riuscito, "atteso un rifiuto: {}", esito.stdout);
-    let errore = esito.errore();
-    assert_eq!(
-        errore["phase"], "write",
-        "il rifiuto del sink avviene nella fase write: {errore}"
-    );
-    assert_eq!(
-        esito.messaggio(),
-        "il formato di destinazione richiede una geometria"
+    let esito = converti("canonico.gdb", &uscita, &["--layer", "4"]);
+    assert!(esito.riuscito, "{}", esito.stdout);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plenora-io"))
+        .arg("read")
+        .arg(&uscita)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 

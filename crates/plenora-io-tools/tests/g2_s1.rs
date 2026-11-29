@@ -49,7 +49,7 @@ fn selection_counts_readable_objects_and_reports_every_omission() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|layer| layer["status"]["readable"] == true)
+        .find(|layer| layer["name"] == "principale")
         .unwrap()["id"]
         .to_string();
     let (ok, doc) = run(&["read", src, "--layer", &index]);
@@ -66,8 +66,8 @@ fn selection_counts_readable_objects_and_reports_every_omission() {
         "gpkg",
     ]);
     assert!(ok, "{doc}");
-    assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 1);
-    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 0);
+    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 2);
     let conn = rusqlite::Connection::open(&source).unwrap();
     conn.execute_batch("CREATE TABLE zsecondo AS SELECT * FROM principale;
         INSERT INTO gpkg_contents(table_name,data_type,identifier,srs_id) SELECT 'zsecondo',data_type,'zsecondo',srs_id FROM gpkg_contents WHERE table_name='principale';
@@ -104,9 +104,9 @@ fn selection_counts_readable_objects_and_reports_every_omission() {
         "gpkg",
     ]);
     assert!(ok, "{doc}");
-    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 2);
-    assert_eq!(doc["result"]["total_rows"], 10);
-    assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 1);
+    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["result"]["total_rows"], 12);
+    assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 0);
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn filegdb_cli_multilayer_selection_is_explicit() {
         "gpkg",
     ]);
     assert!(ok, "{doc}");
-    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["result"]["layers"].as_array().unwrap().len(), 3);
     assert_eq!(doc["result"]["total_rows"], rows * 2);
     assert_eq!(count(&doc, "read_loss", "source_object_not_readable"), 0);
 }

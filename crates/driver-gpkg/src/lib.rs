@@ -22,7 +22,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement};
 
-use driver_common::{geometry_field, geometry_index};
+use driver_common::geometry_field;
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle, Published, ReadOptions, Sink,
@@ -337,6 +337,35 @@ impl FormatDriver for GpkgDriver {
             })?);
             let result = (|| -> Result<(LayerContract, LayerRead)> {
                 validate_object(&conn, &table_meta)?;
+                if table_meta.data_type == "attributes" {
+                    let crs = crs_evidence::resolve(None, None, None, DESCRIPTOR.id(), false)?;
+                    let schema::ReadSchema {
+                        schema,
+                        attrs,
+                        properties,
+                    } = build_schema(&conn, &table_meta.table, "", &crs)?;
+                    let contract = driver_common::schema_assembly::contract(
+                        plenora_io_model::geometry::with_contract_version(schema),
+                        None,
+                    );
+                    let meta = LayerRead {
+                        table: table_meta.table.clone(),
+                        geom_col: String::new(),
+                        rtree_table: None,
+                        schema: contract.schema.clone(),
+                        attrs,
+                        properties,
+                        layer_srs_id: 0,
+                    };
+                    return Ok((
+                        LayerContract {
+                            id: layer_id,
+                            name: table_meta.table.clone(),
+                            contract,
+                        },
+                        meta,
+                    ));
+                }
                 let mut crs = crs_for(&conn, table_meta.srs_id)?;
                 if matches!(table_meta.srs_id, 0 | -1) {
                     if let Some(id) = opts.assume_crs.as_deref() {
@@ -546,12 +575,6 @@ impl FormatDriver for GpkgDriver {
                     NumeroStrutturale::Indice(driver_common::saturating_u64(indice_layer)),
                 )));
             }
-            if geometry_index(&l.contract.schema).is_none() {
-                return Err(err(&PublicMessage::CuratedWith(
-                    "layer senza colonna geometria, indice",
-                    NumeroStrutturale::Indice(driver_common::saturating_u64(indice_layer)),
-                )));
-            }
         }
         let staging = StagedFile::with_suffix(
             &path,
@@ -569,13 +592,12 @@ impl FormatDriver for GpkgDriver {
         init_gpkg(&conn)?;
         let mut layers: Vec<ActiveLayer> = Vec::with_capacity(plan.layers.len());
         for (indice_layer, l) in plan.layers.iter().enumerate() {
-            let geom_idx = geometry_index(&l.contract.schema).ok_or_else(|| {
-                err(&PublicMessage::CuratedWith(
-                    "layer senza colonna geometria, indice",
-                    NumeroStrutturale::Indice(driver_common::saturating_u64(indice_layer)),
-                ))
-            })?;
-            let srs_id = register_srs(&conn, &layer_crs(l, geom_idx)?)?;
+            let geom_idx = plenora_io_core::capabilities::write_geometry_index(&l.contract)?;
+            let srs_id = geom_idx
+                .map(|i| layer_crs(l, i).and_then(|crs| register_srs(&conn, &crs)))
+                .transpose()?
+                // Motivo fallback: una tabella attributes non ha CRS; zero resta solo nello stato interno del writer.
+                .unwrap_or(0);
             layers.push(create_feature_table(
                 &conn,
                 &l.name,
@@ -583,6 +605,7 @@ impl FormatDriver for GpkgDriver {
                 srs_id,
                 l.contract.geometry.as_ref(),
                 opts.property_plan(indice_layer),
+                geom_idx,
             )?);
         }
         if layers.is_empty() {
@@ -792,12 +815,13 @@ fn project_gpkg_layer(
 ) -> (ProjectedGpkgColumns, SchemaRef, LayerContract) {
     let (indices, layer) = verified.projection();
     let runtime_schema = layer.contract.schema.clone();
-    let geometry = indices.first() == Some(&0);
+    let offset = usize::from(!meta.geom_col.is_empty());
+    let geometry = offset == 1 && indices.first() == Some(&0);
     let attrs = indices
         .iter()
         .filter_map(|&index| {
             index
-                .checked_sub(1)
+                .checked_sub(offset)
                 .and_then(|attr_index| meta.attrs.get(attr_index))
                 .cloned()
         })
@@ -1168,7 +1192,7 @@ impl ColBuilder {
 // --- scrittura (transazione + streaming) -----------------------------------
 
 struct ActiveLayer {
-    geom_idx: usize,
+    geom_idx: Option<usize>,
     insert_sql: String,
     srs_id: i32,
 }
@@ -1241,22 +1265,25 @@ fn insert_batch(
     batch: &RecordBatch,
     limiti_wkb: &WkbLimits,
 ) -> Result<()> {
-    let geom_col = batch
-        .column(a.geom_idx)
-        .as_any()
-        .downcast_ref::<BinaryArray>()
-        .ok_or_else(|| err(&PublicMessage::Curated("colonna geometria non binaria")))?;
+    let geom_col = a
+        .geom_idx
+        .map(|i| {
+            batch
+                .column(i)
+                .as_any()
+                .downcast_ref::<BinaryArray>()
+                .ok_or_else(|| err(&PublicMessage::Curated("colonna geometria non binaria")))
+        })
+        .transpose()?;
     let attr_idx: Vec<usize> = (0..batch.num_columns())
-        .filter(|i| *i != a.geom_idx)
+        .filter(|i| Some(*i) != a.geom_idx)
         .collect();
     let mut stmt = conn.prepare_cached(&a.insert_sql).map_err(sql_err)?;
     let cells = driver_common::ValidatedArray::columns(batch.columns())?;
     let mut geometry_blob = Vec::new();
     for row in 0..batch.num_rows() {
         geometry_blob.clear();
-        let geometry = if geom_col.is_null(row) {
-            None
-        } else {
+        let geometry = if let Some(geom_col) = geom_col.filter(|g| !g.is_null(row)) {
             let payload = geom_col.value(row);
             // Finding #12 follow-up review 2026-08-15: `wkb_shape` fallisce
             // chiuso su payload troncati o byte-order/flavor non validi.
@@ -1266,8 +1293,18 @@ fn insert_batch(
             geometry_blob.extend_from_slice(&gpkg_header(a.srs_id, shape.is_empty()));
             geometry_blob.extend_from_slice(payload);
             Some(geometry_blob.as_slice())
+        } else {
+            None
         };
-        execute_insert_row(&mut stmt, batch, &cells, &attr_idx, row, geometry)?;
+        execute_insert_row(
+            &mut stmt,
+            batch,
+            &cells,
+            &attr_idx,
+            row,
+            a.geom_idx
+                .map(|_| geometry.map_or(BorrowedSqlValue::Null, BorrowedSqlValue::Blob)),
+        )?;
     }
     Ok(())
 }
@@ -1278,10 +1315,12 @@ fn execute_insert_row(
     cells: &[driver_common::ValidatedArray],
     attribute_indices: &[usize],
     row: usize,
-    geometry: Option<&[u8]>,
+    geometry: Option<BorrowedSqlValue<'_>>,
 ) -> Result<()> {
     let mut params = Vec::with_capacity(1 + attribute_indices.len());
-    params.push(geometry.map_or(BorrowedSqlValue::Null, BorrowedSqlValue::Blob));
+    if let Some(geometry) = geometry {
+        params.push(geometry);
+    }
     for &index in attribute_indices {
         let value = sql_scalar(cells[index].scalar(row)?, cells[index].data_type())?;
         affinity::validate_value(batch.schema().field(index), &value)?;
@@ -1541,7 +1580,7 @@ fn validate_object(conn: &Connection, table: &FeatureTable) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(sql_err)?;
-    if duplicates > 1 {
+    if duplicates != 1 {
         return Err(object_error(R::ObjectCatalogConflict));
     }
     let kind: Option<String> = conn.query_row(
@@ -1553,7 +1592,13 @@ fn validate_object(conn: &Connection, table: &FeatureTable) -> Result<()> {
         _ => {}
     }
     match table.data_type.as_str() {
-        "attributes" => return Err(object_error(R::ObjectAttributes)),
+        "attributes" => {
+            return if table.geom_col.is_empty() {
+                Ok(())
+            } else {
+                Err(object_error(R::ObjectCatalogConflict))
+            }
+        }
         "tiles" => return Err(object_error(R::ObjectTiles)),
         "features" => {}
         _ => return Err(object_error(R::TypeNotRepresentable)),
@@ -2160,6 +2205,7 @@ fn create_feature_table(
     srs_id: i32,
     geometry_contract: Option<&GeometryColumnContract>,
     properties: Option<&plenora_io_core::property_plan::PropertyPlan>,
+    geom_idx: Option<usize>,
 ) -> Result<ActiveLayer> {
     let properties = properties
         .cloned()
@@ -2167,9 +2213,7 @@ fn create_feature_table(
         .unwrap_or_else(|| plenora_io_core::property_plan::PropertyPlan::new(schema, "gpkg", None));
     let projected = plenora_io_core::property_plan::gpkg_write_schema(schema);
     let schema = &projected;
-    let geom_idx = geometry_index(schema)
-        .ok_or_else(|| err(&PublicMessage::Curated("layer senza geometria")))?;
-    let geom_name = schema.field(geom_idx).name().clone();
+    let geom_name = geom_idx.map(|i| schema.field(i).name().clone());
 
     let identity = contract_plan::ContractPlan::from_schema(schema)?;
     let cols_ddl = schema::columns_ddl(schema, geom_idx);
@@ -2188,39 +2232,43 @@ fn create_feature_table(
     // rifiutino il file per un metadato omesso.
     conn.execute(
         "INSERT INTO gpkg_contents (table_name, data_type, identifier, description, last_change, srs_id) \
-         VALUES (?1, 'features', ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?2)",
-        rusqlite::params![name, srs_id, schema.metadata().get("gpkg.identifier"), schema.metadata().get("gpkg.description")],
+         VALUES (?1, ?5, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?2)",
+        rusqlite::params![name, geom_idx.map(|_| srs_id), schema.metadata().get("gpkg.identifier"), schema.metadata().get("gpkg.description"), if geom_idx.is_some() { "features" } else { "attributes" }],
     )
     .map_err(sql_err)?;
-    let geometry_type = geometry_contract
-        .and_then(|contract| match contract.geometry_types.as_slice() {
-            [only] => Some(only),
-            _ => None,
-        })
-        .map_or_else(
-            || "GEOMETRY".to_owned(),
-            |geometry_type| format!("{geometry_type:?}").to_ascii_uppercase(),
-        );
-    let dimensions = geometry_contract.map_or(CoordinateDimensions::Unknown, |contract| {
-        contract.dimensions
-    });
-    let (z, m) = match dimensions {
-        CoordinateDimensions::Xy => (0, 0),
-        CoordinateDimensions::Xyz => (1, 0),
-        CoordinateDimensions::Xym => (0, 1),
-        CoordinateDimensions::Xyzm => (1, 1),
-        CoordinateDimensions::Unknown => (2, 2),
-    };
-    conn.execute(
-        "INSERT INTO gpkg_geometry_columns VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![name, geom_name, geometry_type, srs_id, z, m],
-    )
-    .map_err(sql_err)?;
-
+    if let Some(geom_name) = &geom_name {
+        let geometry_type = geometry_contract
+            .and_then(|contract| match contract.geometry_types.as_slice() {
+                [only] => Some(only),
+                _ => None,
+            })
+            .map_or_else(
+                || "GEOMETRY".to_owned(),
+                |geometry_type| format!("{geometry_type:?}").to_ascii_uppercase(),
+            );
+        let dimensions = geometry_contract.map_or(CoordinateDimensions::Unknown, |contract| {
+            contract.dimensions
+        });
+        let (z, m) = match dimensions {
+            CoordinateDimensions::Xy => (0, 0),
+            CoordinateDimensions::Xyz => (1, 0),
+            CoordinateDimensions::Xym => (0, 1),
+            CoordinateDimensions::Xyzm => (1, 1),
+            CoordinateDimensions::Unknown => (2, 2),
+        };
+        conn.execute(
+            "INSERT INTO gpkg_geometry_columns VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![name, geom_name, geometry_type, srs_id, z, m],
+        )
+        .map_err(sql_err)?;
+    }
     identity.with_properties(properties)?.persist(conn, name)?;
-    let mut col_list = vec![format!("\"{}\"", geom_name.replace('"', "\"\""))];
+    let mut col_list: Vec<String> = geom_name
+        .iter()
+        .map(|name| format!("\"{}\"", name.replace('"', "\"\"")))
+        .collect();
     for (i, f) in schema.fields().iter().enumerate() {
-        if i != geom_idx {
+        if Some(i) != geom_idx {
             col_list.push(format!("\"{}\"", f.name().replace('"', "\"\"")));
         }
     }

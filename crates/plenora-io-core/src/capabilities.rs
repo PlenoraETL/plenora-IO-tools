@@ -224,6 +224,27 @@ pub fn unsupported_arrow_type(data_type: &DataType) -> PlenoraIoError {
     )
 }
 
+/// Individua la geometria nella verifica del contratto, anche per piani legacy.
+///
+/// # Errors
+/// Rifiuta una primaria dichiarata assente dallo schema.
+pub fn write_geometry_index(
+    contract: &plenora_io_model::contract::DataContract,
+) -> Result<Option<usize>> {
+    if let Some(geometry) = &contract.geometry {
+        return contract
+            .schema
+            .index_of(&geometry.name)
+            .map(Some)
+            .map_err(|_| plenora_io_model::error_table::Situation::MissingGeometry.error());
+    }
+    Ok(contract
+        .schema
+        .fields()
+        .iter()
+        .position(|f| plenora_io_model::geometry::is_geometry_field(f)))
+}
+
 /// Valida tutto ciò che è determinabile dal contratto statico. Vincoli che
 /// richiedono valori (per esempio tipo geometrico ignoto fino al primo record)
 /// restano una seconda guardia nel writer.
@@ -684,43 +705,7 @@ pub fn validate_write(
     // manca la geometria. La precedenza fra i rifiuti e' parte di cio' che il
     // chiamante legge.
     for layer in &plan.layers {
-        // Un bersaglio che **incorpora o fissa** un CRS e' un formato spaziale:
-        // il CRS sta su una geometria, e senza geometria non c'e' niente a cui
-        // attaccarlo. GeoParquet vuole una `primary_column` nel proprio
-        // metadato `geo`, lo Shapefile una geometria per record, KML un
-        // `Placemark`: un layer di soli attributi non e' un dataset di quei
-        // formati.
-        //
-        // Il rifiuto sta **qui** e non nel writer perche' e' una capability del
-        // bersaglio, e va pronunciata in validazione con la propria ragione:
-        // scoprirlo mentre si scrive lo faceva arrivare come errore di formato
-        // in fase di lettura, cioe' nominando la fase sbagliata e senza dire
-        // che era il bersaglio a non poterlo rappresentare.
-        //
-        // `EmbeddedOptional` e `None` restano fuori, ed e' voluto: Arrow IPC,
-        // CSV e XLSX portano tabelle senza geometria e non hanno un CRS da
-        // attaccare a nulla.
-        // «Senza geometria» si decide come lo decide il writer: contratto
-        // geometrico assente **e** nessuna colonna `geoarrow.wkb` nello schema.
-        // Guardare il solo contratto non basterebbe -- un piano puo' portare la
-        // geometria nel solo schema Arrow, ed e' li' che il writer la cerca --
-        // e rifiutarlo sarebbe rifiutare un dataset spaziale scambiandolo per
-        // una tabella.
-        let senza_geometria = layer.contract.geometry.is_none()
-            && !layer
-                .contract
-                .schema
-                .fields()
-                .iter()
-                .any(|field| plenora_io_model::geometry::is_geometry_field(field));
-        if senza_geometria
-            && matches!(
-                caps.crs,
-                CrsWriteSupport::Embedded
-                    | CrsWriteSupport::EmbeddedOrUnknown
-                    | CrsWriteSupport::Fixed(_)
-            )
-        {
+        if caps.requires_geometry && write_geometry_index(&layer.contract)?.is_none() {
             return Err(violation(
                 driver,
                 None,

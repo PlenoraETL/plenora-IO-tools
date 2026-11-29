@@ -227,7 +227,10 @@ class ContrIlBinarioVero(unittest.TestCase):
         for riassunto in esito.layers:
             if riassunto.raw["status"]["readable"]:
                 self.assertGreater(riassunto.field_count, 0)
-                self.assertTrue(riassunto.geometry_crs)
+                if riassunto.raw["name"] == "secondario":
+                    self.assertIsNone(riassunto.geometry_crs)
+                else:
+                    self.assertTrue(riassunto.geometry_crs)
             else:
                 self.assertIn("error", riassunto.raw["status"])
 

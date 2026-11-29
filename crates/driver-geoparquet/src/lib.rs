@@ -685,6 +685,25 @@ fn valida_schema_arrow_incorporato(
             .map_err(|_| fmt_err(&PublicMessage::Curated(MSG_FOOTER_NON_VALIDO)))
     })?;
     let metadati = lettore.metadata();
+    // Anche una tabella pura deve rispettare le codifiche qualificate del fork.
+    // BIT_PACKED nel footer puo' descrivere i livelli legacy, non i valori.
+    #[allow(deprecated)] // BIT_PACKED e' ammesso nei livelli dei file legacy.
+    if metadati
+        .row_groups()
+        .iter()
+        .flat_map(parquet::file::metadata::RowGroupMetaData::columns)
+        .any(|c| {
+            c.encodings().any(|e| {
+                e != parquet::basic::Encoding::BIT_PACKED
+                    && !parquet::basic::is_qualified_value_encoding(e)
+            })
+        })
+    {
+        return Err(fmt_err(&PublicMessage::Curated(
+            "batch Parquet non leggibile",
+        )));
+    }
+
     // INT96 has no unambiguous, lossless Arrow timestamp mapping. Reject the
     // entire file before schema conversion, projection or statistics pruning.
     if metadati
@@ -911,12 +930,18 @@ impl FormatDriver for GeoParquetDriver {
         plenora_io_model::vocabolario::verifica_schema(&parquet_schema)?;
         let geo = read_geo_meta(&builder)?;
         if geo.is_none()
-            && parquet_schema.fields().iter().any(|f| {
-                f.metadata()
-                    .get(ARROW_EXTENSION_NAME_KEY)
-                    .map(String::as_str)
-                    == Some(GEOARROW_WKB_EXTENSION)
-            })
+            && (parquet_schema
+                .metadata()
+                .contains_key(plenora_io_model::geometry::PLENORA_CONTRACT_VERSION_KEY)
+                || parquet_schema
+                    .fields()
+                    .iter()
+                    .any(|f| plenora_io_model::geometry::is_geometry_field(f))
+                || !["geometry", "geom", "wkb"].iter().any(|name| {
+                    parquet_schema.field_with_name(name).is_ok_and(|f| {
+                        matches!(f.data_type(), DataType::Binary | DataType::LargeBinary)
+                    })
+                }))
         {
             return open_arrow_parquet(righe, &path, aperto, &parquet_schema, &opts);
         }
@@ -1016,67 +1041,70 @@ impl FormatDriver for GeoParquetDriver {
         }
         let layer = &plan.layers[0];
         let schema = layer.contract.schema.clone();
-        // Finding #4 review 2026-08-15: prima del fix il writer aggiungeva
-        // sempre le 4 colonne bbox interne alle colonne utente, senza
-        // controllare che non esistessero gia' con quei nomi. Il risultato
-        // era una sovrascrittura silenziosa che alterava il contratto
-        // dichiarato dall'utente. Fail-closed qui rifiuta il piano prima
-        // di aprire il sink: e' la stessa policy di collisione applicata
-        // dagli altri driver ai propri metadati interni.
-        if schema
-            .fields()
-            .iter()
-            .any(|field| is_bbox_col(field.name()))
-        {
-            // Il nome utente non entra nel testo: viene dal piano, e chi
-            // legge l'errore ha il piano. L'elenco delle colonne bbox e'
-            // nostro ed e' costante: sta nella documentazione del driver, non
-            // in ogni messaggio.
-            return Err(fmt_err(&PublicMessage::Curated(
-                "GeoParquet: una colonna utente entrerebbe in collisione con le colonne bbox \
-                 interne del covering spaziale; rinominare la colonna utente prima della \
-                 scrittura",
-            )));
-        }
-        let (geom_idx, geom_name, _) = if let Some(primary) = &layer.contract.geometry {
-            let index = schema
-                .index_of(&primary.name)
-                .map_err(|_| fmt_err(&PublicMessage::Curated("primaria assente dallo schema")))?;
+        let geom_idx = plenora_io_core::capabilities::write_geometry_index(&layer.contract)?;
+        let (write_schema, spatial) = if let Some(geom_idx) = geom_idx {
+            if schema
+                .fields()
+                .iter()
+                .any(|field| is_bbox_col(field.name()))
+            {
+                return Err(fmt_err(&PublicMessage::Curated(
+                    "GeoParquet: collisione con le colonne bbox interne",
+                )));
+            }
+            let geom_name = schema.field(geom_idx).name().clone();
+            let secondarie = multigeometria::colonne_da_scrivere(&layer.contract, &geom_name)?;
+            // Il CRS si decide **all'apertura**, non alla chiusura: se non e'
+            // scrivibile in modo conforme, e' meglio saperlo prima di aver scritto
+            // un file intero.
+            let geometries = layer.contract.geometries()?;
+            let primary = geometries.iter().find(|g| g.name == geom_name);
+            let crs_meta = crs_da_scrivere(primary, None)?;
+            let epoca = epoca_da_scrivere(primary)?;
+            // Schema di scrittura = utente + la colonna struct `bbox` del covering.
+            //
+            // Una colonna sola, con quattro figli: e' la forma che il covering
+            // GeoParquet 1.1 designa, e la nullabilita' segue quella della
+            // geometria.
+            let geometria_nullable = schema.field(geom_idx).is_nullable();
+            let mut aug_fields =
+                completed_geometry_fields(&schema, &output_geometry_contracts(&geometries));
+            aug_fields[geom_idx] = campo_scritto(&aug_fields[geom_idx], &crs_meta);
+            for colonna in &secondarie {
+                aug_fields[colonna.indice] =
+                    campo_scritto(&aug_fields[colonna.indice], &colonna.crs);
+            }
+            aug_fields.push(bbox_field(geometria_nullable));
+            let write_schema: SchemaRef = Arc::new(Schema::new_with_metadata(
+                aug_fields,
+                senza_chiavi_del_formato(schema.metadata()),
+            ));
+            let write_schema = plenora_io_model::geometry::with_contract_version(write_schema);
+            let write_schema = plenora_io_model::primary::emit(&write_schema, Some(geom_idx))?;
             (
-                index,
-                primary.name.clone(),
-                schema.field(index).metadata().get(GEO_CRS_KEY).cloned(),
+                write_schema,
+                Some(SpatialWrite {
+                    geom_idx,
+                    geom_name,
+                    crs_meta,
+                    epoca,
+                    geometry_types: BTreeSet::new(),
+                    secondarie,
+                    wkb_limits: opts.wkb_limits(),
+                    geometria_nullable,
+                }),
             )
         } else {
-            geometry_field(&schema)?
+            (
+                plenora_io_model::geometry::with_contract_version(Arc::new(
+                    Schema::new_with_metadata(
+                        schema.fields().clone(),
+                        senza_chiavi_del_formato(schema.metadata()),
+                    ),
+                )),
+                None,
+            )
         };
-        let secondarie = multigeometria::colonne_da_scrivere(&layer.contract, &geom_name)?;
-        // Il CRS si decide **all'apertura**, non alla chiusura: se non e'
-        // scrivibile in modo conforme, e' meglio saperlo prima di aver scritto
-        // un file intero.
-        let geometries = layer.contract.geometries()?;
-        let primary = geometries.iter().find(|g| g.name == geom_name);
-        let crs_meta = crs_da_scrivere(primary, None)?;
-        let epoca = epoca_da_scrivere(primary)?;
-        // Schema di scrittura = utente + la colonna struct `bbox` del covering.
-        //
-        // Una colonna sola, con quattro figli: e' la forma che il covering
-        // GeoParquet 1.1 designa, e la nullabilita' segue quella della
-        // geometria.
-        let geometria_nullable = schema.field(geom_idx).is_nullable();
-        let mut aug_fields =
-            completed_geometry_fields(&schema, &output_geometry_contracts(&geometries));
-        aug_fields[geom_idx] = campo_scritto(&aug_fields[geom_idx], &crs_meta);
-        for colonna in &secondarie {
-            aug_fields[colonna.indice] = campo_scritto(&aug_fields[colonna.indice], &colonna.crs);
-        }
-        aug_fields.push(bbox_field(geometria_nullable));
-        let write_schema: SchemaRef = Arc::new(Schema::new_with_metadata(
-            aug_fields,
-            senza_chiavi_del_formato(schema.metadata()),
-        ));
-        let write_schema = plenora_io_model::geometry::with_contract_version(write_schema);
-        let write_schema = plenora_io_model::primary::emit(&write_schema, Some(geom_idx))?;
         let staging = StagedFile::new(
             &path,
             opts.durable,
@@ -1094,7 +1122,7 @@ impl FormatDriver for GeoParquetDriver {
         // `schema_arrow_con_geo`).
         let opzioni = parquet::arrow::arrow_writer::ArrowWriterOptions::new()
             .with_properties(props)
-            .with_skip_arrow_metadata(true);
+            .with_skip_arrow_metadata(spatial.is_some());
         let writer =
             ArrowWriter::try_new_with_options(staging.reopen()?, write_schema.clone(), opzioni)
                 .map_err(|_| {
@@ -1110,14 +1138,7 @@ impl FormatDriver for GeoParquetDriver {
                 staging,
                 writer: Some(writer),
                 write_schema,
-                geom_idx,
-                geom_name,
-                crs_meta,
-                epoca,
-                geometry_types: BTreeSet::new(),
-                secondarie,
-                wkb_limits: opts.wkb_limits(),
-                geometria_nullable,
+                spatial,
             }),
             self.descriptor(),
             plan,
@@ -1896,6 +1917,10 @@ struct GeoParquetWriter {
     staging: StagedFile,
     writer: Option<ArrowWriter<File>>,
     write_schema: SchemaRef,
+    spatial: Option<SpatialWrite>,
+}
+
+struct SpatialWrite {
     geom_idx: usize,
     geom_name: String,
     crs_meta: CrsDaScrivere,
@@ -1910,30 +1935,35 @@ struct GeoParquetWriter {
 
 impl FormatWriter for GeoParquetWriter {
     fn write(&mut self, batch: &RecordBatch) -> Result<()> {
-        for colonna in &mut self.secondarie {
-            accumulate_geometry_types(
-                batch.column(colonna.indice),
-                &mut colonna.tipi,
-                &self.wkb_limits,
-            )?;
-        }
-        let geom = batch.column(self.geom_idx);
-        accumulate_geometry_types(geom, &mut self.geometry_types, &self.wkb_limits)?;
-        // Aggiunge la colonna struct `bbox` del covering, per il pruning.
-        let bbox_cols: Vec<ArrayRef> = match geom.as_any().downcast_ref::<BinaryArray>() {
-            Some(binaria) => build_bbox_columns(binaria, self.geometria_nullable)?,
-            None => vec![new_null_array(
-                bbox_field(self.geometria_nullable).data_type(),
-                batch.num_rows(),
-            )],
+        let aug = if let Some(spatial) = &mut self.spatial {
+            for colonna in &mut spatial.secondarie {
+                accumulate_geometry_types(
+                    batch.column(colonna.indice),
+                    &mut colonna.tipi,
+                    &spatial.wkb_limits,
+                )?;
+            }
+            let geom = batch.column(spatial.geom_idx);
+            accumulate_geometry_types(geom, &mut spatial.geometry_types, &spatial.wkb_limits)?;
+            // Aggiunge la colonna struct `bbox` del covering, per il pruning.
+            let bbox_cols: Vec<ArrayRef> = match geom.as_any().downcast_ref::<BinaryArray>() {
+                Some(binaria) => build_bbox_columns(binaria, spatial.geometria_nullable)?,
+                None => vec![new_null_array(
+                    bbox_field(spatial.geometria_nullable).data_type(),
+                    batch.num_rows(),
+                )],
+            };
+            let mut cols: Vec<ArrayRef> = batch.columns().to_vec();
+            cols.extend(bbox_cols);
+            RecordBatch::try_new(self.write_schema.clone(), cols).map_err(|_| {
+                fmt_err(&PublicMessage::Curated(
+                    "calcolo delle colonne bbox fallito",
+                ))
+            })?
+        } else {
+            RecordBatch::try_new(self.write_schema.clone(), batch.columns().to_vec())
+                .map_err(|_| fmt_err(&PublicMessage::Curated("schema Parquet incoerente")))?
         };
-        let mut cols: Vec<ArrayRef> = batch.columns().to_vec();
-        cols.extend(bbox_cols);
-        let aug = RecordBatch::try_new(self.write_schema.clone(), cols).map_err(|_| {
-            fmt_err(&PublicMessage::Curated(
-                "calcolo delle colonne bbox fallito",
-            ))
-        })?;
         self.writer
             .as_mut()
             .ok_or_else(|| fmt_err(&PublicMessage::Curated("writer Parquet non disponibile")))?
@@ -1947,34 +1977,36 @@ impl FormatWriter for GeoParquetWriter {
                 "writer Parquet non disponibile al finish",
             ))
         })?;
-        let geo = build_geo_metadata(
-            &self.geom_name,
-            &self.geometry_types,
-            &self.crs_meta,
-            self.epoca.as_deref(),
-        )?;
+        if let Some(spatial) = &self.spatial {
+            let geo = build_geo_metadata(
+                &spatial.geom_name,
+                &spatial.geometry_types,
+                &spatial.crs_meta,
+                spatial.epoca.as_deref(),
+            )?;
 
-        let geo = multigeometria::aggiungi_colonne(geo, &self.secondarie)?;
+            let geo = multigeometria::aggiungi_colonne(geo, &spatial.secondarie)?;
 
-        // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
-        //
-        // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
-        // il covering altrove -- e ciascuna copre il caso che conosce. Questa
-        // copre il documento **intero**, cioe' anche le combinazioni che nessuno
-        // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
-        // se il metadato non e' conforme quel file non deve esistere.
-        let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
-            fmt_err(&PublicMessage::Curated(
-                "metadato `geo` costruito e non rileggibile come JSON",
-            ))
-        })?;
-        schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
+            // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
+            //
+            // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
+            // il covering altrove -- e ciascuna copre il caso che conosce. Questa
+            // copre il documento **intero**, cioe' anche le combinazioni che nessuno
+            // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
+            // se il metadato non e' conforme quel file non deve esistere.
+            let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
+                fmt_err(&PublicMessage::Curated(
+                    "metadato `geo` costruito e non rileggibile come JSON",
+                ))
+            })?;
+            schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
 
-        writer.append_key_value_metadata(KeyValue::new(
-            "ARROW:schema".to_owned(),
-            schema_arrow_con_geo(&self.write_schema, &geo)?,
-        ));
-        writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
+            writer.append_key_value_metadata(KeyValue::new(
+                "ARROW:schema".to_owned(),
+                schema_arrow_con_geo(&self.write_schema, &geo)?,
+            ));
+            writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
+        }
         writer.close().map_err(|_| {
             fmt_err(&PublicMessage::Curated(
                 "chiusura del writer Parquet fallita",
@@ -2982,19 +3014,6 @@ fn retag_schema(
         fields,
         senza_chiavi_del_formato(schema.metadata()),
     ))
-}
-
-/// Trova la colonna geometria (`geoarrow.wkb`) in uno schema in scrittura.
-fn geometry_field(schema: &Schema) -> Result<(usize, String, Option<String>)> {
-    for (i, f) in schema.fields().iter().enumerate() {
-        if plenora_io_model::geometry::is_geometry_field(f) {
-            let crs = f.metadata().get(GEO_CRS_KEY).cloned();
-            return Ok((i, f.name().clone(), crs));
-        }
-    }
-    Err(fmt_err(&PublicMessage::Curated(
-        "nessuna colonna geometria geoarrow.wkb nel contratto",
-    )))
 }
 
 fn geometry_type_name(geometry_type: GeometryType) -> Result<&'static str> {
