@@ -133,6 +133,7 @@ pub fn east_first_axis_order(
 ) -> AxisOrder {
     use crate::crs_definizione::{assi_dichiarati, AssiDichiarati};
     let assi = definition
+        // Motivo fallback: Assi non determinabili restano ignoti, senza inventare un ordine.
         .map(|(testo, formato)| assi_dichiarati(testo, formato).unwrap_or(AssiDichiarati::Ignoti));
     match (kind, assi) {
         (CrsKind::Unknown, _) | (_, Some(AssiDichiarati::Ignoti)) | (CrsKind::Projected, None) => {
@@ -292,6 +293,7 @@ pub fn verifica_crs_emesso(crs: &CrsResolution) -> crate::Result<()> {
     crate::crs_definizione::verifica_dimensione_definizione(definition, None)?;
     // Un contratto costruito a mano puo' non dire il formato: vale quello che
     // la scrittura dei metadati gli darebbe.
+    // Motivo fallback: Formato assente: lo riconosce dalla definizione CRS, senza cambiarla.
     let format = format.unwrap_or_else(|| definition_format(definition));
     match crate::crs_definizione::contraddice(id, definition, format) {
         Ok(false) => Ok(()),
@@ -397,6 +399,7 @@ pub fn authority_srid(value: &str) -> Option<u32> {
 /// canonico non ha un intero che lo rappresenti senza cambiarne l'identita'.
 #[must_use]
 pub fn codice_intero_canonico(code: &str) -> Option<i32> {
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let cifre = code.strip_prefix('-').unwrap_or(code);
     let canonico = code == "0"
         || (cifre

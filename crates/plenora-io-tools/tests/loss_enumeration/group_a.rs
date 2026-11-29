@@ -389,6 +389,7 @@ fn document(driver: &str, element: E) -> Option<Document> {
                     faithful = with_value(&native_base("kml"),"name",Arc::new(StringArray::from(vec![text])));
                     faithful = with_value(&faithful,"description",Arc::new(StringArray::from(vec![None::<&str>])));
                     if element != E::Null {
+                        // Motivo fallback: Testo facoltativo assente: resta vuoto, senza inventare dati.
                         extra = format!("<name>{}</name>",xml(text.unwrap_or("")));
                     }
                 }
@@ -634,6 +635,7 @@ pub(super) fn write_audit(root: &Path, rows: &[Value]) {
             row["direction"],
             row["element"],
             row["status"],
+            // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
             row.get("reason").unwrap_or(&Value::Null)
         );
     }

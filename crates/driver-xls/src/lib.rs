@@ -90,6 +90,7 @@ fn err(reason: &PublicMessage) -> PlenoraIoError {
 /// del file o un valore di cella.
 fn leggendo_calamine<T>(operazione: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(operazione))
+        // Motivo fallback: Il panico del decoder diventa un errore pubblico statico e redatto.
         .unwrap_or_else(|_| Err(err(&PublicMessage::Curated(MESSAGGIO_PANICO_CALAMINE))))
 }
 
@@ -938,6 +939,7 @@ impl FormatWriter for XlsWriterState {
             self.path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
+                // Motivo fallback: Una destinazione relativa senza genitore usa la directory corrente.
                 .unwrap_or_else(|| std::path::Path::new(".")),
         )?;
         temp.as_file_mut().write_all(&buf)?;
@@ -1055,6 +1057,7 @@ where
     // Nessuna cella: si restituisce la cornice degenere, e a dire che il foglio
     // e' vuoto resta il conteggio delle celle di `infer_layout`. Deciderlo qui
     // vorrebbe dire due punti che pronunciano lo stesso rifiuto.
+    // Motivo fallback: Foglio senza celle: cornice degenere; il conteggio decide il rifiuto del foglio vuoto.
     Ok(estremi.unwrap_or(SheetBounds {
         start: (0, 0),
         end: (0, 0),
@@ -1574,6 +1577,7 @@ where
             .iter()
             .next()
             .copied()
+            // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
             .unwrap_or(CoordinateDimensions::Unknown)
     } else {
         CoordinateDimensions::Unknown
@@ -1975,6 +1979,7 @@ fn prefix_workbook(
                         complete_sparse_prefix(
                             &mut writer,
                             first.saturating_add(limit),
+                            // Motivo fallback: Senza prima colonna osservata il prefisso sparso parte dalla colonna A.
                             first_column.as_deref().unwrap_or("A"),
                             &stack,
                         )?;

@@ -137,6 +137,7 @@ fn millisecond_serial_bits(milliseconds: u128) -> u64 {
     }
     let significand = round_half_even(numerator << 52, denominator);
     // L'addizione propaga anche l'eventuale riporto all'esponente.
+    // Motivo fallback: Il significando normalizzato occupa al massimo 53 bit; conversione difensiva fuori dal dominio previsto.
     (exponent << 52) + u64::try_from(significand - (1_u128 << 52)).unwrap_or(0)
 }
 
@@ -220,6 +221,7 @@ impl NativeStyles {
         let mut relation = String::new();
         scan(zip, "xl/workbook.xml", budget, |tag, attrs| {
             if tag == "workbook/sheets/sheet" && attrs.get("name").is_some_and(|v| v == sheet) {
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 relation = attrs.get("r:id").cloned().unwrap_or_default();
             }
             if tag == "workbook/workbookPr" {
@@ -234,6 +236,7 @@ impl NativeStyles {
         let mut target = String::new();
         scan(zip, "xl/_rels/workbook.xml.rels", budget, |tag, attrs| {
             if tag == "Relationships/Relationship" && attrs.get("Id") == Some(&relation) {
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 target = attrs.get("Target").cloned().unwrap_or_default();
             }
             Ok(())
@@ -281,7 +284,9 @@ impl NativeStyles {
             match tag {
                 "styleSheet/numFmts/numFmt" => {
                     formats.insert(
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                         attrs.get("numFmtId").cloned().unwrap_or_default(),
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                         attrs.get("formatCode").cloned().unwrap_or_default(),
                     );
                 }
@@ -302,6 +307,7 @@ impl NativeStyles {
                 let style = attrs
                     .get("s")
                     .and_then(|value| value.parse::<usize>().ok())
+                    // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
                     .unwrap_or(0);
                 if numeric.get(style) == Some(&true) {
                     result.numeric_formats += 1;
@@ -311,6 +317,7 @@ impl NativeStyles {
                     .and_then(|v| v.parse::<usize>().ok())
                     .and_then(|i| styles.get(i))
                     .copied()
+                    // Motivo fallback: Stile assente o sconosciuto: non attribuisce semantica di data o ora.
                     .unwrap_or((false, false));
                 if !date && !time {
                     return Ok(());

@@ -201,9 +201,11 @@ fn read(path: &Path, runs: usize, mode: &str) {
 }
 
 fn parse_usize(value: Option<String>, name: &str) -> usize {
+    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
     let value = value.unwrap_or_else(|| panic!("argomento mancante: {name}"));
     value
         .parse()
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|_| panic!("{name} non numerico"))
 }
 

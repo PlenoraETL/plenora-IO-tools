@@ -183,6 +183,7 @@ fn csv(path: &SourceData, opts: &ReadOptions) -> Result<()> {
         .filter(|s| s.len() == 1 && s.is_ascii())
         .and_then(|s| s.as_bytes().first())
         .copied()
+        // Motivo fallback: Delimitatore CSV predefinito quando non specificato.
         .unwrap_or(b',');
     let mut reader = crate::csv_wire::Reader::new(path.open()?, delimiter);
     let mut record = csv::StringRecord::new();

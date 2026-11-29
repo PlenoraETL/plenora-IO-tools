@@ -63,6 +63,7 @@ fn operazione(documento: &Value, id: &str) -> Value {
         .expect("le operazioni sono un elenco")
         .iter()
         .find(|o| o["id"] == id)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|| panic!("`{id}` non e' fra le operazioni dichiarate"))
         .clone()
 }

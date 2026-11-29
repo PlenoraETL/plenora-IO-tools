@@ -256,6 +256,7 @@ fn dispositivo(part: &str) -> bool {
     let base = part
         .split('.')
         .next()
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default()
         .trim_end_matches(' ')
         .to_ascii_uppercase();
@@ -267,6 +268,7 @@ fn dispositivo(part: &str) -> bool {
 }
 /// Il predicato unico: include ADS e alias Windows anche su Unix.
 fn portabile(nome: &str) -> bool {
+    // Motivo fallback: Suffisso assente: conserva il nome originale per i controlli di portabilita.
     let trimmed = nome.strip_suffix('/').unwrap_or(nome);
     !(trimmed.is_empty() || nome.contains(['\\', ':', '\0']) || nome.starts_with('/'))
         && trimmed.split('/').all(|part| {
@@ -895,6 +897,7 @@ fn seleziona(
             .collect();
     }
     let principale = archive.voce(voce)?;
+    // Motivo fallback: Membro alla radice dell archivio: nessuna cartella da anteporre.
     let cartella = base.parent().unwrap_or_else(|| Path::new(""));
     let membri: Vec<Vec<Vec<u8>>> = files
         .members
@@ -914,6 +917,7 @@ fn seleziona(
             } else {
                 Path::new(&e.public.nome).file_name()
             };
+            // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
             (i, cartella.join(nome.unwrap_or_default()))
         })
         .collect())

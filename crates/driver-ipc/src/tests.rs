@@ -525,6 +525,7 @@ fn geometry_without_crs_metadata_is_explicitly_missing() {
         ipc_vuoto(&path, &schema);
         let dataset = IpcDriver
             .open(Source::Path(path), opzioni_lettura())
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|errore| panic!("{nome}: {errore}"));
         assert!(
             matches!(

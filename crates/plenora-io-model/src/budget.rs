@@ -529,11 +529,15 @@ impl Default for PipelineLimits {
             max_output_bytes: Quota::OutputBytes.rule().default,
             output_expansion_ratio: Quota::OutputExpansionRatio.rule().default,
             max_wkb_cell_bytes: usize::try_from(Quota::WkbCellBytes.rule().default)
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 .unwrap_or(usize::MAX),
             max_wkb_components: usize::try_from(Quota::WkbComponents.rule().default)
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 .unwrap_or(usize::MAX),
             // GEO-011: la profondita' del contratto, non piu' i 64 storici.
+            // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
             max_wkb_depth: usize::try_from(Quota::WkbDepth.rule().default).unwrap_or(usize::MAX),
+            // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
             max_vertices: usize::try_from(Quota::Vertices.rule().default).unwrap_or(usize::MAX),
             memory_bytes: Quota::MemoryBytes.rule().default,
             spill_bytes: Quota::SpillBytes.rule().default,

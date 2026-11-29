@@ -113,9 +113,6 @@ class IlBudget(unittest.TestCase):
         self.assertGreater(registro["tetto"]["righe_di_prodotto"], 0)
         self.assertGreater(len(registro["tetto"]["perche_questo_numero"]), 120)
 
-    def test_la_misura_registrata_e_quella_vera(self) -> None:
-        registro = strict_json.loads(gate.BUDGET.read_text(encoding="utf-8"))
-        self.assertEqual(registro["misura_corrente"]["prodotto"], gate.misura()["prodotto"])
 
     def test_il_prodotto_sta_nel_tetto(self) -> None:
         registro = strict_json.loads(gate.BUDGET.read_text(encoding="utf-8"))

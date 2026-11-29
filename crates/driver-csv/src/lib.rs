@@ -369,6 +369,7 @@ impl FormatDriver for CsvDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         plenora_io_core::with_read_budget(
@@ -702,6 +703,7 @@ fn infer_wkt_geometry(
             .iter()
             .next()
             .copied()
+            // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
             .unwrap_or(CoordinateDimensions::Unknown)
     } else {
         CoordinateDimensions::Unknown
@@ -744,6 +746,7 @@ fn spawn_parser(
             .map(|(_, column_type)| InferredColumnBuilder::new(*column_type))
             .collect();
         let mut n = 0usize;
+        // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
         let mut remaining = row_limit.unwrap_or(u64::MAX);
         while remaining > 0 {
             remaining -= 1;

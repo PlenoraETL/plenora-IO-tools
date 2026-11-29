@@ -858,6 +858,7 @@ fn open_arrow_parquet(
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
+        // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
         .unwrap_or("layer")
         .to_owned();
     plenora_io_core::with_read_budget(
@@ -967,6 +968,7 @@ impl FormatDriver for GeoParquetDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         let layer = LayerContract {
@@ -1740,6 +1742,7 @@ impl OpenDatasetHandle for GeoParquetDataset {
         let builder = match request.scope {
             plenora_io_core::ReadScope::Complete => builder,
             plenora_io_core::ReadScope::AcceptedRows(limit) => {
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 builder.with_limit(usize::try_from(limit).unwrap_or(usize::MAX))
             }
         };
@@ -2145,6 +2148,7 @@ fn gruppi_dopo_pruning(
             .column(cidx)
             .statistics()
             .and_then(stat_range)
+            // Motivo fallback: Statistiche insufficienti: conserva il gruppo per evitare falsi negativi nel pruning.
             .is_none_or(|range| range_matches(range, comparison, value).unwrap_or(true));
         if keep_it {
             keep.push(rg);
@@ -2516,6 +2520,7 @@ fn apply_geo_column_metadata(
         contract.dimensions = dimensions
             .first()
             .copied()
+            // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
             .unwrap_or(CoordinateDimensions::Unknown);
     }
     contract.srid = contract.srid.or_else(|| {
@@ -3244,6 +3249,7 @@ fn prefix_row_groups(
         let mut remaining = limit;
         Some(
             gruppi
+                // Motivo fallback: Senza selezione di pruning si visitano tutti i gruppi.
                 .unwrap_or_else(|| (0..metadata.num_row_groups()).collect())
                 .into_iter()
                 .take_while(|&index| {
@@ -3251,6 +3257,7 @@ fn prefix_row_groups(
                         return false;
                     }
                     remaining = remaining.saturating_sub(
+                        // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
                         u64::try_from(metadata.row_group(index).num_rows()).unwrap_or(u64::MAX),
                     );
                     true

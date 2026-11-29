@@ -117,6 +117,7 @@ impl TextEncoding {
                         .strip_prefix("WINDOWS-")
                         .or_else(|| name.strip_prefix("CP"))
                         .or_else(|| name.strip_prefix("ANSI"))
+                        // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
                         .unwrap_or(name);
                     Self::windows(number)
                 }
@@ -244,6 +245,7 @@ pub fn candidati_codifica(
         if campo[0] == 0x0d {
             break;
         }
+        // Motivo fallback: Senza terminatore NUL il nome occupa tutti gli undici byte DBF.
         let fine = campo[..11].iter().position(|b| *b == 0).unwrap_or(11);
         descrittori.push((campo[..fine].to_vec(), campo[11], usize::from(campo[16])));
         posizione += 32;
@@ -264,6 +266,7 @@ pub fn candidati_codifica(
         esamina(nome, &mut vive);
     }
     let da_esaminare = u64::from(record_count)
+        // Motivo fallback: Senza limite richiesto resta il tetto del campionamento per le candidate.
         .min(row_limit.unwrap_or(RECORD_ESAMINATI_PER_LE_CANDIDATE))
         .min(RECORD_ESAMINATI_PER_LE_CANDIDATE);
     if record_length > 0 && lettore.seek(SeekFrom::Start(header_length as u64)).is_ok() {
@@ -337,6 +340,7 @@ pub fn restore_names(
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     for (field, descriptor) in fields.iter_mut().zip(descrittori) {
+        // Motivo fallback: Senza terminatore NUL il nome occupa tutti gli undici byte DBF.
         let end = descriptor[..11].iter().position(|b| *b == 0).unwrap_or(11);
         let name = encoding.decode(&descriptor[..end])?;
         if name.is_empty() || !seen.insert(name.to_ascii_uppercase()) {
@@ -353,6 +357,7 @@ pub fn restore_names(
 /// conversione numerica delle cifre: funziona anche oltre i128 e con esponenti.
 fn decimal_key(text: &str) -> Option<(bool, String, i32)> {
     let negative = text.starts_with('-');
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
     let mut parts = unsigned.split(['e', 'E']);
     let mantissa = parts.next()?;

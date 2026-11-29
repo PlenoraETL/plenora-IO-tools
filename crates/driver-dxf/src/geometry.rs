@@ -191,13 +191,16 @@ impl Transform {
     /// questa mappa le entità in coordinate oggetto mirrorate finiscono a X
     /// negativa (bug trovato dall'oracolo GDAL sul corpus RFI).
     pub fn ocs(normal: [f64; 3]) -> Self {
+        // Motivo fallback: Helper OCS 2D non usato dal driver: conserva gli assi canonici del modello DXF.
         let n = normalize3(normal).unwrap_or([0.0, 0.0, 1.0]);
         let arbitrary = if n[0].abs() < 1.0 / 64.0 && n[1].abs() < 1.0 / 64.0 {
             cross3([0.0, 1.0, 0.0], n)
         } else {
             cross3([0.0, 0.0, 1.0], n)
         };
+        // Motivo fallback: Helper OCS 2D non usato dal driver: conserva gli assi canonici del modello DXF.
         let ax = normalize3(arbitrary).unwrap_or([1.0, 0.0, 0.0]);
+        // Motivo fallback: Helper OCS 2D non usato dal driver: conserva gli assi canonici del modello DXF.
         let ay = normalize3(cross3(n, ax)).unwrap_or([0.0, 1.0, 0.0]);
         Self {
             a: ax[0],
@@ -490,6 +493,7 @@ pub fn tessellate_spline(
                 .get(i)
                 .copied()
                 .filter(|x| x.is_finite() && *x > 0.0)
+                // Motivo fallback: Helper spline 2D non usato dal driver: peso unitario quando non disponibile.
                 .unwrap_or(1.0);
             [control_points[i][0] * w, control_points[i][1] * w, w]
         })

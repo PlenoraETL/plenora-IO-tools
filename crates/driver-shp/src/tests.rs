@@ -25,6 +25,7 @@ fn seme(nome: &str) -> Vec<u8> {
         .join("../../fuzz/seeds/shp_reader")
         .join(nome);
     std::fs::read(&percorso)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|errore| panic!("seme {} non leggibile: {errore}", percorso.display()))
 }
 
@@ -1450,6 +1451,7 @@ fn overwrite_dbf_ascii_field(path: &Path, source_index: u64, field_name: &str, v
         let name_end = descriptor[..11]
             .iter()
             .position(|byte| *byte == 0)
+            // Motivo fallback: Senza terminatore NUL il nome occupa tutti gli undici byte DBF.
             .unwrap_or(11);
         let name = std::str::from_utf8(&descriptor[..name_end]).unwrap();
         let width = usize::from(descriptor[16]);

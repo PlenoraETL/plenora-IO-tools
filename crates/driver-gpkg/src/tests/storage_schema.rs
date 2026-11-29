@@ -153,6 +153,7 @@ fn storage_esterno_e_null_hanno_esiti_distinti() {
             .unwrap();
         let loss = read_all_and_loss(ds.as_ref());
         assert_eq!(
+            // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
             loss.counts.get(INCOMPATIBLE_STORAGE).copied().unwrap_or(0),
             expected,
             "{declared}"
@@ -177,6 +178,7 @@ fn utf8_invalido_e_carattere_sostitutivo_reale_sono_distinti_nel_report() {
             .open(Source::Path(path), opzioni_lettura())
             .unwrap();
         let loss = read_all_and_loss(ds.as_ref());
+        // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
         assert_eq!(loss.counts.get(INVALID_UTF8).copied().unwrap_or(0), count);
         assert!(loss
             .esempi_canonici()

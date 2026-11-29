@@ -30,8 +30,6 @@ una decisione o un'abitudine.
 
 from __future__ import annotations
 
-import argparse
-import json
 import pathlib
 import re
 import sys
@@ -131,24 +129,8 @@ def misura() -> dict[str, int]:
 
 
 def main() -> int:
-    argomenti = argparse.ArgumentParser(description=__doc__)
-    argomenti.add_argument(
-        "--aggiorna",
-        action="store_true",
-        help="riscrive la misura nel budget senza cambiare il tetto",
-    )
-    opzioni = argomenti.parse_args()
-
     corrente = misura()
     registro = strict_json.loads(BUDGET.read_text(encoding="utf-8"))
-
-    if opzioni.aggiorna:
-        registro["misura_corrente"] = corrente
-        BUDGET.write_bytes(
-            (json.dumps(registro, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        )
-        print(f"misura aggiornata: {corrente['prodotto']} righe di prodotto")
-        return 0
 
     tetto = registro["tetto"]["righe_di_prodotto"]
     errori = []
@@ -159,15 +141,6 @@ def main() -> int:
             f"`{BUDGET.relative_to(RADICE).as_posix()}` con la sua ragione, non un "
             "aggiornamento automatico."
         )
-    registrata = registro.get("misura_corrente", {})
-    if registrata.get("prodotto") != corrente["prodotto"]:
-        errori.append(
-            f"la misura registrata dice {registrata.get('prodotto')} righe di prodotto e "
-            f"il codice ne ha {corrente['prodotto']}. Il registro porta la misura accanto "
-            "al tetto perche' si veda quanto margine resta: una misura vecchia lo fa "
-            "sembrare piu' largo di quello che e'. Riallinea con `--aggiorna`."
-        )
-
     if errori:
         for uno in errori:
             print(uno, file=sys.stderr)

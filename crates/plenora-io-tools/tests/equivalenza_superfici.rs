@@ -60,6 +60,7 @@ fn dalla_cli(argomenti: &[String]) -> Result<Value, Value> {
         .expect("il binario parte");
     let stdout = String::from_utf8(uscita.stdout).expect("stdout e' UTF-8");
     let busta: Value = serde_json::from_str(&stdout)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{argomenti:?}: stdout e' JSON: {e} -- {stdout}"));
     if busta["status"] == "ok" {
         Ok(busta["result"].clone())

@@ -44,6 +44,7 @@ fn esegui(argomenti: &[&str]) -> (bool, Value) {
         .args(["--format", "json"])
         .output()
         .expect("il binario parte");
+    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
     let documento = serde_json::from_slice(&uscita.stdout).unwrap_or_else(|_| {
         panic!(
             "stdout non e' JSON: {}",
@@ -99,6 +100,7 @@ fn consegna(dir: &Path, sorgente: &str, extra: &[&str]) -> (HashMap<String, Stri
         Path::new(sorgente)
             .file_name()
             .and_then(|n| n.to_str())
+            // Motivo fallback: Nome tecnico della fixture quando il nome della sorgente non e UTF-8.
             .unwrap_or("x")
     ));
     let mut argomenti = vec!["read", sorgente, "--output", uscita.to_str().unwrap()];

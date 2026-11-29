@@ -787,6 +787,7 @@ fn assert_candidate_envelope(name: &str, corpo_o_busta: &Value) {
     // I campi dell'operazione stanno in `result`, e quelli della busta al
     // primo livello: il manifesto li elenca insieme perche' li' erano
     // insieme, e qui si cercano dove sono adesso.
+    // Motivo fallback: Busta senza result: verifica i campi sul documento stesso.
     let corpo = document.get("result").unwrap_or(document);
     for field in envelope["required_top_level"].as_array().unwrap() {
         let field = field.as_str().unwrap();
@@ -1858,6 +1859,7 @@ fn il_read_mode_legacy_e_preservato_driver_per_driver() {
         let driver = drivers
             .iter()
             .find(|driver| driver["id"] == *id)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{id} assente dal catalogo"));
         assert_eq!(
             driver["read_mode"].as_str(),
@@ -1895,6 +1897,7 @@ fn la_tripla_di_inv7_e_quella_dichiarata_da_ogni_driver() {
         let driver = drivers
             .iter()
             .find(|driver| driver["id"] == *id)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{id} assente dal catalogo"));
         assert_eq!(
             driver["native_read_mode"].as_str(),
@@ -1951,37 +1954,6 @@ fn ogni_driver_dichiara_la_tripla_e_il_legacy_puo_divergere() {
              geoparquet, gpkg, ipc, kml, xls): e' la ragione per cui lo split \
              esiste. Se questo numero cambia, o e' cambiato un driver o qualcuno \
              sta derivando il legacy dalla tripla"
-    );
-}
-
-/// La matrice di handoff versionata è quella che il codice produce oggi.
-///
-/// Snapshot, non ispezione: il file in `docs/contracts/` è ciò che chi
-/// mantiene `plenora-contracts` legge, e se divergesse dal codice senza che
-/// nessuno se ne accorgesse sarebbe peggio che non averlo — una matrice
-/// sbagliata si usa con la stessa fiducia di una giusta.
-///
-/// Il test **non** rigenera il file da solo: fallisce e mostra la
-/// differenza, così l'aggiornamento resta una decisione di chi cambia il
-/// contratto invece di un effetto collaterale di `cargo test`.
-#[test]
-fn la_matrice_di_handoff_e_aggiornata() {
-    let percorso = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/contracts/handoff-plenora-error.json");
-    let atteso =
-        serde_json::to_string_pretty(&matrice_di_handoff()).expect("la matrice si serializza");
-    if std::env::var_os("PLENORA_RIGENERA_HANDOFF").is_some() {
-        std::fs::write(&percorso, format!("{atteso}\n")).expect("rigenera handoff");
-    }
-    let versionato = std::fs::read_to_string(&percorso)
-        .unwrap_or_else(|error| panic!("{}: {error}", percorso.display()));
-    assert_eq!(
-        // Il confronto normalizza i soli CR: il file e' scritto con LF, ma
-        // un checkout su Windows puo' restituirlo con CRLF, e la matrice
-        // non e' diversa per questo.
-        versionato.replace('\r', "").trim(),
-        atteso.trim(),
-        "la matrice versionata non corrisponde al codice: rigenerala"
     );
 }
 

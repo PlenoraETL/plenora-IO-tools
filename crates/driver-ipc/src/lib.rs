@@ -205,6 +205,7 @@ impl FormatDriver for IpcDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         plenora_io_core::with_read_budget(

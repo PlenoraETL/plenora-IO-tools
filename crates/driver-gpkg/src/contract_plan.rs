@@ -280,6 +280,7 @@ pub fn prepare_write(
     let mut source_report = plenora_io_core::LossReport::default();
     for (index, layer) in plan.layers.iter().enumerate() {
         super::schema::validate_sqlite_metadata(&layer.contract.schema)?;
+        // Motivo fallback: Senza piano fornito costruisce il piano dallo schema corrente.
         let property = opts.property_plan(index).cloned().unwrap_or_else(|| {
             plenora_io_core::property_plan::PropertyPlan::new(&layer.contract.schema, "gpkg", None)
         });

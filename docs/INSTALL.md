@@ -73,7 +73,7 @@ sviluppo:
 solo file compilato. La sdist porta i test perché chi la riceve possa verificare
 ciò che installa — e non tutti girano fuori dal repository: quali saltano, e
 perché, è un elenco chiuso in
-[`assurance/registries/sonde-saltate-nella-sdist.json`](../assurance/registries/sonde-saltate-nella-sdist.json).
+[`assurance/registries/sonde-saltate-policy.json`](../assurance/registries/sonde-saltate-policy.json).
 
 `Requires-Python` è `>=3.14,<3.15`, e copre **soltanto** le versioni che la CI
 prova. Dichiarare `>=3.14` senza limite superiore prometterebbe ogni Python

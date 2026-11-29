@@ -30,6 +30,7 @@ fn is_sqlite_numeric_literal(text: &str) -> bool {
     let mut bytes = text
         .split('\0')
         .next()
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default()
         .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{000b}' | '\u{000c}'))
         .bytes()

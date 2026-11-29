@@ -46,8 +46,10 @@ fn radice() -> PathBuf {
 
 fn documento(percorso: &Path) -> Value {
     let testo = std::fs::read_to_string(percorso)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{} si legge: {e}", percorso.display()));
     plenora_io_model::json::from_str(&testo)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{} e' JSON: {e}", percorso.display()))
 }
 
@@ -62,10 +64,12 @@ fn schema_nostro(nome: &str) -> jsonschema::Validator {
             .join("schemas")
             .join(format!("{nome}.schema.json")),
     );
+    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
     jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{nome}: {e}"))
 }
 
 fn schema_comune(nome: &str) -> jsonschema::Validator {
+    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
     jsonschema::validator_for(&copia(nome)).unwrap_or_else(|e| panic!("{nome}: {e}"))
 }
 
@@ -1016,6 +1020,7 @@ fn campi_dello_schema(schema: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
                 .cloned()
                 .collect()
         })
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default();
     let richiesti = schema
         .get("required")
@@ -1026,6 +1031,7 @@ fn campi_dello_schema(schema: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
                 .map(|v| v.as_str().expect("required contiene stringhe").to_owned())
                 .collect()
         })
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default();
     (proprieta, richiesti)
 }
@@ -1228,6 +1234,7 @@ fn il_documento_capability_runtime_dice_cio_che_il_registro_e_il_catalogo_chiedo
             .expect("operazioni")
             .iter()
             .find(|o| o["id"] == id)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{id}: richiesta dal registro e assente"));
         if operazione["version"] != binding["version"] {
             continue;

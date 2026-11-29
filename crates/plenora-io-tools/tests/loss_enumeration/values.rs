@@ -122,11 +122,13 @@ pub(super) fn equal(before: &ArrayRef, after: &ArrayRef) -> Result<bool, &'stati
         let mut b = scalar(after, row)?;
         if let Scalar::Text(text) = &a {
             if !matches!(b, Scalar::Text(_)) {
+                // Motivo fallback: Testo non interpretabile come scalare: conserva il valore originale nel confronto.
                 a = text_scalar(text).unwrap_or(a);
             }
         }
         if let Scalar::Text(text) = &b {
             if !matches!(a, Scalar::Text(_)) {
+                // Motivo fallback: Testo non interpretabile come scalare: conserva il valore originale nel confronto.
                 b = text_scalar(text).unwrap_or(b);
             }
         }

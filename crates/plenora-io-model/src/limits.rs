@@ -28,10 +28,13 @@ impl Default for WkbLimits {
     fn default() -> Self {
         Self {
             max_cell_bytes: usize::try_from(crate::quota::Quota::WkbCellBytes.rule().default)
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 .unwrap_or(usize::MAX),
             max_components: usize::try_from(crate::quota::Quota::WkbComponents.rule().default)
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 .unwrap_or(usize::MAX),
             max_depth: usize::try_from(crate::quota::Quota::WkbDepth.rule().default)
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 .unwrap_or(usize::MAX),
         }
     }

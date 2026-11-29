@@ -9,6 +9,6 @@ CRS, valori, null e diagnostica di perdita. Ogni deviazione resta esplicita;
 una misura di un componente non qualifica automaticamente la catena.
 
 Le fonti correnti sono `contracts/adoption-source.json`,
-`release/system-rc-gate.json` e `release/system-qualification-audit.json`.
+`release/system-rc-gate.json`.
 Lo stato della qualifica e generato in [RELEASE.md](RELEASE.md).
 I limiti osservabili restano in [PRODUCT.md](PRODUCT.md).

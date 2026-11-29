@@ -644,6 +644,7 @@ pub fn analizza(testo: &str, limiti: &WkbLimits) -> plenora_io_model::Result<Wkb
             })?;
             Ok(geometria)
         }
+        // Motivo fallback: Senza errore nel canale laterale resta il rifiuto sintattico di serde.
         Err(_) => Err(budget.errore().unwrap_or_else(|| {
             // Il canale laterale e' vuoto: l'errore viene da serde, cioe' e'
             // JSON malformato e non una nostra regola.

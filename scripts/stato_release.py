@@ -450,7 +450,7 @@ def system_block(gate: dict) -> str:
               'requested_primary o replaces_primary_with dichiarano una richiesta o un contratto di sostituzione espliciti; '
               'sort e pass-through non attestano una computazione geometrica. Un calcolo fuori dal dominio '
               'decidibile dall oracolo non e qualificato e non rende invalido il relativo ingresso. '
-              'L audit enumerato e `release/system-qualification-audit.json`.', '',
+              'La qualifica verifica direttamente il bundle contro i contratti adottati.', '',
               'Il formato dettagliato e gli esempi sintetici di validazione sono nei moduli '
               '`scripts/system_qualification.py` e `scripts/test_system_qualification.py`. '
               'Questi test non attestano una corsa congiunta. Il bundle completo dell owner resta necessario: '

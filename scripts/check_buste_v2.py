@@ -813,7 +813,6 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="stampa la struttura osservata invece di confrontarla",
     )
-    argomenti.add_argument('--aggiorna', action='store_true', help='aggiorna le strutture JSON dalla matrice eseguita')
     opzioni = argomenti.parse_args(argv)
 
     percorso_binario = binario()
@@ -821,17 +820,6 @@ def main(argv: list[str] | None = None) -> int:
         osservazioni = esegui(percorso_binario, Path(temporanea))
     per_busta, problemi = raggruppa(osservazioni)
 
-    if opzioni.aggiorna:
-        if problemi:
-            raise SystemExit('\n'.join(problemi))
-        manifesto = strict_json.loads(CONTRATTO.read_text(encoding='utf-8'))
-        for contract, struttura in censimento(per_busta).items():
-            voce = next((v for v in manifesto['envelopes'].values() if v.get('contract') == contract), None)
-            if voce is None:
-                raise SystemExit('Dichiarare prima la nuova busta: ' + contract)
-            voce['struttura'] = struttura
-        CONTRATTO.write_text(json.dumps(manifesto, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
-        return 0
 
     if opzioni.censisci:
         json.dump(censimento(per_busta), sys.stdout, indent=2, ensure_ascii=False)

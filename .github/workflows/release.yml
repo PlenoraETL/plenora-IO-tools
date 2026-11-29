@@ -1,3 +1,4 @@
+# Passo 9: qualifica diretta, senza rigenerazione di inventari del codice.
 name: Rilascio dal tag
 
 on:

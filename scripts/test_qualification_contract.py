@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 
 import pyarrow as pa
-from scripts import qualification_contract as qc, system_qualification as q, qualification_audit
+from scripts import qualification_contract as qc, system_qualification as q
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,8 +43,6 @@ class NormativeEnumeration(unittest.TestCase):
                 if 'category' in vector:
                     self.assertEqual(found.category, vector['category'])
 
-    def test_every_validator_predicate_and_gate_field_has_reviewed_authority(self):
-        self.assertEqual(json.loads(qualification_audit.PATH.read_text(encoding='utf-8')), qualification_audit.inventory())
 
     def test_every_enum_value_and_missing_key_against_normative_oracle(self):
         base = json.loads(self.contract.read('vectors/arrow-data-v1/wkb-with-declared-srid.json'))

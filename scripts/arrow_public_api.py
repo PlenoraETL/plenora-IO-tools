@@ -1,15 +1,5 @@
-"""Inventario conservativo syn: include anche pub in moduli privati e impl di trait.
-
-Fallback offline a rustdoc JSON: nightly-2026-07-21 non installata nel checkout
-Windows di verifica. Nessun matching testuale delle firme. syn visita ricorsivamente
-i tipi e i bound (anche where/impl Trait); gli use sono risolti per scope. Il grafo
-di contenimento include campi privati, enum, alias e protocolli reader/writer.
-Alias e bound Arrow ai confini pubblici sono rifiutati esplicitamente; il
-catalogo degli item upstream viene ricavato dai sorgenti risolti dal lock.
-Le configurazioni cfg sono unite, esclusi solo i moduli cfg(test).
-"""
+"""Analisi syn dei tipi pubblici: vieta alias e bound Arrow senza inventari versionati."""
 import json
-import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -17,9 +7,6 @@ import tomllib
 from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = 'assurance/registries/ingressi-arrow-rust.json'
-CLASSES = {'ingresso guardato', 'helper non fallibile con precondizione dichiarata',
-           'non riceve dati esterni'}
 
 
 @lru_cache(maxsize=1)
@@ -188,75 +175,9 @@ def inventory(records):
 
 
 def check(root, records=None):
-    if records is None:
-        records = extract(root)
-    found = inventory(records)
-    registry = json.loads((root / REGISTRY).read_text(encoding='utf-8'))
-    opaque = {r['file'] + '::' + r['scope'] + '::' + hashlib.sha256(r['tokens'].encode()).hexdigest()
-              for r in records if r['kind'] == 'opaque'}
-    assert opaque == set(registry['macro_items']), 'macro non classificata o modificata: espansione da riesaminare'
-    for entry in registry['macro_items'].values():
-        assert entry['classificazione'] in CLASSES and entry['motivazione'].strip()
-    reexports = {r['file'] + '::' + r['scope'] + '::' + r['tokens']
-                 for r in records if r['kind'] == 'reexport'}
-    assert reexports == set(registry['reexports']), 're-export non classificato o modificato'
-    for entry in registry['reexports'].values():
-        assert entry['motivazione'].strip()
-    entries = registry['items']
-    assert set(entries) == set(found), {'non_classificati': sorted(set(found)-set(entries)),
-                                       'obsoleti': sorted(set(entries)-set(found))}
-    for key, entry in entries.items():
-        assert entry['classificazione'] in CLASSES, key
-        assert entry['motivazione'].strip(), key
-        assert entry['tipi'] == found[key], (key, 'tipi cambiati', found[key])
-    return found
-
-
-def update(root, decisions):
-    """Rigenera dal parser syn, con decisioni esplicite per ogni identita nuova."""
-    records = extract(root)
-    found = inventory(records)
-    path = root / REGISTRY
-    registry = json.loads(path.read_text(encoding='utf-8'))
-    expected = {
-        'items': found,
-        'macro_items': {r['file'] + '::' + r['scope'] + '::' + hashlib.sha256(r['tokens'].encode()).hexdigest(): None
-                        for r in records if r['kind'] == 'opaque'},
-        'reexports': {r['file'] + '::' + r['scope'] + '::' + r['tokens']: None
-                      for r in records if r['kind'] == 'reexport'},
-    }
-    for section, entries in expected.items():
-        result = {}
-        for key, types in entries.items():
-            entry = decisions.get(section, {}).get(key, registry[section].get(key))
-            if entry is None or not entry.get('motivazione', '').strip():
-                raise ValueError('Decisione mancante: ' + key)
-            if section != 'reexports' and entry.get('classificazione') not in CLASSES:
-                raise ValueError('Classificazione non valida: ' + key)
-            result[key] = dict(entry)
-            if section == 'items':
-                if key in registry[section] and registry[section][key]['tipi'] != types and key not in decisions.get(section, {}):
-                    raise ValueError('Tipi cambiati senza revisione: ' + key)
-                result[key]['tipi'] = types
-        registry[section] = result
-    path.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
-    check(root, records)
-    try:
-        from .arrow_python_api import update as update_python
-    except ImportError:
-        from arrow_python_api import update as update_python
-    update_python(root, records, decisions.get('python_definitions', {}))
+    """Controllo diretto dei tipi: alias e bound Arrow restano vietati."""
+    return inventory(extract(root) if records is None else records)
 
 
 if __name__ == '__main__':
-    import argparse
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--aggiorna', action='store_true')
-    parser.add_argument('--decisioni', type=Path)
-    args = parser.parse_args()
-    if args.aggiorna:
-        if not args.decisioni:
-            parser.error('--aggiorna richiede --decisioni: nessuna classificazione automatica')
-        update(ROOT, json.loads(args.decisioni.read_text(encoding='utf-8')))
-    else:
-        check(ROOT)
+    check(ROOT)

@@ -540,6 +540,7 @@ impl NativeMetadataCheck {
         let mut builder = plenora_io_model::budget::PipelineBudget::builder()
             .limits((*self.context.limits()).with_duration_ms(
                 self.context.remaining_duration().map_or(1, |d| {
+                    // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
                     u64::try_from(d.as_millis()).unwrap_or(u64::MAX).max(1)
                 }),
             ))

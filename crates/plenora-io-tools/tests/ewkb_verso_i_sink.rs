@@ -705,6 +705,7 @@ fn original_plan_is_complete_on_write_and_provenance_on_read() {
         assert!(!write.to_string().contains("SECRET"));
         let changes = write["result"]["write_loss"]["property_changes"]
             .as_array()
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{operation}: {write}"));
         let removed: Vec<_> = changes
             .iter()

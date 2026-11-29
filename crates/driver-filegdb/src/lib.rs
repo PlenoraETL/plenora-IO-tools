@@ -826,11 +826,13 @@ mod backend {
     fn dataset_parent(dest: &Path) -> PathBuf {
         dest.parent()
             .filter(|parent| !parent.as_os_str().is_empty())
+            // Motivo fallback: Una destinazione relativa senza genitore usa la directory corrente.
             .unwrap_or_else(|| Path::new("."))
             .to_owned()
     }
 
     fn staging_prefix(dest: &Path) -> String {
+        // Motivo fallback: Prefisso tecnico dello staging quando manca uno stem UTF-8.
         let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
         format!("{stem}{STAGING_MARKER}")
     }
@@ -1958,6 +1960,7 @@ mod backend {
                                     native_aliases
                                         .get(&name)
                                         .cloned()
+                                        // Motivo fallback: Alias assente nella definizione: usa quello letto da GDAL sul campo.
                                         .unwrap_or_else(|| field.alternative_name()),
                                 ),
                                 (plenora_io_model::domains::DOMAIN_KEY, field.domain_name()),
@@ -3238,6 +3241,7 @@ mod backend {
                     ("native_ring_orientation_changed", orientation_changed),
                 ] {
                     assert_eq!(
+                        // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
                         published.loss.counts.get(category).copied().unwrap_or(0),
                         u64::from(changed),
                         "{index}: {:?}",
@@ -3263,6 +3267,7 @@ mod backend {
         fn write_layer(crs: ResolvedCrs) -> WriteLayer {
             let schema: SchemaRef = Arc::new(Schema::new(vec![geometry_field(
                 GEOMETRY,
+                // Motivo fallback: Fixture di prova con CRS senza identificatore: etichetta locale, non CRS inventato.
                 crs.id.as_deref().unwrap_or("custom"),
             )]));
             let mut geometry = GeometryColumnContract::wkb_xy(FieldId(0), GEOMETRY, crs, true);

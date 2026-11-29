@@ -474,6 +474,7 @@ fn shapefile_source_path(path: PathBuf) -> Result<PathBuf> {
         ));
     }
     let source = plenora_io_core::dataset_files::resolve(&path.join("data.shp"))?
+        // Motivo fallback: Nessun membro risolto: il controllo successivo segnala data.shp assente.
         .unwrap_or_else(|| path.join("data.shp"));
     if !source.is_file() {
         return Err(err(&PublicMessage::Curated(
@@ -523,9 +524,11 @@ impl FormatDriver for ShpDriver {
         let sorgenti = sorgenti
             .into_inner()
             .ok_or_else(|| err(&PublicMessage::Curated("shapefile non valido")))?;
+        // Motivo fallback: Nome non fornito: ricava lo stem della sorgente per identificare il layer.
         let name = source_name.unwrap_or_else(|| {
             path.file_stem()
                 .and_then(|s| s.to_str())
+                // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
                 .unwrap_or("layer")
                 .to_owned()
         });
@@ -2144,8 +2147,10 @@ const fn lunghezza_minima_del_campo(tipo: u8) -> Option<usize> {
 }
 
 fn parte_utile_del_campo(byte: &[u8]) -> &[u8] {
+    // Motivo fallback: Senza terminatore si considera tutto il campo disponibile.
     let fino_al_nul = byte.iter().position(|b| *b == 0).unwrap_or(byte.len());
     let dati = &byte[..fino_al_nul];
+    // Motivo fallback: Un campo composto da spazi ha contenuto utile vuoto.
     let inizio = dati.iter().position(|b| *b != b' ').unwrap_or(dati.len());
     let fine = dati
         .iter()
@@ -2398,6 +2403,7 @@ fn read_dbf_layout_aperto(
     let decoded_names = descrittori
         .iter()
         .map(|d| {
+            // Motivo fallback: Senza terminatore NUL il nome occupa tutti gli undici byte DBF.
             let end = d[..11].iter().position(|b| *b == 0).unwrap_or(11);
             String::from_utf8_lossy(&d[..end]).into_owned()
         })
@@ -2941,6 +2947,7 @@ fn header_geometry(shape_type: ShapeType) -> Result<(Option<&'static str>, Vec<G
 }
 
 fn shape_type_label(shape_type: Option<&str>) -> &str {
+    // Motivo fallback: Tipo shape assente: etichetta esplicita della geometria nulla.
     shape_type.unwrap_or("null")
 }
 
@@ -2959,6 +2966,7 @@ fn infer_geometria_aperta(
     if native_type.has_z() {
         for shape in reader
             .iter_shapes()
+            // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
             .take(row_limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)))
         {
             let shape = shape.map_err(|_| {
@@ -3227,6 +3235,7 @@ fn spawn_parser_aperto(input: ParserAperto) -> Result<Box<dyn LayerReader>> {
                 Some(Ok(record)) => record,
                 Some(Err(_)) => {
                     let cause = physical_rejection
+                        // Motivo fallback: Senza rifiuto fisico specifico resta la causa di decodifica attributi fallita.
                         .unwrap_or(DiagnosticCause::ShapefileAttributeDecodeFailed);
                     diagnostics.record(source_index, cause, None, raw_numeric_key.as_deref());
                     continue;
@@ -3488,6 +3497,7 @@ fn fv_string(v: &FieldValue) -> Option<String> {
 /// conversione nella shape ESRI concreta e ritorno a WKB.
 #[doc(hidden)]
 pub fn __fuzz_wkb_roundtrip(bytes: &[u8]) -> Result<usize> {
+    // Motivo default WKB: Ingresso del fuzzer con input gia limitato dall harness; nessun dataset o quota utente.
     let geometry = decode_wkb(bytes, &WkbLimits::default())?;
     let dimensions = geometry.dimensions;
     let shape = shape_from_wkb(geometry)?;

@@ -2,6 +2,7 @@
 #[test]
 #[cfg(feature = "gdal-backend")]
 fn generated_filegdb_ownership_matrix() {
+    // Motivo fallback: Senza override usa l interprete Python di sistema per la prova.
     let python = std::env::var_os("PLENORA_ENUM_PYTHON").unwrap_or_else(|| {
         if cfg!(windows) {
             "python".into()
@@ -29,6 +30,7 @@ fn generated_filegdb_ownership_matrix() {
 #[test]
 #[cfg(feature = "gdal-backend")]
 fn generated_filegdb_archive_ownership_matrix() {
+    // Motivo fallback: Senza override usa l interprete Python di sistema per la prova.
     let python = std::env::var_os("PLENORA_ENUM_PYTHON").unwrap_or_else(|| "python".into());
     let output = std::process::Command::new(python)
         .arg(concat!(

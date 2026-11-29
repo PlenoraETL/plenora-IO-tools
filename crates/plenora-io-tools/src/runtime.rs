@@ -518,6 +518,7 @@ impl<'a> BindingRuntime<'a> {
         let metadati = documento
             .get("metadata")
             .and_then(Value::as_object)
+            // Motivo fallback: Metadati opzionali assenti: mappa vuota, senza introdurre proprieta.
             .unwrap_or(&vuoti);
         match self.invoca_ammessa(documento, metadati, cancellazione) {
             Ok((descrittore, payload)) => Risultato {
@@ -640,9 +641,13 @@ impl<'a> BindingRuntime<'a> {
         // arrivare qui (`consegna_runtime_ammissibile`).
         richiesta.layer = campi.layer;
         richiesta.assume_crs.clone_from(&campi.assume_crs);
+        // Motivo fallback: Opzione non richiesta: mantiene disabilitato il comportamento facoltativo.
         richiesta.durable = campi.durable.unwrap_or(false);
+        // Motivo fallback: Opzioni assenti: nessuna impostazione aggiuntiva al piano.
         richiesta.options = campi.options.clone().unwrap_or_default();
+        // Motivo fallback: Opzioni di lettura assenti: nessuna impostazione aggiuntiva.
         richiesta.input_options = campi.input_options.clone().unwrap_or_default();
+        // Motivo fallback: Opzioni di scrittura assenti: nessuna impostazione aggiuntiva.
         richiesta.output_options = campi.output_options.clone().unwrap_or_default();
         richiesta.source_format.clone_from(&campi.source_format);
         richiesta.target_format = campi.target_format.clone().or_else(|| campi.format.clone());
@@ -1117,6 +1122,7 @@ pub fn riferimento_opaco(riferimento: &str) -> bool {
         && schema.bytes().all(|b| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'.' | b'-')
         });
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let corpo = resto.strip_prefix("//").unwrap_or(resto);
     let corpo_valido = !corpo.is_empty()
         && !corpo
@@ -1688,6 +1694,7 @@ const fn giorni_dall_epoca(anno: u64, mese: u64, giorno: u64) -> Option<u64> {
 /// anche essere rappresentabile come testo, perche' le operazioni lo leggono
 /// cosi'; uno che non lo e' sarebbe stato scritto altrove.
 fn nome_coerente(riferimento: &str, percorso: PathBuf) -> Result<PathBuf, Value> {
+    // Motivo fallback: Riferimento senza separatori: il segmento coincide con il riferimento intero.
     let segmento = riferimento.rsplit(['/', ':']).next().unwrap_or(riferimento);
     let atteso = Path::new(segmento).file_stem();
     let trovato = percorso.file_stem();
@@ -1859,6 +1866,7 @@ fn errore_della_consegna(passo: Consegna) -> Value {
 fn errore_della_busta(busta: Value) -> Value {
     match busta {
         Value::Object(mut campi) if campi.get("error").is_some_and(Value::is_object) => {
+            // Motivo fallback: Busta senza errore utilizzabile: produce il rifiuto strutturale previsto.
             campi.remove("error").unwrap_or_else(errore_senza_forma)
         }
         // Ogni busta d'errore delle operazioni porta `error`: se non lo

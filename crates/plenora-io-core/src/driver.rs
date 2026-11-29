@@ -123,6 +123,7 @@ pub(crate) fn osserva_sorgente(
     {
         let (path, vista) = crate::archivio::prepara_percorso(
             sorgente,
+            // Motivo fallback: Senza descrizione multipart la sorgente e trattata come file singolo.
             files.unwrap_or(&crate::dataset_files::SINGLE),
             opts,
         )?;
@@ -163,6 +164,7 @@ pub(crate) fn osserva_sorgente(
         }
 
         context.observe_input(permit)?;
+        // Motivo fallback: Senza membri alternativi mantiene il percorso gia verificato.
         Ok(paths.first().cloned().unwrap_or(path))
     }
 }
@@ -623,6 +625,7 @@ pub fn leggendo_arrow<T>(
     driver: &'static str,
     operazione: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    // Motivo fallback: Il panico del decoder Arrow diventa un errore pubblico redatto.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(operazione)).unwrap_or_else(|_| {
         Err(PlenoraIoError::formato_redatto(
             driver,
@@ -863,6 +866,7 @@ pub trait OpenDatasetHandle: Send + Sync {
         self.layer_state(layer)
             .proposals
             .cloned()
+            // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
             .unwrap_or_default()
     }
     /// Le righe che il formato dichiara per un layer, prima di leggerle, con

@@ -104,10 +104,8 @@ def check_checkpoint(root: Path) -> list[str]:
     found = re.findall(r"^passo(?:_pesante(?:_in_catena)?)?\s+(\w+)\s", script, re.M)
     inline = re.findall(r"^\s+registra_passo\s+(\w+)\s", script, re.M)
     found += list(dict.fromkeys(inline))
-    declared = [x["id"] for x in strict_json.loads(
-        (root / "assurance/registries/passi-del-checkpoint.json").read_text(encoding="utf-8"))["passi"]]
-    return [] if found == declared else [
-        f"checkpoint: sequenza sorgente diversa dal registro; sorgente={found}, registro={declared}"]
+    return (["checkpoint: passi duplicati o piano vuoto"]
+            if not found or len(found) != len(set(found)) else [])
 
 
 def check_multigeometry(root: Path) -> list[str]:

@@ -33,6 +33,7 @@ use crate::driver::spool::StagedSpool;
 pub(super) fn verify_source(path: &std::path::Path, opts: &crate::ReadOptions) -> Result<()> {
     let path = crate::SourceData::from(path.to_path_buf());
     opts.ensure_active()?;
+    // Motivo fallback: Lunghezza ignota: la verifica preventiva non rifiuta; il lettore limita i byte effettivi.
     if path.length().unwrap_or(0) > opts.max_input_bytes() {
         return Err(
             plenora_io_model::quota::Quota::InputBytes.exceeded(plenora_io_model::ErrorPhase::Read)
@@ -604,10 +605,12 @@ impl VerifiedReader {
             // sarebbe arrivata una lease sottodimensionata: `shrink_to`
             // riduce, non allarga, e il ramo che la chiama scatta solo nel
             // verso opposto.
+            // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
             let target_batch = u64::try_from(self.batch_target.target_bytes).unwrap_or(u64::MAX);
             let batch_bytes_output = target_batch.saturating_add(cell_bytes_u64(budget.context()));
             let batch_bytes_memoria =
                 batch_bytes_output.saturating_add(crate::driver::spool::PER_BATCH_OVERHEAD_BYTES);
+            // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
             let batch_rows = u64::try_from(self.batch_target.max_rows).unwrap_or(u64::MAX);
             let available_memory = bounded(
                 budget.context().effective_remaining_memory(),
@@ -983,6 +986,7 @@ fn output_disponibile(budget: &OperationBudget) -> u64 {
 /// `PipelineLimits` lo espone in `usize` perche' e' la grandezza di un buffer;
 /// qui serve sommarlo a un target in byte.
 fn cell_bytes_u64(context: &plenora_io_model::budget::PipelineContext) -> u64 {
+    // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
     u64::try_from(context.limits().max_wkb_cell_bytes()).unwrap_or(u64::MAX)
 }
 
@@ -1373,6 +1377,7 @@ impl ReadViolationAccumulator {
             if !reached_eof {
                 knowledge_limits.push(
                     knowledge_limit
+                        // Motivo fallback: La lettura interrotta dichiara conoscenza incompleta anche senza motivo specifico.
                         .unwrap_or("scan_terminated_before_eof")
                         .to_owned(),
                 );
@@ -1419,6 +1424,7 @@ impl ReadViolationAccumulator {
                 if !reached_eof {
                     limits.push(
                         knowledge_limit
+                            // Motivo fallback: La lettura interrotta dichiara conoscenza incompleta anche senza motivo specifico.
                             .unwrap_or("scan_terminated_before_eof")
                             .to_owned(),
                     );
@@ -1489,6 +1495,7 @@ fn terminal_scan_error(
     let common = violations.diagnostics(false, Some(knowledge_limit));
     error.row_diagnostics = Some(Box::new(match error.row_diagnostics.take() {
         Some(driver) => {
+            // Motivo fallback: Merge non rappresentabile: conserva la diagnosi comune e dichiara il limite di conoscenza.
             merge_interrupted_read_diagnostics(common.clone(), *driver).unwrap_or_else(|| {
                 let mut fallback = common;
                 let limits = fallback.knowledge_limits.get_or_insert_default();
@@ -1532,6 +1539,7 @@ fn merge_interrupted_read_diagnostics(
         let merged = counts
             .get(&cause)
             .copied()
+            // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
             .unwrap_or(0)
             .checked_add(count)?;
         counts.insert(cause, merged);
@@ -1657,6 +1665,7 @@ fn column_geometry_components(
                             ))
                         && budget.remaining(OperationCounter::GeometryComponents)
                             < u64::try_from(context_limits.effective_wkb_components())
+                                // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
                                 .unwrap_or(u64::MAX)
                     {
                         plenora_io_model::quota::Quota::GeometryComponents

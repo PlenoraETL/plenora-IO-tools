@@ -47,8 +47,10 @@ fn fixture(nome: &str) -> PathBuf {
 
 fn documento(percorso: &Path) -> Value {
     let testo = std::fs::read_to_string(percorso)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{} si legge: {e}", percorso.display()));
     plenora_io_model::json::from_str(&testo)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{} e' JSON: {e}", percorso.display()))
 }
 
@@ -58,6 +60,7 @@ fn compila(nome: &str) -> jsonschema::Validator {
         .join(format!("{nome}.schema.json"));
     let schema = documento(&percorso);
     jsonschema::validator_for(&schema)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{nome} e' uno schema valido: {e}"))
 }
 
@@ -270,6 +273,7 @@ fn ogni_busta_reale_valida_contro_lo_schema_della_sua_operazione() {
             .expect("il binario parte");
         let stdout = String::from_utf8(uscita.stdout).expect("stdout e' UTF-8");
         let busta: Value = serde_json::from_str(&stdout)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|e| panic!("{argomenti:?}: stdout e' JSON: {e} -- {stdout}"));
         assert_eq!(busta["status"], "ok", "{argomenti:?}: {stdout}");
 
@@ -437,6 +441,7 @@ fn il_binario_rifiuta_gli_ingressi_che_lo_schema_dichiara_invalidi() {
             .expect("il binario parte");
         let stdout = String::from_utf8(esito.stdout).expect("stdout e' UTF-8");
         let busta: Value = serde_json::from_str(&stdout)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|e| panic!("{argomenti:?}: stdout e' JSON: {e} -- {stdout}"));
 
         assert_eq!(

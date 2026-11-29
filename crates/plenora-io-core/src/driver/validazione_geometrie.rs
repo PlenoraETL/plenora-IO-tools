@@ -314,6 +314,7 @@ fn inspect_geometry_row(
     if let Err(error) = validate_inspected_geometry(driver, support, contract, &inspection) {
         let capability_reason = error
             .capability_reason
+            // Motivo fallback: Senza motivo specifico usa la causa geometrica generale del rifiuto.
             .unwrap_or(CapabilityReason::GeometryEncoding);
         let cause = match capability_reason {
             CapabilityReason::Nullability => DiagnosticCause::ContractNullability,

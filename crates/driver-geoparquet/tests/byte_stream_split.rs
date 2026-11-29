@@ -80,6 +80,7 @@ fn descrizione_del_panico(carico: &(dyn std::any::Any + Send)) -> &str {
         .downcast_ref::<String>()
         .map(String::as_str)
         .or_else(|| carico.downcast_ref::<&str>().copied())
+        // Motivo fallback: Payload non testuale: la diagnosi segnala che il testo non e disponibile.
         .unwrap_or("(payload non testuale)")
 }
 

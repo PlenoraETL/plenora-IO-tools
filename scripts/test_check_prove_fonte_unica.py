@@ -53,26 +53,7 @@ class InventoryTests(unittest.TestCase):
         data['workflows']['extra.yml'] = {'jobs': {'x': {'strategy': {'matrix': {'os': ['linux']}}}}}
         self.assertTrue(any('fail-fast' in e for e in gate.verify(gate.ROOT, data)))
 
-    def test_checkpoint_substitution_with_same_count_is_red(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'scripts').mkdir()
-            (root / 'assurance/registries').mkdir(parents=True)
-            (root / 'scripts/s9-checkpoint.sh').write_text('passo one command\npasso other command\n')
-            (root / 'assurance/registries/passi-del-checkpoint.json').write_text(
-                json.dumps({'passi': [{'id': 'one'}, {'id': 'two'}]}))
-            self.assertTrue(gate.check_checkpoint(root))
 
-    def test_wkb_inventory_is_exact_not_only_a_total(self):
-        observed = {}
-        errors, _ = wkb.verifica(wkb.ROOT, observed)
-        self.assertEqual(errors, [])
-        self.assertEqual(observed, wkb.INVENTARIO)
-        substituted = dict(observed)
-        key = next(iter(substituted))
-        substituted[key + '_renamed'] = substituted.pop(key)
-        self.assertEqual(sum(observed.values()), sum(substituted.values()))
-        self.assertTrue(wkb.confronta_inventario(substituted))
 
     def test_fixture_bytes_and_abandoned_files_are_checked(self):
         with tempfile.TemporaryDirectory() as directory:

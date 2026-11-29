@@ -236,6 +236,7 @@ fn legge(byte: &[u8]) -> Esito {
                 .downcast_ref::<String>()
                 .map(String::as_str)
                 .or_else(|| carico.downcast_ref::<&str>().copied())
+                // Motivo fallback: Payload non testuale: la diagnosi segnala che il testo non e disponibile.
                 .unwrap_or("(payload non testuale)")
                 .to_owned(),
         ),

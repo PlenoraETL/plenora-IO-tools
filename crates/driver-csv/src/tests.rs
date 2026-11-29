@@ -1196,6 +1196,7 @@ fn native_columns_names_order_and_xy_precision_are_reported() {
             loss.counts
                 .get("native_number_precision")
                 .copied()
+                // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
                 .unwrap_or(0),
             precision
         );

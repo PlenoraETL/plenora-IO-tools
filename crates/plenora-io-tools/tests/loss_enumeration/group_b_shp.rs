@@ -62,6 +62,7 @@ pub(super) fn write(path: &Path, source: &RecordBatch) -> RecordBatch {
         }
         bytes.extend(1000_i32.to_le_bytes());
         bytes.extend(shape_type.to_le_bytes());
+        // Motivo fallback: Fixture shape nulla: riquadro degenere, senza coordinata osservata.
         let c = point.unwrap_or(coordinate(0.0, 0.0));
         for v in [c.x, c.y, c.x, c.y, 0.0, 0.0, 0.0, 0.0] {
             bytes.extend(v.to_le_bytes());

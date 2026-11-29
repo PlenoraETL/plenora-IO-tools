@@ -799,10 +799,12 @@ fn main() {
     let secs: u64 = std::env::var("PLENORA_FUZZ_SECONDS")
         .ok()
         .and_then(|s| s.parse().ok())
+        // Motivo fallback: Parametro di campagna assente: usa il valore predefinito dello strumento.
         .unwrap_or(60);
     let seed: u64 = std::env::var("PLENORA_FUZZ_SEED")
         .ok()
         .and_then(|s| s.parse().ok())
+        // Motivo fallback: Senza seed fornito usa il tempo di sistema per inizializzare la campagna esplorativa.
         .unwrap_or_else(|| {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -816,6 +818,7 @@ fn main() {
                 | 1
         });
     let out = PathBuf::from(
+        // Motivo fallback: Parametro di campagna assente: usa il valore predefinito dello strumento.
         std::env::var("PLENORA_FUZZ_OUT").unwrap_or_else(|_| "/work/fuzz-findings".to_owned()),
     );
     std::fs::create_dir_all(&out).ok();
@@ -898,6 +901,7 @@ fn main() {
                 _ => {
                     let v = rand_gj_value(&mut rng, 0);
                     let bytes =
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                         serde_json::to_vec(&geojson::Geometry::new(v.clone())).unwrap_or_default();
                     if let Err(why) = run(|| check_gj_value(&v)) {
                         report(&out, "gjval", &bytes, &why, &mut seen, &mut findings);

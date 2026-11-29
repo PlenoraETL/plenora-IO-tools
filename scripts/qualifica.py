@@ -54,7 +54,6 @@ def main(argv=None):
 
     save()
     environment = dict(os.environ, CARGO_BUILD_JOBS='4', CARGO_INCREMENTAL='0', PYTHONUTF8='1')
-    environment.pop('PLENORA_RIGENERA_HANDOFF', None)
     environment.setdefault('PLENORA_ENUM_PYTHON', sys.executable)
     gates = piano(args.rigenera)
     if args.gate:
@@ -97,7 +96,7 @@ def main(argv=None):
     report['impronta_finale'] = impronta()
     if args.solo_verifica and report['impronta_iniziale'] != report['impronta_finale']:
         report['gate'].append(dict(gate='albero-invariato', esito='rosso', durata=0,
-                                   motivo='Un file sorgente o derivato e cambiato durante --solo-verifica'))
+                                   motivo='Un file versionato e cambiato durante --solo-verifica'))
         failed = True
     report['esito'] = ('rosso' if failed else 'locale_verde_con_rinvii'
                        if any(g['esito'] == 'da CI/VM' for g in report['gate']) else 'verde')

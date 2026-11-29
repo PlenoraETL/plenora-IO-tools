@@ -62,6 +62,7 @@ pub fn output_companion(path: &Path, extension: &str) -> PathBuf {
     if extension == "shp" {
         return path.to_owned();
     }
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     let pattern = path.extension().unwrap_or_default().as_encoded_bytes();
     let mut ext = extension.as_bytes().to_vec();
     for (index, byte) in ext.iter_mut().enumerate() {
@@ -157,6 +158,7 @@ pub fn member_path(main: &Path, naming: Naming) -> PathBuf {
 fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
+        // Motivo fallback: Una destinazione relativa senza genitore usa la directory corrente.
         .unwrap_or_else(|| Path::new("."))
 }
 
@@ -231,6 +233,7 @@ pub fn resolve(path: &Path) -> Result<Option<PathBuf>> {
 /// Ambiguita' o errore di enumerazione.
 pub fn companion(main: &Path, ext: &'static str) -> Result<PathBuf> {
     let logical = member_path(main, Naming::Extension(ext));
+    // Motivo fallback: Membro non risolto: mantiene il percorso logico per il controllo di esistenza successivo.
     Ok(resolve_extension(main, ext)?.unwrap_or(logical))
 }
 
@@ -250,6 +253,7 @@ pub fn resolve_exact(path: &Path) -> Result<Option<PathBuf>> {
 fn resolve_extension(main: &Path, extension: &str) -> Result<Option<PathBuf>> {
     let logical = main.with_extension(extension);
     let path = logical.as_path();
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     let mut prefix = main.file_stem().unwrap_or_default().to_owned();
     prefix.push(".");
     if let Some(path) = resolve_exact(path)? {
@@ -267,6 +271,7 @@ fn resolve_extension(main: &Path, extension: &str) -> Result<Option<PathBuf>> {
         Ok(_) => None,
         Err(error) => Some(Err(error)),
     });
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     Ok(select_name(path.file_name().unwrap_or_default(), names)?
         .map(|name| parent(path).join(name)))
 }
@@ -329,6 +334,7 @@ impl FileSet {
         if paths[0].is_dir() {
             if let Some(main) = self.directory_main {
                 let logical = paths[0].join(main);
+                // Motivo fallback: Membro non risolto: mantiene il percorso logico per il controllo di esistenza successivo.
                 let actual = resolve(&logical)?.unwrap_or(logical);
                 self.paths(&actual)?;
             }
@@ -340,6 +346,7 @@ impl FileSet {
     /// # Errors
     /// Ambiguita', membro obbligatorio assente o errore I/O.
     pub fn paths(self, path: &Path) -> Result<Vec<PathBuf>> {
+        // Motivo fallback: Nessun alias risolto: conserva il percorso richiesto per la verifica successiva.
         let main = resolve_exact(path)?.unwrap_or_else(|| path.to_owned());
         let mut paths = vec![main.clone()];
         if main.is_dir() {
@@ -387,6 +394,7 @@ impl FileSet {
                 return Err(PlenoraIoError::destinazione_esistente());
             }
         }
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         let mut prefix = path.file_stem().unwrap_or_default().to_owned();
         prefix.push(FILEGDB_STAGING_MARKER);
         let prefix = name_key(&prefix);

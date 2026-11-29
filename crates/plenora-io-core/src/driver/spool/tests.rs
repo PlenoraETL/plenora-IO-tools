@@ -52,6 +52,7 @@ fn budget_di(memory_bytes: u64, spill_bytes: u64) -> OperationBudget {
             .with_memory_bytes(memory_bytes)
             .with_spill_bytes(spill_bytes)
             .with_max_wkb_cell_bytes(
+                // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
                 usize::try_from(memory_bytes.min(64 * 1024 * 1024)).unwrap_or(usize::MAX),
             ),
     )

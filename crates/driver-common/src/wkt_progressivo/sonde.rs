@@ -186,6 +186,7 @@ fn la_grammatica_accettata_e_quella_dichiarata() {
     ];
     for (testo, attese) in casi {
         let geometria = analizza(testo, &limiti)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|errore| panic!("{testo} doveva essere accettato: {errore}"));
         assert_eq!(geometria.dimensions, attese, "{testo}");
     }
@@ -205,6 +206,7 @@ fn la_grammatica_accettata_e_quella_dichiarata() {
         "POLYGON EMPTY",
     ] {
         let geometria = analizza(testo, &limiti)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|errore| panic!("{testo} doveva essere accettato: {errore}"));
         let vuota = match &geometria.value {
             WkbValue::MultiPoint(figli)
@@ -566,9 +568,12 @@ fn cio_che_scriviamo_resta_rileggibile() {
         "GEOMETRYCOLLECTION EMPTY",
     ] {
         let geometria =
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             analizza(testo, &limiti).unwrap_or_else(|errore| panic!("{testo}: {errore}"));
         let scritto = crate::wkt_lossless::format_wkt(&geometria)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|errore| panic!("{testo}: {errore}"));
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         let riletto = analizza(&scritto, &limiti).unwrap_or_else(|errore| {
             panic!("{testo} scritto come {scritto} non e' rileggibile: {errore}")
         });

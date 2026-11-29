@@ -449,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
             "albero_all_avvio": (
                 f"pulito: {risultato['file_sporchi_all_avvio']} file sporchi."
             ),
-            "registro_dei_passi": "assurance/registries/passi-del-checkpoint.json",
+            "registro_dei_passi": "scripts/s9-checkpoint.sh",
             "percorso_dei_log": risultato.get("log", str(opzioni.corsa)),
         },
         "riconciliazione": {
@@ -465,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
                 "ha registrato in `risultato.json`, non contati a mano dal "
                 "sommario a schermo"
             ),
-            "insieme_dichiarato": "assurance/registries/passi-del-checkpoint.json",
+            "insieme_dichiarato": "scripts/s9-checkpoint.sh",
             "passi": passi,
         },
         "misure": misure_con_prosa(valori, prosa),

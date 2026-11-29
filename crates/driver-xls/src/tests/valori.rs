@@ -556,6 +556,7 @@ fn millisecondi_excel_round_trip_deterministico_nel_dominio() {
                 seed = seed
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);
+                // Motivo fallback: Dopo i casi di confine aggiunge campioni deterministici entro il limite.
                 let millis = boundaries.get(index).copied().unwrap_or(seed % limit);
                 let serial = millis as f64 / day as f64;
                 let kind = if duration {

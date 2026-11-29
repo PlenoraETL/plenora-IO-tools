@@ -481,6 +481,7 @@ impl FormatDriver for DxfDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         let mut layers = vec![LayerContract {
@@ -805,6 +806,7 @@ fn lwpolyline(coordinates: &[WkbCoordinate], closed: bool) -> EntityType {
 fn point_entity(coordinate: &WkbCoordinate) -> Result<EntityType> {
     validate_dxf_coordinate(coordinate)?;
     Ok(EntityType::ModelPoint(ModelPoint {
+        // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
         location: DxfPoint::new(coordinate.x, coordinate.y, coordinate.z.unwrap_or(0.0)),
         ..Default::default()
     }))
@@ -884,6 +886,7 @@ fn dxf_decimal_changes(value: &WkbValue) -> bool {
         [Some(c.x), Some(c.y), c.z]
             .into_iter()
             .flatten()
+            // Motivo fallback: La diagnosi di precisione conserva il valore originale se il round-trip non riesce.
             .any(|v| format!("{v:.12}").parse::<f64>().unwrap_or(v).to_bits() != v.to_bits())
     };
     match value {
@@ -1363,11 +1366,13 @@ impl DxfSpoolWriter {
 }
 
 fn dxf_spool_row_length(row: &DxfSpoolRow) -> u64 {
+    // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
     let value = |length: usize| 4_u64.saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
     let geometry = row
         .geometry
         .as_ref()
         .map(wkb_iso_length)
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default();
     value(geometry)
         .saturating_add(value(row.layer.as_ref().map_or(0, String::len)))

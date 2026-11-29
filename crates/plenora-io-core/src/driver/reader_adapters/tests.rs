@@ -233,6 +233,7 @@ impl LayerReader for SequenceReader {
     }
 
     fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
+        // Motivo fallback: Reader simulato senza altri eventi: fine dello stream.
         self.events.pop_front().unwrap_or(Ok(None))
     }
 }
@@ -1281,6 +1282,7 @@ impl LayerReader for ReaderSegnalante {
     }
 
     fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
+        // Motivo fallback: Reader simulato senza altri eventi: fine dello stream.
         let esito = self.events.pop_front().unwrap_or(Ok(None));
         match esito {
             Ok(Some(_)) => {

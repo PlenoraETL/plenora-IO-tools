@@ -201,6 +201,7 @@ impl SpillGuard {
 fn write_failure(guard: &Mutex<SpillGuard>) -> PlenoraIoError {
     guard_lock(guard)
         .take_failure()
+        // Motivo fallback: Senza causa nel canale laterale segnala comunque il fallimento dello spool.
         .unwrap_or_else(|| spool_error(&PublicMessage::Curated(SPOOL_WRITE_FAILED)))
 }
 

@@ -961,20 +961,19 @@ entra in un'evidenza qualificata.
 
 ## Registri macchina
 
-Nessun documento è un database. I gate leggono file strutturati:
+Regola di famiglia (decisione del titolare, passo 9): niente registri o inventari derivati dal codice e confrontati con il codice. I controlli leggono direttamente i sorgenti; le motivazioni dei fallback stanno accanto al ripiego. Restano i contratti adottati e i pin (compreso scripts/gdal-fork-lock.json), le eccezioni motivate alle dipendenze, i digest delle fixture indipendenti, i rinvii fuzz/ASan con ragione e impronta e i risultati delle campagne. Il tetto resta 67.000 righe: scripts/code_size.py misura il codice a ogni esecuzione, senza registrare la misura corrente.
+
+I file strutturati conservati esprimono politiche, pin o evidenze:
 
 | Percorso | Contenuto | Gate |
 |---|---|---|
 | `assurance/current-state.json` | stato corrente misurato | `check_docset` |
 | `assurance/registries/release-contract-current.json` | invarianti che governano ancora | `check_release_contract.py` |
-| `assurance/registries/fallback-register.json` | ogni degradazione a un ripiego, con la ragione | `check_assurance_fallbacks.sh` |
 | `assurance/registries/dependency-exceptions.json` | advisory accettati, con condizione di chiusura | `audit_ignores.py`, CI |
 | `assurance/registries/vendor-{dxf,gdal}-fork.json` | provenienza dei fork | `check_{dxf,gdal}_fork.py` |
 | `assurance/registries/assurance-n1-copertura-negativa.json` | rami negativi | `check_assurance_n1*.py` |
-| `assurance/registries/passi-del-checkpoint.json` | i passi del checkpoint, per identità | `s9-checkpoint.sh` (worktree), `check_release_contract.py` (`git show` dalla revisione misurata) |
 | `assurance/registries/sonde-deterministiche.json` | i rami che dipendevano dallo scheduling, e la sonda che li esercita | `check_sonde_deterministiche.py` |
 | `assurance/campagne-copertura.json` | il verbale della dimostrazione di riproducibilità della copertura | nessuno: è un fatto passato, non una fonte |
-| `assurance/registries/quartetto-siti.json` | quartetto per sito di costruzione | `check_quartetto_sito.py` |
 | `assurance/registries/distribuzione-matrice.json` | piattaforme, profili, layout e contratto del runtime GDAL | nessuno ancora: il gate nasce con il primo artefatto |
 | `release/cli-protocol-v2.json` | le sei buste della CLI | `check_release_contract.py` |
 | `release/system-rc-gate.json` | qualifica cross-component | esterno |
@@ -987,16 +986,9 @@ permette di ricostruire — una delle precedenti portava un digest anteriore all
 forma canonica, quindi non ricalcolabile. Git conserva la storia; l'albero di
 lavoro dice che cosa vale oggi.
 
-L'insieme dei passi è **dichiarato in un registro**, letto da entrambi i lati:
-il checkpoint confronta a fine corsa ciò che ha eseguito, e il verificatore
-confronta ciò che l'evidenza descrive. Chiuderlo da un lato solo lascerebbe
-passare una rimozione coordinata dall'altro — togliere un gate, la sua voce, il
-suo log e aggiornare contatori e digest è un'evidenza coerente con sé stessa che
-descrive un checkpoint più debole. Il confronto è sull'**insieme e sull'ordine**, non sul
-totale: un passo tolto e uno aggiunto lasciano il conto fermo, e due passi
-scambiati lasciano l'insieme identico. L'ordine è canonico perché è un vincolo
-reale — `sonde_checkpoint` per primo, la copertura dopo il fuzzing che ne
-produce il profdata — e la diagnostica nomina la prima posizione divergente.
+I passi sono definiti dal codice eseguibile del checkpoint. Le ricevute delle
+corse sono verificate contro la revisione misurata, senza duplicare il piano
+in un registro corrente. Le vecchie ricevute restano leggibili tramite Git.
 
 Gli artefatti della corsa sono **riconciliati con i passi**: l'evidenza porta
 l'elenco delle 57 identità con esito e log, i conteggi ne sono il riassunto
@@ -1190,26 +1182,12 @@ helper non fallibili con precondizione di validazione, registrata in
 array e controllano l'indice. Nei cicli i writer costruiscono una sola
 `ValidatedArray` per colonna e riusano lo snapshot per tutte le celle.
 
-`scripts/check_arrow_external.py` confronta gli ingressi pubblici con
-`assurance/registries/ingressi-arrow-rust.json`. L'estrattore usa syn come
-fallback offline: la nightly rustdoc richiesta non e installata nell'ambiente
-Windows di verifica. Visita tipi annidati e bound generici, risolve gli use
-e propaga il contenimento attraverso campi privati, alias, enum e trait del
-repository. Include conservativamente anche pub in moduli privati, metodi
-di implementazioni di trait e tutte le configurazioni cfg non di test.
-Gli alias Arrow alle frontiere pubbliche, inclusi i tipi associati nelle
-impl e nei trait, e i bound Arrow generici/`impl Trait` sono rifiutati.
-Il catalogo degli item pubblici upstream viene ricavato dai sorgenti Cargo
-offline selezionati da `cargo metadata --locked`, senza una lista manuale
-di tipi. `python scripts/check_arrow_external.py --static-only` lo rigenera
-durante ogni prova, anche in CI. Macro, re-export e codice generato restano
-nel perimetro dichiarato in `assurance/registries/limiti-arrow-c.json`.
-Una funzione nuova, una classificazione mancante o un cambiamento dei tipi
-coinvolti fa fallire la prova. La classificazione e una revisione dichiarata;
-le guardie di routing restano necessarie e non sono un call graph formale.
-Le macro di item non espanse da syn hanno un inventario separato nello
-stesso registro, con revisione della definizione/invocazione e impronta dei
-token: nuove macro o modifiche falliscono, anziche nascondere nuovi ingressi.
+`scripts/check_arrow_external.py` verifica direttamente il routing verso le
+guardie Arrow, la validazione completa e il limite del prefisso IPC.
+L'estrattore syn verifica il divieto di alias e bound Arrow pubblici senza
+confrontarlo con un inventario salvato. Le prove Rust e SDK installate
+esercitano i confini effettivi; nessuna classificazione versionata sostituisce
+la validazione dei dati.
 
 ### Riconciliazione Arrow del piano Rust (correzione 2)
 

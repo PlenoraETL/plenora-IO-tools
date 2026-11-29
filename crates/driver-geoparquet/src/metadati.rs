@@ -284,6 +284,7 @@ pub fn crs_della_primaria(grezzo: &str) -> Option<String> {
     let radice = serde_json::from_str::<BTreeMap<String, &RawValue>>(grezzo).ok()?;
     let primaria: String = serde_json::from_str(radice.get("primary_column")?.get()).ok()?;
     let testi = testi_dei_crs(grezzo);
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     Some(testi.get(&primaria)?.crs.clone().unwrap_or_default())
 }
 

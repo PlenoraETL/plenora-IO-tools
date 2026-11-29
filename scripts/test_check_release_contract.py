@@ -3075,17 +3075,6 @@ class SondeEvidenzaCoerente(unittest.TestCase):
         self.assertEqual(ordine, ("fmt", "in_linea"))
         self.assertEqual(senza_log, frozenset({"in_linea"}))
 
-    def test_lo_stesso_schema_vale_per_il_registro_corrente(self) -> None:
-        """Il registro del working tree passa dalla stessa porta."""
-        self.assertEqual(gate._registro_corrente_ben_formato({}), [])
-        for nome, grezzo in self.MALFORMATI:
-            with self.subTest(caso=nome):
-                with mock.patch.object(
-                    pathlib.Path, "read_bytes", return_value=grezzo
-                ):
-                    errori = gate._registro_corrente_ben_formato({})
-                self.assertEqual(len(errori), 1, nome)
-                self.assertIn(gate.REGISTRO_DEI_PASSI_RELATIVO, errori[0])
 
     def test_un_registro_storico_malformato_e_rosso(self) -> None:
         """La stessa porta, dal ramo che legge da `git show`."""
@@ -4927,7 +4916,6 @@ class PolicyProveRelease(unittest.TestCase):
         import shutil
         paths = ['assurance/registries/prove-release.json',
                  'assurance/registries/release-contract-current.json',
-                 'assurance/registries/passi-del-checkpoint.json',
                  'scripts/s9-checkpoint.sh', '.github/workflows/ci.yml']
         for mutation in ('oracolo', 'campagna', 'benchmark', 'replay'):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:

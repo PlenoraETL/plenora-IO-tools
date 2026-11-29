@@ -649,6 +649,7 @@ fn run(source: &Path, target: &Path, from: &str, to: &str) -> (bool, Value) {
     (
         result.status.success(),
         serde_json::from_slice(&result.stdout)
+            // Motivo fallback: Output non JSON: conserva stderr per diagnosticare il fallimento della prova.
             .unwrap_or_else(|_| json!({"stderr":String::from_utf8_lossy(&result.stderr)})),
     )
 }
@@ -994,6 +995,7 @@ fn generated_product_requires_operational_evidence() {
                 r["direction"],
                 r["element"],
                 r["status"],
+                // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
                 r.get("reason").unwrap_or(&Value::Null)
             )
         })

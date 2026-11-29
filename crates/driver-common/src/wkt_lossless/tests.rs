@@ -243,6 +243,7 @@ fn cio_che_accettiamo_da_testo_lo_sappiamo_riscrivere() {
     ] {
         let esito = analizza_con_i_predefiniti(testo);
         if let Ok(geometria) = &esito {
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             format_wkt(geometria).unwrap_or_else(|errore| {
                 panic!("{testo}: accettato in lettura ma non riscrivibile: {errore}")
             });
@@ -252,10 +253,13 @@ fn cio_che_accettiamo_da_testo_lo_sappiamo_riscrivere() {
     // Le forme vuote di primo livello restano accettate e riscrivibili.
     for testo in ["POLYGON EMPTY", "LINESTRING EMPTY", "MULTIPOLYGON(EMPTY)"] {
         let geometria =
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             analizza_con_i_predefiniti(testo).unwrap_or_else(|errore| panic!("{testo}: {errore}"));
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         let riscritto = format_wkt(&geometria).unwrap_or_else(|errore| panic!("{testo}: {errore}"));
         assert_eq!(
             analizza_con_i_predefiniti(&riscritto)
+                // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                 .unwrap_or_else(|errore| panic!("{testo}: {errore}")),
             geometria,
             "{testo}: round-trip via {riscritto}"

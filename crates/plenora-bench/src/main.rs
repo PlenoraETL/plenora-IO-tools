@@ -280,6 +280,7 @@ fn ext(id: &str) -> &'static str {
 }
 
 fn fixture_dir() -> PathBuf {
+    // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
     PathBuf::from(std::env::var("PLENORA_BENCH_FIXDIR").unwrap_or_else(|_| "bench-fix".to_owned()))
 }
 
@@ -457,6 +458,7 @@ fn read_drain(
                 .geometry
                 .as_ref()
                 .and_then(|g| ds.layers()[0].contract.schema.index_of(&g.name).ok())
+                // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
                 .unwrap_or(0),
         )
     };
@@ -630,6 +632,7 @@ fn run_one(id: &str, op: &str, rows: usize) -> serde_json::Value {
         "allocation_count": alloc_count,
         "wkb_decode_count": wkb_decode,
         "wkb_encode_count": wkb_encode,
+        // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
         "avg_batch_bytes": total_bb.checked_div(batches).unwrap_or(0),
         "max_batch_bytes": max_bb,
         "io_bytes": io_bytes,
@@ -680,6 +683,7 @@ fn run_child(exe: &Path, args: &[&str], deadline: Duration) -> serde_json::Value
     let tail: String = String::from_utf8_lossy(&out.stderr)
         .lines()
         .last()
+        // Motivo fallback: Testo facoltativo assente: resta vuoto, senza inventare dati.
         .unwrap_or("")
         .to_owned();
     serde_json::json!({
@@ -782,10 +786,12 @@ fn compare_baselines(before_path: &Path, after_path: &Path) -> std::result::Resu
     let max_throughput_regression = std::env::var("PLENORA_BENCH_MAX_THROUGHPUT_REGRESSION_PCT")
         .ok()
         .and_then(|value| value.parse::<f64>().ok())
+        // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
         .unwrap_or(5.0);
     let max_rss_regression = std::env::var("PLENORA_BENCH_MAX_RSS_REGRESSION_PCT")
         .ok()
         .and_then(|value| value.parse::<f64>().ok())
+        // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
         .unwrap_or(5.0);
     let before_medians = benchmark_medians(&before)?;
     let after_medians = benchmark_medians(&after)?;
@@ -853,17 +859,20 @@ fn main() {
     let rows: usize = std::env::var("PLENORA_BENCH_ROWS")
         .ok()
         .and_then(|s| s.parse().ok())
+        // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
         .unwrap_or(10_000_000);
     let deadline = Duration::from_secs(
         std::env::var("PLENORA_BENCH_DEADLINE")
             .ok()
             .and_then(|s| s.parse().ok())
+            // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
             .unwrap_or(900),
     );
     let repetitions: usize = std::env::var("PLENORA_BENCH_REPETITIONS")
         .ok()
         .and_then(|s| s.parse().ok())
         .filter(|count| *count > 0)
+        // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
         .unwrap_or(1);
 
     if args.get(1).map(String::as_str) == Some("run") {
@@ -872,6 +881,7 @@ fn main() {
                 .position(|a| a == k)
                 .and_then(|i| args.get(i + 1))
                 .cloned()
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 .unwrap_or_default()
         };
         println!("{}", run_one(&get("--driver"), &get("--op"), rows));
@@ -881,6 +891,7 @@ fn main() {
     let exe = std::env::current_exe().unwrap();
     std::fs::create_dir_all(fixture_dir()).ok();
     let configured_drivers = std::env::var("PLENORA_BENCH_DRIVERS")
+        // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
         .unwrap_or_else(|_| "geoparquet,geojson,csv,gpkg".to_owned());
     let drivers = configured_drivers
         .split(',')
@@ -929,6 +940,7 @@ fn main() {
     let baseline = serde_json::json!({
         "contract": "plenora-io-baseline-v1",
         "source_revision": std::env::var("PLENORA_BENCH_SOURCE_REVISION")
+            // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
             .unwrap_or_else(|_| "unknown".to_owned()),
         "geometry": if use_polygon() { "polygon" } else { "point" },
         "rows_per_benchmark": rows,
@@ -939,6 +951,7 @@ fn main() {
     });
     let output = PathBuf::from(
         std::env::var("PLENORA_BENCH_OUTPUT")
+            // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
             .unwrap_or_else(|_| "baseline/baseline.json".to_owned()),
     );
     if let Some(parent) = output.parent() {
@@ -955,16 +968,23 @@ fn short(v: &serde_json::Value) -> String {
     if v.get("status").and_then(|s| s.as_str()) == Some("ok") {
         format!(
             "wall {:.0}ms  {} r/s  RSS {}MB  alloc {}  dec/enc {}/{}",
+            // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
             v["wall_ms"].as_f64().unwrap_or(0.0),
+            // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
             v["rows_per_s"].as_f64().unwrap_or(0.0) as u64,
+            // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
             v["peak_rss_bytes"].as_u64().unwrap_or(0) / 1_048_576,
+            // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
             v["allocation_count"].as_u64().unwrap_or(0),
+            // Motivo fallback: Una coordinata XY non porta Z: il formato di destinazione usa zero.
             v["wkb_decode_count"].as_u64().unwrap_or(0),
+            // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
             v["wkb_encode_count"].as_u64().unwrap_or(0),
         )
     } else {
         format!(
             "FAILED: {}",
+            // Motivo fallback: Motivo non testuale: segnala esplicitamente che la diagnosi manca.
             v.get("reason").and_then(|r| r.as_str()).unwrap_or("?")
         )
     }

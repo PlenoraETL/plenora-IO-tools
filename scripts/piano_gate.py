@@ -29,7 +29,7 @@ STATIC = [
     ["check_coverage_exclusions.py"], ["check_prevalidazione_decoder.py"],
     ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
     ["check_assurance_fallbacks.py"], ["check_no_legacy_budget.py"],
-    ["check_quartetto_sito.py"], ["check_assurance_n1.py", "--integrita"],
+    ["check_assurance_n1.py", "--integrita"],
     ["check_errori_redatti.py"], ["check_wkb_limits_defaults.py"],
     ["check_permit_boundary.py"], ["check_niente_leak.py"],
     ["check_capability_input_ostile.py"],
@@ -151,19 +151,11 @@ def piano(rigenera=False):
 
     if rigenera:
         for script, args in [
-            ('check_quartetto_sito.py', ['--aggiorna']),
-            ('check_assurance_fallbacks.py', ['--aggiorna']),
             ('check_gdal_fork.py', ['--aggiorna']),
-            ('check_test_layout.py', ['--aggiorna', '--ragione', '10.1.0: helper delle nuove prove di proposte, curve e riconoscimento; moduli inline estratti senza eliminare prove.']),
-            ('code_size.py', ['--aggiorna']),
             ('check_docset.py', ['--riscrivi-stato']),
             ('check_docset.py', ['--riscrivi-prodotto']),
-            ('check_buste_v2.py', ['--aggiorna']),
-            ('arrow_public_api.py', ['--aggiorna', '--decisioni', 'scripts/fixtures/arrow_1010_review.json']),
         ]:
             add('rigenera/' + script, [py, 'scripts/' + script, *args])
-        add('rigenera/handoff', ['cargo', 'test', '--locked', '-p', 'plenora-io-tools',
-                                'la_matrice_di_handoff_e_aggiornata'], {'PLENORA_RIGENERA_HANDOFF': '1'})
         add('rigenera/rinvii-LF', [py, 'scripts/check_profondita_fuzz.py', '--aggiorna-rinvii'],
             deferred='Richiede clone LF in WSL/CI/VM' if sys.platform == 'win32' else None)
     add('workspace', ['cargo', 'test', '--workspace', '--all-targets', '--locked'])

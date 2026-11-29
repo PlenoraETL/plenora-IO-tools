@@ -378,6 +378,7 @@ pub fn publish_files_ordered_limited(
         for (source, _) in files {
             sync_file(source)?;
         }
+        // Motivo fallback: Una destinazione relativa senza genitore usa la directory corrente.
         sync_dir(source_parent_path.unwrap_or_else(|| Path::new(".")))?
     } else {
         true
@@ -437,6 +438,7 @@ fn commit_ordered_renames(
 fn destination_parent(dest: &Path) -> &Path {
     dest.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
+        // Motivo fallback: Una destinazione relativa senza genitore usa la directory corrente.
         .unwrap_or_else(|| Path::new("."))
 }
 

@@ -48,6 +48,7 @@ fn leggi(byte: &[u8]) -> Result<Result<usize, String>, String> {
             .downcast_ref::<String>()
             .cloned()
             .or_else(|| carico.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            // Motivo fallback: Payload non testuale: la diagnosi segnala che il testo non e disponibile.
             .unwrap_or_else(|| "(payload non testuale)".to_owned())
     })
 }

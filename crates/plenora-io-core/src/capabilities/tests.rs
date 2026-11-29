@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// percorso core (S4.e).
 fn colonne_predefinite() -> usize {
     usize::try_from(plenora_io_model::budget::PipelineLimits::default().max_columns())
+        // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
         .unwrap_or(usize::MAX)
 }
 

@@ -28,10 +28,13 @@
       "superficie": "chiave di compatibilita' degli errori",
       "invariante": "la chiave di compatibilita' e' (category, phase, code, retry). Il testo di `message` non ne fa parte e puo' cambiare.",
       "prova": {
-        "tipo": "gate",
-        "comando": [
-          "python3",
-          "scripts/check_quartetto_sito.py"
+        "tipo": "test",
+        "crate": "plenora-io-model",
+        "configurazione": "default",
+        "bersaglio": "lib",
+        "perche_lib": "Costruttori verificati direttamente contro la tabella comune.",
+        "test": [
+          "error_table::tests::rules_are_unique_and_construct_the_declared_error"
         ]
       },
       "stato": "verified"
@@ -416,7 +419,7 @@
           "assurance/schemi/projjson-0.5.schema.json",
           "assurance/schemi/projjson-0.7.schema.json",
           "assurance/registries/geoparquet-schemi-lock.json",
-          "assurance/registries/closure-driver-geoparquet.json"
+          "scripts/check_schemi_geoparquet.py"
         ]
       },
       "stato": "verified",

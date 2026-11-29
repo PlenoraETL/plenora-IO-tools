@@ -94,6 +94,7 @@ fn esegui(
                     ingresso,
                 ))
             }))
+            // Motivo fallback: Il panico attraversa il confine come errore pubblico redatto.
             .unwrap_or_else(|payload| plenora_io_tools::uscita_del_panico(payload.as_ref()));
             // Se Python non aspetta piu', non c'e' nessuno a cui dirlo.
             let _ = invia.send(esito);

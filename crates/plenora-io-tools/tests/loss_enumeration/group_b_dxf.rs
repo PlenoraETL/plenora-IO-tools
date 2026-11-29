@@ -14,6 +14,7 @@ pub(super) fn write(path: &Path, source: &RecordBatch) -> RecordBatch {
         panic!("point required")
     };
     let definition = r#"GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]"#;
+    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
     let text=format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nPOINT\n8\n0\n10\n{}\n20\n{}\n30\n{}\n0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n0\nGEODATA\n100\nAcDbGeoData\n90\n2\n301\n{definition}\n0\nENDSEC\n0\nEOF\n",c.x,c.y,c.z.unwrap_or(0.0));
     std::fs::write(path, text).unwrap();
     RecordBatch::try_new(

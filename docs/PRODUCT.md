@@ -1,5 +1,7 @@
 # Prodotto — che cosa offre e che cosa promette
 
+Regola di famiglia (decisione del titolare, passo 9): niente registri o inventari derivati dal codice e confrontati con il codice. I controlli leggono direttamente i sorgenti; le motivazioni dei fallback stanno accanto al ripiego. Restano i contratti adottati e i pin (compreso scripts/gdal-fork-lock.json), le eccezioni motivate alle dipendenze, i digest delle fixture indipendenti, i rinvii fuzz/ASan con ragione e impronta e i risultati delle campagne. Il tetto resta 67.000 righe: scripts/code_size.py misura il codice a ogni esecuzione, senza registrare la misura corrente.
+
 <!-- generato da codice/versione: inizio -->
 
 Versione del prodotto: **10.1.0**.
@@ -870,8 +872,8 @@ I dettagli strutturati conservano il contesto senza inserirlo nel messaggio.
 Un consumatore deve decidere su questi quattro. **`message` non è una chiave di
 compatibilità**: il suo testo può cambiare senza preavviso, ed è cambiato.
 
-Il quartetto di ogni sito di costruzione è fissato da uno snapshot e verificato
-a ogni checkpoint.
+I costruttori usano la tabella comune degli errori. Le prove verificano gli assi
+e le buste prodotte; non si conserva una fotografia dei siti del codice.
 
 ### `PublicMessage` — il testo è scelto a compile time
 

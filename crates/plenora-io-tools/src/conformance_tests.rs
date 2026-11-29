@@ -38,6 +38,7 @@ fn senza_opzioni() -> std::collections::BTreeMap<String, String> {
 
 fn colonne_predefinite() -> usize {
     usize::try_from(plenora_io_model::budget::PipelineLimits::default().max_columns())
+        // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
         .unwrap_or(usize::MAX)
 }
 use plenora_io_model::{CancellationToken, CapabilityReason};
@@ -312,6 +313,7 @@ fn projection_contract_is_machine_readable_and_fail_closed() {
         match descriptor.projection_support() {
             ProjectionSupport::Exact => {
                 plenora_io_core::validate_read_projection(descriptor, &request)
+                    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                     .unwrap_or_else(|error| panic!("{}: exact respinta: {error}", descriptor.id()));
                 exact.push(descriptor.id());
             }
@@ -355,6 +357,7 @@ fn every_writable_driver_accepts_its_declared_baseline() {
             colonne_predefinite(),
             &senza_opzioni(),
         )
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|error| {
             panic!(
                 "{}: il contratto baseline derivato dal descrittore è stato respinto: {error}",
@@ -1031,12 +1034,15 @@ fn materialize_empty_dataset(driver: &dyn FormatDriver, directory: &tempfile::Te
     let batch = RecordBatch::new_empty(plan.layers[0].contract.schema.clone());
     let mut writer = driver
         .create(Sink::Path(output.clone()), &plan, &opzioni_scrittura())
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|error| panic!("{}: create dataset vuoto: {error}", descriptor.id()));
     writer
         .write(&batch)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|error| panic!("{}: write dataset vuoto: {error}", descriptor.id()));
     writer
         .finish()
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|error| panic!("{}: finish dataset vuoto: {error}", descriptor.id()));
     output
 }
@@ -1159,14 +1165,17 @@ fn conditional_writers_report_planned_loss_instead_of_empty_reports() {
         let batch = RecordBatch::new_empty(plan.layers[0].contract.schema.clone());
         let mut writer = driver
             .create(Sink::Path(output), &plan, &opzioni_scrittura())
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: create: {error}", descriptor.id()));
 
         let preventive = writer.fidelity_assessment().level;
         writer
             .write(&batch)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: write: {error}", descriptor.id()));
         let published = writer
             .finish()
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: finish: {error}", descriptor.id()));
         assert!(matches!(
             preventive,
@@ -1238,6 +1247,7 @@ fn required_projection_is_rejected_at_reader_open_by_non_exact_drivers() {
         let output = materialize_empty_dataset(driver.as_ref(), &directory);
         let dataset = driver
             .open(Source::Path(output), read_options(descriptor.id()))
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: open dataset vuoto: {error}", descriptor.id()));
         let request = ReadRequest {
             layer: LayerId(0),
@@ -1323,9 +1333,11 @@ fn single_active_reader_is_enforced_by_every_pure_rust_descriptor() {
         let output = materialize_empty_dataset(driver.as_ref(), &directory);
         let dataset = driver
             .open(Source::Path(output), read_options(descriptor.id()))
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: open dataset vuoto: {error}", descriptor.id()));
         let first = dataset
             .open_layer_reader(&read_request())
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: primo reader: {error}", descriptor.id()));
         assert!(
             matches!(
@@ -1340,6 +1352,7 @@ fn single_active_reader_is_enforced_by_every_pure_rust_descriptor() {
         drop(first);
         dataset
             .open_layer_reader(&read_request())
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: reader dopo drop: {error}", descriptor.id()));
         checked += 1;
     }
@@ -1411,6 +1424,7 @@ fn dropping_writer_never_publishes_partial_output() {
                 &valid_geometry_plan(descriptor),
                 &opzioni_scrittura(),
             )
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: create valido: {error}", descriptor.id()));
         drop(writer);
         assert!(
@@ -1712,6 +1726,7 @@ fn ogni_valore_ammesso_dallo_schema_e_accettato_dal_driver() {
             for valore in ammessi {
                 provati += 1;
                 let suffisso = destinazione_richiesta(opzione.chiave, valore)
+                    // Motivo fallback: Opzione senza suffisso specifico: usa l estensione del driver in prova.
                     .unwrap_or_else(|| extension(descriptor.id()));
                 let destinazione = directory.path().join(format!(
                     "{}-{}-{valore}.{suffisso}",
@@ -1748,6 +1763,7 @@ fn contratto_riletto(driver: &dyn FormatDriver, path: &std::path::Path) -> Strin
             Source::Path(path.to_path_buf()),
             read_options(driver.descriptor().id()),
         )
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|error| panic!("rilettura di {}: {error}", path.display()));
     let layer = &dataset.layers()[0];
     let campi: Vec<String> = layer
@@ -1824,6 +1840,7 @@ fn il_default_dichiarato_e_quello_applicato() {
                 opzione.chiave
             ));
 
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             scrive_con(&*driver, omesso.clone(), &opzioni_scrittura()).unwrap_or_else(|error| {
                 panic!(
                     "{}: scrittura senza '{}': {error}",
@@ -1836,6 +1853,7 @@ fn il_default_dichiarato_e_quello_applicato() {
                 esplicito.clone(),
                 &opzioni_scrittura_con(opzione.chiave, predefinito),
             )
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| {
                 panic!(
                     "{}: scrittura con '{}' = '{predefinito}': {error}",
@@ -2014,6 +2032,7 @@ fn missing_layer_uses_the_table_for_every_available_driver() {
         }
         let dataset = driver
             .open(Source::Path(structural_fixture(descriptor.id())), opts)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: {error}", descriptor.id()));
         let request = ReadRequest {
             layer: LayerId(u32::MAX),
@@ -2064,6 +2083,7 @@ fn limit_one_reaches_every_catalog_decoder() {
             args.extend(["--opt".to_owned(), "wkt_column=geometry".to_owned()]);
         }
         let (_, result) = crate::esegui(&args, &CancellationToken::new());
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         let doc = result.unwrap_or_else(|error| panic!("{id}: {error:?}"));
         assert_eq!(doc["rows_read"], 1, "{id}: {doc}");
         assert_eq!(doc["truncated"], true, "{id}: {doc}");
@@ -2265,6 +2285,7 @@ fn limit_stops_before_malformed_text_and_xml_tails() {
         );
         args.extend(["--limit".to_owned(), "1".to_owned()]);
         let (_, result) = crate::esegui(&args, &CancellationToken::new());
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         let doc = result.unwrap_or_else(|error| panic!("{id}: {error:?}"));
         assert_eq!(doc["rows_read"], 1, "{id}: {doc}");
         assert_eq!(doc["truncated"], true);
@@ -2507,6 +2528,7 @@ fn limit_skips_invalid_geometry_in_parquet_row_group_and_gpkg_page() {
         args.extend(["--limit".to_owned(), "1".to_owned()]);
         let doc = crate::esegui(&args, &CancellationToken::new())
             .1
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|error| panic!("{}: {error:?}", path.display()));
         assert_eq!(doc["rows_read"], 1);
         assert_eq!(doc["truncated"], true);

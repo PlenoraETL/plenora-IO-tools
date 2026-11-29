@@ -115,6 +115,7 @@ pub static FIRME: &[FirmeFormato] = &[
 ];
 
 fn testo(inizio: &[u8]) -> &[u8] {
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let inizio = inizio.strip_prefix(b"\xef\xbb\xbf").unwrap_or(inizio);
     inizio.trim_ascii_start()
 }

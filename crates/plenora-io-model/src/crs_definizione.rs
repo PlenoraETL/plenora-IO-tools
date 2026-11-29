@@ -480,6 +480,7 @@ fn stesso_decimale(testo: &str, canonico: &str) -> bool {
             Some(b'+') => (false, &testo[1..]),
             _ => (false, testo),
         };
+        // Motivo fallback: Separatore assente: conserva la parte intera e una frazione vuota.
         let (intera, frazione) = cifre.split_once('.').unwrap_or((cifre, ""));
         if !intera
             .bytes()
@@ -865,6 +866,7 @@ pub fn assi_dichiarati(
     }
     // Senza `AXIS` il WKT 1 vale est poi nord (OGC 01-009), ma il default non
     // descrive una proiezione polare; il WKT 2 non ha default.
+    // Motivo fallback: WKT1 senza AXIS usa est/nord salvo proiezioni polari; WKT2 mantiene gli assi ignoti.
     Ok(assi_wkt(&radice).unwrap_or_else(|| {
         if !wkt1 {
             AssiDichiarati::Ignoti
@@ -942,7 +944,9 @@ fn proiezione_polare_wkt1(radice: &Nodo) -> bool {
 /// Il numero vale esattamente +-90 in decimale (`90`, `-90.000`), confrontato
 /// sul testo; una forma esponenziale non e' riconosciuta.
 fn novanta(valore: &str) -> bool {
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let senza_segno = valore.strip_prefix(['+', '-']).unwrap_or(valore);
+    // Motivo fallback: Separatore assente: conserva la parte intera e una frazione vuota.
     let (intera, frazione) = senza_segno.split_once('.').unwrap_or((senza_segno, ""));
     intera.trim_start_matches('0') == "90" && frazione.bytes().all(|b| b == b'0')
 }
@@ -972,15 +976,18 @@ fn assi_projjson(testo: &str) -> Result<AssiDichiarati, Malformata> {
         (
             asse.get("direction")
                 .and_then(serde_json::Value::as_str)
+                // Motivo fallback: Testo facoltativo assente: resta vuoto, senza inventare dati.
                 .unwrap_or(""),
             asse.get("meridian").is_some(),
         )
     });
+    // Motivo fallback: Assi non determinabili restano ignoti, senza inventare un ordine.
     Ok(coppia_est_nord(assi).unwrap_or(AssiDichiarati::Ignoti))
 }
 
 /// Un codice numerico scritto come intero decimale (`+0043` vale `43`).
 fn codice_numerico(numero: &str) -> Result<String, Malformata> {
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let cifre = numero.strip_prefix('+').unwrap_or(numero);
     if cifre.is_empty() || !cifre.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Malformata);

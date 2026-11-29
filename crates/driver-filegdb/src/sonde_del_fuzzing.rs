@@ -20,6 +20,7 @@ fn archivio_della_fixture() -> Vec<u8> {
     let percorso = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fuzz/fixtures/filegdb/citta.gdb.bundle");
     std::fs::read(&percorso)
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|errore| panic!("fixture {} non leggibile: {errore}", percorso.display()))
 }
 

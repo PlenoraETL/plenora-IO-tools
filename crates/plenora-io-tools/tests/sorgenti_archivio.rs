@@ -56,6 +56,7 @@ fn zip(voci: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn codice(busta: &Value) -> &str {
+    // Motivo fallback: Testo facoltativo assente: resta vuoto, senza inventare dati.
     busta["error"]["code"].as_str().unwrap_or("")
 }
 
@@ -63,6 +64,7 @@ fn righe(busta: &Value) -> u64 {
     busta["result"]["rows_read"]
         .as_u64()
         .or_else(|| busta["result"]["rows"].as_u64())
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|| panic!("conteggio delle righe: {busta}"))
 }
 

@@ -124,6 +124,7 @@ fn percorso_win32(canonical: &std::path::Path) -> Result<PathBuf> {
         let stem = part
             .split('.')
             .next()
+            // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
             .unwrap_or_default()
             .to_ascii_uppercase();
         if part.ends_with(['.', ' '])
@@ -756,6 +757,7 @@ impl OpenDatasetHandle for GpkgDataset {
             include_geometry: selected.geometry,
             attrs: selected.attrs,
             batch_sizer: request.batch_sizer(schema.as_ref()),
+            // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
             remaining: request.scope.row_limit().unwrap_or(u64::MAX),
             last_rowid: None,
             layer_srs_id: m.layer_srs_id,
@@ -889,6 +891,7 @@ impl GpkgReader {
         // Clamp identico al precedente `min(i64::MAX as usize) as i64`, senza
         // cast: il LIMIT SQL satura a i64::MAX invece di avvolgersi.
         let limit =
+            // Motivo fallback: Satura il limite SQL al massimo rappresentabile.
             i64::try_from((self.batch_sizer.rows() as u64).min(self.remaining)).unwrap_or(i64::MAX);
         let mut rows = match self.spatial_hint {
             Some(bbox) => stmt.query(rusqlite::params![
@@ -1175,6 +1178,7 @@ struct GpkgWriter {
     conn: Option<Connection>,
     layers: Vec<ActiveLayer>,
     // La quota WKB **configurata**, non il default. `wkb_shape` scende nei
+    // Motivo default WKB: Ingresso del fuzzer con input gia limitato dall harness; nessun dataset o quota utente.
     // figli e ne pretende i tetti; prenderli da `WkbLimits::default()` avrebbe
     // riportato indietro cio' che S5 e S5.1 hanno portato fino alla
     // validazione del batch -- un `--max-wkb-cell-bytes` piu' stretto sarebbe
@@ -2113,6 +2117,7 @@ fn register_srs(conn: &Connection, crs: &LayerCrs) -> Result<i32> {
             ),
         ));
     };
+    // Motivo fallback: In assenza di SRID usa il codice numerico gia ricavato dall autorita CRS.
     let srs_id = crs.srid.unwrap_or(code_i);
     let esistente: Option<(String, i64)> = conn
         .query_row(
@@ -2140,6 +2145,7 @@ fn register_srs(conn: &Connection, crs: &LayerCrs) -> Result<i32> {
                     srs_id,
                     auth,
                     code_i,
+                    // Motivo fallback: Definizione CRS assente: usa il marcatore previsto da GeoPackage.
                     crs.definition.as_deref().unwrap_or("undefined"),
                     "importato da plenora-io"
                 ],
@@ -2160,6 +2166,7 @@ fn create_feature_table(
 ) -> Result<ActiveLayer> {
     let properties = properties
         .cloned()
+        // Motivo fallback: Senza piano fornito costruisce il piano dallo schema corrente.
         .unwrap_or_else(|| plenora_io_core::property_plan::PropertyPlan::new(schema, "gpkg", None));
     let projected = plenora_io_core::property_plan::gpkg_write_schema(schema);
     let schema = &projected;
@@ -2245,6 +2252,7 @@ fn create_feature_table(
 #[doc(hidden)]
 pub fn __fuzz_gpkg_geometry(bytes: &[u8]) -> Result<usize> {
     let payload = strip_gpkg_header(bytes)?;
+    // Motivo default WKB: Ingresso del fuzzer con input gia limitato dall harness; nessun dataset o quota utente.
     let limiti = WkbLimits::default();
     // La classificazione **prima** del decoder lossless, e l'esito scartato di
     // proposito. Farla seguire le avrebbe fatto vedere solo gli input che il

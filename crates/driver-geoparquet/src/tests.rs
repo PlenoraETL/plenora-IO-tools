@@ -4494,6 +4494,7 @@ fn copia_seme_con_footer_corrente(
     let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(source).unwrap()).unwrap();
     let metadata = builder.metadata();
     let file = metadata.file_metadata();
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     let mut entries = file.key_value_metadata().cloned().unwrap_or_default();
     entries.retain(|entry| entry.key != "ARROW:schema");
     for entry in &mut entries {
@@ -4616,6 +4617,7 @@ fn covering_loss_is_exactly_the_observed_difference() {
                 .counts
                 .get("native_bbox_not_preserved")
                 .copied()
+                // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
                 .unwrap_or(0),
             u64::from(changed)
         );

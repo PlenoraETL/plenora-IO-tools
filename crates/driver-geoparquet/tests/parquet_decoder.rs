@@ -364,6 +364,7 @@ fn delta_costante(valori: &[i64]) -> Vec<u8> {
     varint(128, &mut out);
     varint(4, &mut out);
     varint(valori.len() as u64, &mut out);
+    // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
     varint(zigzag(valori.first().copied().unwrap_or(0)), &mut out);
     if valori.len() > 1 {
         let delta = valori[1] - valori[0];
@@ -389,6 +390,7 @@ fn panico(carico: &(dyn std::any::Any + Send)) -> String {
         .downcast_ref::<String>()
         .cloned()
         .or_else(|| carico.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        // Motivo fallback: Payload non testuale: la diagnosi segnala che il testo non e disponibile.
         .unwrap_or_else(|| "(payload non testuale)".to_owned())
 }
 
@@ -406,6 +408,7 @@ fn arrow(byte: &[u8]) -> Result<usize, String> {
             }
             Ok(righe)
         })
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|carico| panic!("il lettore Arrow va in panico: {}", panico(&*carico)))
     })
 }
@@ -679,6 +682,7 @@ where
                 .map(|(record, _, _)| record)
                 .map_err(|e| e.to_string())
         })
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|carico| panic!("l'API per colonne va in panico: {}", panico(&*carico)))
     })
 }
@@ -1299,6 +1303,7 @@ fn i_semi_del_fuzz_sono_quelli_delle_prove_e_si_rifiutano() {
         if rigenera {
             std::fs::write(&percorso, byte).unwrap();
         } else {
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             let versionato = std::fs::read(&percorso).unwrap_or_else(|_| {
                 panic!("{nome}: seme assente, rigenerare con PLENORA_RIGENERA_SEMI=1")
             });
@@ -1325,6 +1330,7 @@ fn arrow_con_schema(byte: &[u8], schema: Schema) -> Result<Vec<RecordBatch>, Str
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())
         })
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|carico| panic!("il lettore Arrow va in panico: {}", panico(&*carico)))
     })
 }
@@ -2184,6 +2190,7 @@ fn un_dizionario_di_testo_segue_l_annotazione() {
             let tipo = DataType::Dictionary(Box::new(DataType::Int32), Box::new(valori.clone()));
             let schema = Schema::new(vec![Field::new("x", tipo, false)]);
             let batch = arrow_con_schema(&byte, schema)
+                // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                 .unwrap_or_else(|errore| panic!("{nome} {valori}: {errore}"));
             let colonna = batch[0].column(0);
             let dizionario = colonna.as_any_dictionary();
@@ -3016,6 +3023,7 @@ fn livelli_generici(byte: &[u8]) -> Result<Vec<bool>, String> {
             }
             Ok(definizioni.iter().map(|livello| *livello == 1).collect())
         })
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|carico| panic!("il decoder generico va in panico: {}", panico(&*carico)))
     })
 }
@@ -3033,6 +3041,7 @@ fn livelli_ottimizzati(byte: &[u8]) -> Result<Vec<bool>, String> {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())
         })
+        // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|carico| panic!("il lettore Arrow va in panico: {}", panico(&*carico)))
     })?;
     Ok(batch
@@ -3079,6 +3088,7 @@ fn i_due_decoder_dei_livelli_danno_lo_stesso_esito() {
                 letti += 1;
             }
             (Err(a), Err(b)) => assert_eq!(
+                // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
                 a.strip_prefix("Parquet argument error: ").unwrap_or(a),
                 b,
                 "{righe} righe, livelli {livelli:02x?}"
@@ -3442,6 +3452,7 @@ fn l_oracolo_dei_livelli_copre_v2_blocchi_e_guasti() {
             match (&ottimizzato, &generico) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "v2 {v2}, livelli {stream:02x?}"),
                 (Err(a), Err(b)) => assert_eq!(
+                    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
                     a.strip_prefix("Parquet argument error: ").unwrap_or(a),
                     b,
                     "v2 {v2}, livelli {stream:02x?}"
@@ -3481,6 +3492,7 @@ fn l_oracolo_dei_livelli_copre_v2_blocchi_e_guasti() {
                         unreachable!()
                     };
                     assert_eq!(
+                        // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
                         a.strip_prefix("Parquet argument error: ").unwrap_or(a),
                         b,
                         "v2 {v2}, {stream:02x?}"

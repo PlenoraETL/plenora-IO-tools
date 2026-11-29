@@ -542,6 +542,7 @@ fn esegui_inspect(cli: &operazioni::Richiesta) -> CliResult {
         .collect();
     Ok(json!({
 
+        // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
         "format": serde_json::to_value(driver.descriptor()).unwrap_or(Value::Null),
         "fidelity": fidelity_doc(&fidelity)?,
         "layers": layers,
@@ -1669,6 +1670,7 @@ fn messaggio_del_panico(payload: &(dyn std::any::Any + Send)) -> String {
             payload
                 .downcast_ref::<String>()
                 .cloned()
+                // Motivo fallback: Payload non testuale: messaggio pubblico generico, senza esporre il payload.
                 .unwrap_or_else(|| "panico senza messaggio".to_owned())
         },
         |testo| (*testo).to_owned(),
@@ -1720,6 +1722,7 @@ fn matrice_di_handoff() -> Value {
             serde_json::to_value(codice)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
+                // Motivo fallback: Solo rappresentazione diagnostica: nome Rust se la serializzazione non offre testo.
                 .unwrap_or_else(|| format!("{codice:?}"))
         })
         .collect();

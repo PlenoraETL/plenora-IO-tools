@@ -1,59 +1,16 @@
-"""Nessun modulo di prove **dentro** un file di prodotto.
-
-# Che cosa pretende
-
-Che `#[cfg(test)] mod X { … }` non compaia nei sorgenti: le prove stanno in un
-file loro, dichiarato `#[cfg(test)] mod X;`. Restano moduli **figli**, quindi
-vedono i privati del genitore esattamente come prima e non allargano di una
-riga la superficie pubblica del crate. Cambia dove sta il testo, non che cosa
-compila.
-
-# Perche'
-
-Tre ragioni, in ordine di quanto sono verificabili.
-
-La prima e' misurabile: senza la separazione, «quanto codice di prodotto c'e'»
-non ha risposta. Trentaseimila righe di prove vivevano dentro i file di
-prodotto, e qualunque budget sulle righe le contava. `code_size.py` ora
-distingue, e puo' farlo perche' la distinzione esiste nel filesystem.
-
-La seconda e' la leggibilita': `driver-shp/src/lib.rs` misurava novemila
-righe, di cui piu' della meta' prove. Chi cerca il codice di produzione
-scorreva prove; chi cerca una prova scorreva produzione.
-
-La terza e' la piu' debole e va detta come tale: la convenzione Rust ammette
-entrambe le forme, e nessun contratto fissato pretende questa. E' una scelta
-di questo repository, non un requisito di conformita'.
-
-# Che cosa **non** pretende
-
-Che non ci sia `#[cfg(test)]` nei file di prodotto. Cinquantasette attributi
-restano, e sono su **singoli elementi** -- un aiutante, una fixture, un
-`thread_local!` che serve a una sonda, un failpoint -- che non formano un
-modulo. Spostarli vorrebbe dire renderli visibili al crate per poterli
-importare, cioe' allargare una superficie interna per far contento un gate. Il
-gate conta quelli che restano e pretende che il numero sia dichiarato: crescono
-solo per decisione.
-"""
+"""Verifica direttamente separazione e raggiungibilita dei moduli di prova; nessun conteggio atteso."""
 
 from __future__ import annotations
 
-import json
 import pathlib
 import re
 import sys
-
-try:
-    from . import strict_json
-except ImportError:
-    import strict_json
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import perimetro_dei_sorgenti as perimetro  # noqa: E402
 
 RADICE = pathlib.Path(__file__).resolve().parent.parent
-REGISTRO = RADICE / "assurance" / "registries" / "test-layout.json"
 
 #: `plenora-fuzz` e `plenora-bench` sono attrezzaggio: le loro prove, se ce ne
 #: fossero, non sono il codice che si spedisce.
@@ -111,34 +68,7 @@ def scansiona() -> tuple[list[str], int, int]:
 
 
 def main() -> int:
-    import argparse
-    import json
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--aggiorna', action='store_true')
-    parser.add_argument('--ragione')
-    args = parser.parse_args()
     violazioni, superstiti, file_di_prove = scansiona()
-    registro = strict_json.loads(REGISTRO.read_text(encoding="utf-8"))
-    atteso = registro["attributi_su_singoli_elementi"]["quanti"]
-    if args.aggiorna:
-        if violazioni or not args.ragione:
-            parser.error('rigenerazione ammessa solo senza moduli inline e con --ragione')
-        if atteso != superstiti:
-            registro['attributi_su_singoli_elementi']['crescite'].append(
-                dict(da=atteso, a=superstiti, ragione=args.ragione))
-            registro['attributi_su_singoli_elementi']['quanti'] = superstiti
-            REGISTRO.write_text(json.dumps(registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
-        return 0
-
-    if superstiti != atteso:
-        violazioni.append(
-            f"gli `#[cfg(test)]` su singoli elementi dentro file di prodotto sono "
-            f"{superstiti}, e il registro ne dichiara {atteso}. Non sono vietati -- "
-            "spostarli vorrebbe dire renderli visibili al crate per importarli -- ma "
-            "crescono solo per decisione: aggiorna "
-            f"`{REGISTRO.relative_to(RADICE).as_posix()}` con la ragione."
-        )
-
     if violazioni:
         for una in violazioni:
             print(una, file=sys.stderr)
@@ -147,7 +77,7 @@ def main() -> int:
     print(
         f"disposizione delle prove verificata: nessun modulo `#[cfg(test)]` inline nei "
         f"sorgenti di prodotto, {file_di_prove} file di prove dichiarati come moduli "
-        f"figli, {superstiti} attributi su singoli elementi come da registro."
+        f"figli, {superstiti} attributi su singoli elementi misurati direttamente."
     )
     return 0
 

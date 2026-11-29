@@ -212,6 +212,7 @@ pub fn catalog_document_con(filegdb_available: bool) -> Value {
         .descriptors()
         .into_iter()
         .map(|descriptor| {
+            // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
             let mut document = serde_json::to_value(descriptor).unwrap_or(Value::Null);
             let is_filegdb = descriptor.id() == "filegdb";
             if let Some(fields) = document.as_object_mut() {

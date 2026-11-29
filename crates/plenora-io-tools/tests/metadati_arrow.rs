@@ -174,6 +174,7 @@ fn arrow_003_004_ogni_campo_ha_un_identita_che_sopravvive_al_giro() {
                         c.metadata()
                             .get("plenora.field_id")
                             .cloned()
+                            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                             .unwrap_or_else(|| {
                                 panic!(
                                     "{sorgente}: ARROW-003 — «{}» non porta \
@@ -279,6 +280,7 @@ fn arrow_004_gli_identificatori_della_sorgente_non_si_riscrivono() {
             c.metadata()
                 .get("plenora.field_id")
                 .cloned()
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 .unwrap_or_default()
         })
         .collect();
@@ -338,6 +340,7 @@ fn arrow_006_la_dichiarazione_dei_tipi_e_coerente_con_la_lista() {
         let dichiarazione = del_campo
             .get("plenora.geometry.types_declaration")
             .copied()
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{sorgente}: manca `types_declaration`"));
         let tipi = del_campo.get("plenora.geometry.types").copied();
 
@@ -386,6 +389,7 @@ fn arrow_007_i_tre_stati_del_crs_restano_distinti() {
         let stato = del_campo
             .get("plenora.geometry.crs_resolution")
             .copied()
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|| panic!("{sorgente}: manca `crs_resolution`"));
         visti.insert(stato.to_owned());
 
@@ -735,6 +739,7 @@ fn gli_identificatori_generati_non_collidono_con_quelli_della_sorgente() {
             c.metadata()
                 .get("plenora.field_id")
                 .cloned()
+                // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                 .unwrap_or_else(|| panic!("«{}» non porta `plenora.field_id`", c.name()))
         })
         .collect();

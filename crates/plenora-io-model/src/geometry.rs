@@ -308,6 +308,7 @@ pub fn with_geometry_contract_metadata(
         PLENORA_FIELD_ID_KEY.to_owned(),
         contract
             .identita_dichiarata
+            // Motivo fallback: Senza identita esterna dichiarata usa l identita interna del campo.
             .unwrap_or(contract.field_id.0)
             .to_string(),
     );
@@ -425,6 +426,7 @@ pub fn with_geometry_contract_metadata(
                 metadata.insert(PLENORA_CRS_DEFINITION_KEY.to_owned(), definition.clone());
                 let format = raw
                     .definition_format
+                    // Motivo fallback: Formato assente: lo riconosce dalla definizione CRS, senza cambiarla.
                     .unwrap_or_else(|| definition_format(definition));
                 metadata.insert(
                     PLENORA_CRS_DEFINITION_FORMAT_KEY.to_owned(),
@@ -741,6 +743,7 @@ pub fn read_geometry_contract_metadata(
             _ => return Err(crs_metadata(field, &METADATO_CRS_RESOLUTION_NON_VALIDO)),
         };
     }
+    // Motivo fallback: Senza metadati CRS canonici conserva quelli gia decodificati.
     parsed.crs = crs_metadata::read(field, resolution.map(|_| &parsed.crs))?.unwrap_or(parsed.crs);
     for (key, value) in metadata {
         if let Some(key) = key.strip_prefix(PLENORA_NATIVE_PREFIX) {

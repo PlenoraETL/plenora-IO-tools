@@ -873,6 +873,7 @@ pub fn observe_geometry_write(
     fn rounded(value: &WkbValue) -> bool {
         let coordinate = |c: &plenora_io_model::wkb::WkbCoordinate| {
             [Some(c.x), Some(c.y), c.z].into_iter().flatten().any(|v| {
+                // Motivo fallback: La diagnosi di precisione conserva il valore originale se il round-trip non riesce.
                 let reconstructed = format!("{v:.12}").parse::<f64>().unwrap_or(v);
                 let reconstructed = if reconstructed == 0.0 {
                     0.0

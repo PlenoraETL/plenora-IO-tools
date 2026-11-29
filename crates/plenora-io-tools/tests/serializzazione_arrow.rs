@@ -275,6 +275,7 @@ fn l_identita_dei_campi_sopravvive_al_flusso() {
                     .metadata()
                     .get("plenora.field_id")
                     .cloned()
+                    // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
                     .unwrap_or_else(|| panic!("«{}» non porta `plenora.field_id`", campo.name()))
             })
             .collect()

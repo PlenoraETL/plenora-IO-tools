@@ -44,6 +44,7 @@ fn canonical_ring(ring: &[WkbCoordinate]) -> Vec<Coordinate> {
         }
         points.reverse();
     }
+    // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
     candidates.into_iter().min().unwrap_or_default()
 }
 

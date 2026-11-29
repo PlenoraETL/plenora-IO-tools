@@ -36,6 +36,7 @@ fn schema(versione: Option<&str>, geometria: HashMap<String, String>) -> Schema 
     ];
     let md: HashMap<String, String> = versione
         .map(|v| HashMap::from([("plenora.contract.version".to_owned(), v.to_owned())]))
+        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
         .unwrap_or_default();
     Schema::new_with_metadata(campi, md)
 }

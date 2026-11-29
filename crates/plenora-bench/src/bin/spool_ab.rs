@@ -43,6 +43,7 @@ const TIGHT_MEMORY_BYTES: u64 = 8 * 1024 * 1024;
 const SPILL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 fn fixture_dir() -> PathBuf {
+    // Motivo fallback: Parametro del benchmark non fornito: usa la configurazione predefinita della campagna.
     PathBuf::from(std::env::var("PLENORA_BENCH_FIXDIR").unwrap_or_else(|_| "bench-fix".to_owned()))
 }
 
@@ -178,7 +179,9 @@ fn argomento(nome: &str) -> Option<String> {
 fn main() {
     let rows: usize = argomento("--rows")
         .and_then(|valore| valore.parse().ok())
+        // Motivo fallback: Parametro di campagna assente: usa il valore predefinito dello strumento.
         .unwrap_or(200_000);
+    // Motivo fallback: Parametro di campagna assente: usa il valore predefinito dello strumento.
     let variante = argomento("--variant").unwrap_or_else(|| "no-spill".to_owned());
     let memory_bytes = match variante.as_str() {
         "no-spill" => ROOMY_MEMORY_BYTES,

@@ -15,7 +15,7 @@
   "filegdb_performance": "nessuna soglia di velocita bloccante; test semantici correnti nativi mantenuti",
   "esplorazione": "periodica a tempo fuori dal cancello; ogni finding nuovo promosso a seme",
   "confini": "Windows/Linux, ABI Python, GDAL con/senza scrittura e ASan Rust versus GDAL C non strumentato mantenuti; timer cleanup/segnali restano",
-  "qualifica_congiunta": "risultato attribuito solo ai pin in release/system-rc-gate.json e release/system-qualification-audit.json",
+  "qualifica_congiunta": "risultato attribuito solo ai pin in release/system-rc-gate.json",
   "corpus_condiviso": {
     "from_wkb": "fuzz/shared-corpus/cases",
     "shp_wkb": "fuzz/shared-corpus/cases"

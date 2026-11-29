@@ -357,6 +357,7 @@ impl FormatDriver for KmlDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         let mut layers = vec![LayerContract {
@@ -1946,6 +1947,7 @@ fn kml_contract(
         dimensions
             .first()
             .copied()
+            // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
             .unwrap_or(CoordinateDimensions::Unknown)
     } else {
         CoordinateDimensions::Unknown

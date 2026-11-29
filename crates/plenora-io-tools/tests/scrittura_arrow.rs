@@ -40,6 +40,7 @@ struct Esito {
 impl Esito {
     fn documento(&self) -> Value {
         serde_json::from_str(&self.stdout)
+            // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
             .unwrap_or_else(|e| panic!("stdout e' JSON: {e} -- {}", self.stdout))
     }
 
@@ -215,7 +216,9 @@ fn i_vincoli_sul_percorso_sono_dichiarati_e_motivati() {
                 driver["id"]
             );
             vincolati.push((
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 driver["id"].as_str().unwrap_or_default().to_owned(),
+                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
                 vincolo["reason"].as_str().unwrap_or_default().to_owned(),
             ));
         }

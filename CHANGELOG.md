@@ -2,6 +2,33 @@
 
 ## 10.1.0 - non rilasciata
 
+### Processo: semplificazione 9
+
+Regola di famiglia (decisione del titolare, passo 9): niente registri o inventari derivati dal codice e confrontati con il codice. I controlli leggono direttamente i sorgenti; le motivazioni dei fallback stanno accanto al ripiego. Restano i contratti adottati e i pin (compreso scripts/gdal-fork-lock.json), le eccezioni motivate alle dipendenze, i digest delle fixture indipendenti, i rinvii fuzz/ASan con ragione e impronta e i risultati delle campagne. Il tetto resta 67.000 righe: scripts/code_size.py misura il codice a ogni esecuzione, senza registrare la misura corrente.
+
+File rimossi:
+
+- `assurance/registries/quartetto-siti.json`
+- `assurance/registries/passi-del-checkpoint.json`
+- `assurance/registries/test-layout.json`
+- `assurance/registries/fallback-register.json`
+- `assurance/registries/ingressi-arrow-rust.json`
+- `assurance/registries/ingressi-arrow-python.json`
+- `assurance/registries/closure-driver-geoparquet.json`
+- `assurance/registries/wkb-defaults.json`
+- `assurance/registries/sonde-saltate-nella-sdist.json`
+- `assurance/registries/censimento-verso-la-3.0.0.json`
+- `release/system-qualification-audit.json`
+- `docs/contracts/handoff-plenora-error.json`
+- `scripts/fixtures/arrow_1010_review.json`
+- `scripts/fixtures/arrow_semplificazione_4_review.json`
+- `scripts/fixtures/arrow_semplificazione_8_review.json`
+- `scripts/check_quartetto_sito.py`
+- `scripts/test_check_quartetto_sito.py`
+- `scripts/qualification_audit.py`
+- `scripts/arrow_python_api.py`
+- `scripts/test_arrow_python_inventory.py`
+
 ### Semplificazione 6: estrazioni comuni e visita WKB severa
 
 - Selezione tabellare, opzioni, spool, inferenza, osservazioni, assemblaggio,

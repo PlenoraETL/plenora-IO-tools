@@ -34,6 +34,7 @@ pub fn planned_write_loss(
         let layer_index = Some(saturating_u64(indice_layer));
         let fallback =
             crate::property_plan::PropertyPlan::new(&layer.contract.schema, descriptor.id(), None);
+        // Motivo fallback: Senza piano fornito costruisce il piano dallo schema corrente.
         let properties = opts.property_plan(indice_layer).unwrap_or(&fallback);
         properties.validate_schema(descriptor.id(), &layer.contract.schema)?;
         loss.merge(&properties.report(indice_layer as u64, crate::property_plan::Phase::Write)?);

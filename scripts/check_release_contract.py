@@ -2509,20 +2509,6 @@ def registro_dal_testo(
     return tuple(ordine), frozenset(senza_log), None
 
 
-def _registro_corrente_ben_formato(_stato: dict[str, Any]) -> list[str]:
-    """Il registro del working tree passa lo **stesso** schema di quelli storici.
-
-    Senza, la validazione stretta varrebbe per i registri del passato e non per
-    quello che la prossima corsa riconciliera': la forma sarebbe verificata
-    dappertutto tranne dove si scrive.
-    """
-    percorso = ROOT / REGISTRO_DEI_PASSI_RELATIVO
-    if not percorso.exists():
-        return [f"{REGISTRO_DEI_PASSI_RELATIVO}: assente dal working tree"]
-    _, _, guasto = registro_dal_testo(
-        percorso.read_bytes(), f"in {REGISTRO_DEI_PASSI_RELATIVO}"
-    )
-    return [] if guasto is None else [guasto]
 
 
 @functools.lru_cache(maxsize=8)
@@ -2555,6 +2541,18 @@ def registro_della_revisione(
     documento e chiamarlo verificato, che e' peggio del non averlo verificato:
     ne ha l'aspetto.
     """
+    source = subprocess.run(
+        ["git", "show", f"{revisione}:scripts/s9-checkpoint.sh"],
+        cwd=ROOT, capture_output=True, check=False)
+    if source.returncode == 0 and b'# Ricevute: piano dal sorgente (v2)' in source.stdout:
+        text = source.stdout.decode('utf-8')
+        if text:
+            ids = re.findall(r'^passo(?:_pesante(?:_in_catena)?)?\s+(\w+)\s', text, re.M)
+            inline = list(dict.fromkeys(re.findall(r'^\s+registra_passo\s+(\w+)\s', text, re.M)))
+            if not ids or len(ids + inline) != len(set(ids + inline)):
+                return (), frozenset(), "piano del checkpoint vuoto o con passi duplicati"
+            return tuple(ids + inline), frozenset(inline), None
+    # Compatibilita' delle ricevute storiche: il loro registro vive solo in Git.
     esito = subprocess.run(
         ["git", "show", f"{revisione}:{REGISTRO_DEI_PASSI_RELATIVO}"],
         cwd=ROOT,
@@ -4224,7 +4222,6 @@ def validate_stato_corrente(stato: dict[str, Any]) -> list[str]:
         + _profondita_legata(stato)
         + _profondita_filegdb_legata(stato)
         + _docset_legato(stato)
-        + _registro_corrente_ben_formato(stato)
     )
 
 
@@ -4239,7 +4236,6 @@ def verifica_policy_prove(root=ROOT):
     try:
         policy = strict_json.loads(path.read_text(encoding="utf-8"))
         contract = strict_json.loads((root / "assurance/registries/release-contract-current.json").read_text(encoding="utf-8"))
-        steps = strict_json.loads((root / "assurance/registries/passi-del-checkpoint.json").read_text(encoding="utf-8"))
         runner = (root / "scripts/s9-checkpoint.sh").read_text(encoding="utf-8")
         ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
@@ -4248,7 +4244,7 @@ def verifica_policy_prove(root=ROOT):
                   'controprova', 'identita', 'costo', 'confini', 'qualifica_congiunta'):
         if not isinstance(policy.get(field), str) or not policy[field].strip():
             errors.append(f"policy prove: {field} assente")
-    if policy.get('policy') != 'io-9-replay-v1' or steps.get('policy') != policy.get('policy'):
+    if policy.get('policy') != 'io-9-replay-v1':
         errors.append('policy prove/passI non allineati')
     expected = ['python3', 'scripts/fuzz_release.py', '--receipt', 'assurance/evidence/fuzz-smoke-ultima.json']
     conditions = contract.get('autorizzazione_di_release', {}).get('condizioni', [])

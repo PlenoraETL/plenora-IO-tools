@@ -201,6 +201,7 @@ fn intero_positivo(testo: &str) -> bool {
 
 /// `0|-?[1-9][0-9]*` dentro i 32 bit con segno.
 fn srid(testo: &str) -> bool {
+    // Motivo fallback: Prefisso assente: conserva il testo originale per la validazione successiva.
     let assoluto = testo.strip_prefix('-').unwrap_or(testo);
     (testo == "0" || intero_positivo(assoluto)) && testo.parse::<i32>().is_ok()
 }

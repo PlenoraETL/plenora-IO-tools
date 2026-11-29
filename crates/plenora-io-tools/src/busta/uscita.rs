@@ -17,6 +17,7 @@ pub fn costruisci(comando: Option<&str>, esito: Result<Value, Value>) -> Value {
     let (status, contratto, chiave, corpo) = match esito {
         Ok(result) => (
             "ok",
+            // Motivo fallback: Se il comando non e identificabile usa il contratto della busta generica.
             super::contratto(comando.unwrap_or(crate::COMANDO_IGNOTO)),
             "result",
             result,

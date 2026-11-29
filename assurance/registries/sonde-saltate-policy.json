@@ -1,8 +1,6 @@
 {
   "schema_version": 1,
-  "descrizione": "Politica delle esclusioni legittime nello smoke puro senza backend e senza extra. Identita e conteggi sono generati dalla misurazione della suite installata; una ragione nuova richiede una decisione esplicita qui.",
-  "perche_un_elenco_e_non_un_numero": "Ãƒâ€šÃ‚Â«27 saltateÃƒâ€šÃ‚Â» e' un numero, e un numero non dice quali. Se domani una sonda smettesse di girare per un difetto -- un `skipUnless` sbagliato, un import inghiottito -- il conteggio resterebbe plausibile e nessuno guarderebbe. Un elenco nomina ciascuna, e una sonda che salta senza essere qui e' una copertura persa in silenzio.",
-  "il_verso_inverso": "una sonda registrata che **non salta piu'** e' altrettanto rossa: vuol dire che e' diventata indipendente dal repository, e la riga va tolta. Un registro che accettasse voci obsolete descriverebbe un passato.",
+  "descrizione": "Politica delle ragioni ammesse per i salti nella suite installata. Identita e conteggi si osservano nella corsa, senza confronto con fotografie del codice.",
   "dove_girano_invece": "Suite repository e wheel nativa in CI; per test_property_plan il job python-abi3-runtime richiede binding nativo e PyArrow, il job distribuzione python richiede wheel pura installata, PyArrow e CLI distribuita. Il runner fuori checkout vieta qualsiasi salto.",
   "condizioni": [
     {
@@ -50,7 +48,5 @@
       "che_cosa_resta_verificato": "Suite installata su Linux nel job distribuzione; su Windows i backend reali sono provati separatamente.",
       "ragione_del_salto": "il finto e' uno script POSIX"
     }
-  ],
-  "generato_da": "scripts/check_sonde_saltate.py --misurato <elenca-sonde-saltate.json> --write",
-  "conteggi": "Aspettative della discovery, non attestazioni di esecuzione: totale ed eseguite_nella_sdist escludono i salti specifici di piattaforma. Il gate applica anche le condizioni della piattaforma osservata. I nomi eseguiti sono confrontati, non solo il numero."
+  ]
 }

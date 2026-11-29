@@ -90,6 +90,7 @@ impl ReadScope {
     #[must_use]
     pub fn remaining_rows(self) -> usize {
         self.row_limit()
+            // Motivo fallback: Satura alla capacita della piattaforma quando il limite non e rappresentabile.
             .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
     }
 }

@@ -90,6 +90,7 @@ impl<R: Read> Reader<R> {
                         b == b'"'
                             || (!in_quotes && (b == self.delimiter || b == b'\r' || b == b'\n'))
                     })
+                    // Motivo fallback: Senza byte di stato si copia tutto il buffer disponibile.
                     .unwrap_or(buffer.len());
                 if length != 0 {
                     cell.extend_from_slice(&buffer[..length]);

@@ -120,6 +120,7 @@ impl FormatDriver for GeoJsonDriver {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
+            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
             .unwrap_or("layer")
             .to_owned();
         plenora_io_core::with_read_budget(
@@ -275,6 +276,7 @@ fn infer_schema(path: &SourceData, quote: QuoteInferenza) -> Result<SchemaInferi
         let error = accs
             .errore
             .take()
+            // Motivo fallback: Canale laterale vuoto: il rifiuto proviene dal JSON malformato di serde.
             .unwrap_or_else(|| err(&PublicMessage::Curated("GeoJSON non valido")));
         return Err(if accs.in_feature {
             read_row_error(
@@ -927,6 +929,7 @@ fn spawn_parser(
             let error = sink
                 .errore
                 .take()
+                // Motivo fallback: Canale laterale vuoto: il rifiuto proviene dal JSON malformato di serde.
                 .unwrap_or_else(|| err(&PublicMessage::Curated("GeoJSON non valido")));
             return Err(if sink.in_feature {
                 read_row_error(

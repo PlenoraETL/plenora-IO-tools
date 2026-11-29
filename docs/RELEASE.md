@@ -13,13 +13,11 @@ python scripts/qualifica.py --rigenera
 python scripts/qualifica.py --solo-verifica
 ```
 
-La prima modalita rigenera registri, misura, handoff, docset e strutture delle
-buste con i loro produttori. Gli inventari Arrow usano syn/AST e decisioni
-esplicite per le nuove identita; non assegna classificazioni a codice ignoto.
-La seconda non rigenera e fallisce sui derivati stantii e sui cambiamenti
-all'albero durante la corsa. Entrambe raccolgono tutti i rossi, con log per gate,
-tabella gate/esito/durata e verbale in `target/qualifica/<corsa>/verbale.json`.
-Il tetto del codice non viene alzato dal comando.
+Regola di famiglia (decisione del titolare, passo 9): niente registri o inventari derivati dal codice e confrontati con il codice. I controlli leggono direttamente i sorgenti; le motivazioni dei fallback stanno accanto al ripiego. Restano i contratti adottati e i pin (compreso scripts/gdal-fork-lock.json), le eccezioni motivate alle dipendenze, i digest delle fixture indipendenti, i rinvii fuzz/ASan con ragione e impronta e i risultati delle campagne. Il tetto resta 67.000 righe: scripts/code_size.py misura il codice a ogni esecuzione, senza registrare la misura corrente.
+
+`--rigenera` aggiorna solo pin/evidenze esplicitamente previsti e documentazione;
+`--solo-verifica` non modifica l'albero. Entrambe raccolgono i rossi e i rinvii
+in `target/qualifica/<corsa>/verbale.json`.
 
 Exit 1 indica un gate rosso; exit 0 riguarda i gate locali eseguibili.
 `da CI/VM` non e' verde: il verbale conserva comando, ambiente e motivazione.
@@ -214,7 +212,7 @@ Offline consistency and byte comparisons do not authenticate the owner, prove ex
 
 Il puntatore `evidence.bundle` contiene percorso e SHA-256 del bundle indice in `assurance/evidence/`. Ogni artefatto referenziato deve essere presente offline, non vuoto, hashato e usato. Il bundle include lock, manifest, report, comandi, ambienti e indice fixture; il lock lega oggetti Git di componenti/ICD/harness e artefatti eseguiti a piattaforme e superfici. Le osservazioni fixture/output/expected sono file Arrow IPC: metadati confrontati byte per byte e fixture CRS in WKT, WKT2 o PROJJSON, con identificatori alla radice verificati dall oracolo al pin adottato. I payload WKB/EWKB devono esercitare realmente tipi, dimensioni e SRID richiesti. I valori sono confrontati dopo serializzazione Arrow canonica. Le operazioni identitarie si confrontano anche con la sorgente; derivazioni e trasformazioni richiedono attese e rapporti localizzati. I log riproducono il comando osservato; le prove CRS dei tre componenti restano indipendenti e referenziano errori e stato completo della destinazione prima/dopo, senza propagare il conflitto proibito.
 
-Vocabolario, parser WKB/EWKB, CRS e primaria derivano dagli oggetti Git del contratto adottato, disponibili offline in `PLENORA_CONTRACTS` o `.plenora-contracts`; un checkout modificato non cambia il pin. Le varianti mantengono entrambe `geoarrow.wkb`: cambia soltanto `ARROW:extension:metadata`. Le fixture intere non richiedono geometria; uint64 parte da valori non ordinati. I requisiti di campagna sono dichiarati in `fixture_requirements` e `variant_rules`, separati dal vocabolario normativo. Ogni comando positivo porta `semantics` nel log: identificatore pubblico e kind; un `geometry_compute` attesta geometry_selection e produced_geometry_ids. Il validatore verifica operandi PRIM-007, applicabilita CRS GEO-006/015/019/020, precisione GEO-014 e transizione della primaria PRIM-005. requested_primary o replaces_primary_with dichiarano una richiesta o un contratto di sostituzione espliciti; sort e pass-through non attestano una computazione geometrica. Un calcolo fuori dal dominio decidibile dall oracolo non e qualificato e non rende invalido il relativo ingresso. L audit enumerato e `release/system-qualification-audit.json`.
+Vocabolario, parser WKB/EWKB, CRS e primaria derivano dagli oggetti Git del contratto adottato, disponibili offline in `PLENORA_CONTRACTS` o `.plenora-contracts`; un checkout modificato non cambia il pin. Le varianti mantengono entrambe `geoarrow.wkb`: cambia soltanto `ARROW:extension:metadata`. Le fixture intere non richiedono geometria; uint64 parte da valori non ordinati. I requisiti di campagna sono dichiarati in `fixture_requirements` e `variant_rules`, separati dal vocabolario normativo. Ogni comando positivo porta `semantics` nel log: identificatore pubblico e kind; un `geometry_compute` attesta geometry_selection e produced_geometry_ids. Il validatore verifica operandi PRIM-007, applicabilita CRS GEO-006/015/019/020, precisione GEO-014 e transizione della primaria PRIM-005. requested_primary o replaces_primary_with dichiarano una richiesta o un contratto di sostituzione espliciti; sort e pass-through non attestano una computazione geometrica. Un calcolo fuori dal dominio decidibile dall oracolo non e qualificato e non rende invalido il relativo ingresso. La qualifica verifica direttamente il bundle contro i contratti adottati.
 
 Il formato dettagliato e gli esempi sintetici di validazione sono nei moduli `scripts/system_qualification.py` e `scripts/test_system_qualification.py`. Questi test non attestano una corsa congiunta. Il bundle completo dell owner resta necessario: `verified` con evidenza non superata e `differita` con evidenza completa superata sono incoerenti.
 
