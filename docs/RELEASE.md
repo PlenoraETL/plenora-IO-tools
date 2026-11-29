@@ -112,3 +112,13 @@ dopo la terminazione forzata.
 La decisione operativa è il push del tag del titolare. La pubblicazione
 automatica è subordinata esclusivamente ai controlli descritti sopra.
 Per uso e migrazione vedere [INSTALL](INSTALL.md) e [PRODUCT](PRODUCT.md).
+
+## Verifica dei gate dalla 11.1.0
+
+La release usa lo stesso piano piatto di `scripts/qualifica.py --solo-verifica`
+della CI. Inventario e self-test passano dal runner comune; le prove nominate
+N1, deterministiche e di confine condividono una misura per configurazione.
+I controlli esterni, i pin e i rinvii motivati restano obbligatori nei loro
+ambienti. Un rinvio locale non vale come prova verde al tag.
+La scelta di mantenere un controllo segue il criterio in ENGINEERING: valore
+aggiuntivo rispetto alla suite, decisione umana o fatto esterno.

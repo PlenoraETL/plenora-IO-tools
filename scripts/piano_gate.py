@@ -27,7 +27,7 @@ STATIC = [
     ["code_size.py"], ["check_unsafe_forbid.py"],
     ["check_dependency_pins.py"], ["check_toolchain_pins.py"],
     ["check_coverage_exclusions.py"], ["check_prevalidazione_decoder.py"],
-    ["check_sonde_deterministiche.py"], ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
+    ["check_assurance_n1_prove.py", "--confine-deterministiche"], ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
     ["check_assurance_fallbacks.py"], ["check_no_legacy_budget.py"],
     ["check_assurance_n1.py", "--integrita"],
     ["check_errori_redatti.py"], ["check_wkb_limits_defaults.py"],
@@ -46,12 +46,10 @@ STATIC = [
 
 
 EXTRA = [
-    ('rust/Self-test che richiedono binari e GDAL', ['PY', 'scripts/check_prove_fonte_unica.py', '--native-tests'], None, 'Ambiente Linux/CI richiesto'),
     ('guardia/scripts/check_profondita_fuzz.py/shp_reader', ['PY', 'scripts/check_profondita_fuzz.py', 'shp_reader'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/filegdb_reader', ['PY', 'scripts/check_profondita_fuzz.py', 'filegdb_reader'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/wkt_parse', ['PY', 'scripts/check_profondita_fuzz.py', 'wkt_parse'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_profondita_fuzz.py/geojson_reader', ['PY', 'scripts/check_profondita_fuzz.py', 'geojson_reader'], None, 'Clone LF / runtime Linux'),
-    ('guardia/scripts/check_prove_di_confine.py', ['PY', 'scripts/check_prove_di_confine.py'], None, None),
     ('guardia/scripts/check_asan_filegdb.py', ['PY', 'scripts/check_asan_filegdb.py'], None, 'Clone LF / runtime Linux'),
     ('guardia/scripts/check_arrow_external.py', ['PY', 'scripts/check_arrow_external.py', '--static-only'], None, None),
     ('guardia/scripts/check_gdal_fork.py', ['PY', 'scripts/check_gdal_fork.py'], None, None),
@@ -67,7 +65,6 @@ EXTRA = [
     ('profilo-pubblico/Verifica black-box contro il pin', ['PY', 'scripts/check_public_contracts.py', '--contracts', '.plenora-contracts', '--cli', 'target/debug/plenora-io'], None, None),
     ('profilo-pubblico/Conflitti footer e campo, tutte le celle anche dopo un errore', ['PY', 'scripts/check_footer_field_conflicts.py', '--cli', 'target/debug/plenora-io'], None, None),
     ('guardia/scripts/check_superficie_rust.py', ['PY', 'scripts/check_superficie_rust.py'], None, 'Clone LF / runtime Linux'),
-    ('python-sdk/La versione in prova rientra in requires-python', ['PY', 'scripts/check_requires_python.py', '--runtime'], None, None),
     ('python-sdk/Costruisci wheel e sdist', ['PY', 'scripts/costruisci-pacchetto-python.py', '--uscita', 'target/qualifica-pacchetti'], None, None),
     ('python-sdk/I modelli non divergono dal protocollo', ['PY', 'scripts/check_sdk_python.py'], None, None),
     ('misura/shp_reader', ['bash', 'scripts/fuzz-profondita.sh', 'shp_reader'], 'Clone LF e toolchain fuzz Linux', 'Clone LF e toolchain fuzz Linux'),
@@ -149,7 +146,6 @@ def piano(rigenera=False):
     if rigenera:
         for script, args in [
             ('check_gdal_fork.py', ['--aggiorna']),
-            ('check_docset.py', ['--riscrivi-prodotto']),
         ]:
             add('rigenera/' + script, [py, 'scripts/' + script, *args])
         add('rigenera/rinvii-LF', [py, 'scripts/check_profondita_fuzz.py', '--aggiorna-rinvii'],
@@ -161,7 +157,25 @@ def piano(rigenera=False):
     add('buste-cli', [py, 'scripts/check_buste_v2.py'])
     add('grafo-workspace', ['cargo', 'metadata', '--locked', '--format-version', '1'])
     add('grafo-fuzz', ['cargo', 'metadata', '--manifest-path', 'fuzz/Cargo.toml', '--locked', '--format-version', '1'])
-    add('prove-fonte-unica', [py, 'scripts/check_prove_fonte_unica.py', '--run'])
+    add('prove-fonte-unica', [py, 'scripts/gate_inventory.py'])
+    # Piano piatto: qualifica e' l'unico runner, anche per la discovery.
+    try:
+        from .gate_inventory import discover_tests
+    except ImportError:
+        from gate_inventory import discover_tests
+    for native, paths in discover_tests(ROOT).items():
+        for path in paths:
+            name = 'self-test/' + path.relative_to(ROOT).as_posix()
+            add(name, [py, '-m', 'unittest', '.'.join(path.relative_to(ROOT).with_suffix('').parts)],
+                deferred='Ambiente Linux/CI richiesto' if native and sys.platform == 'win32' else None)
+            GRUPPI['statici'].add(name)
+    for path in sorted((ROOT / 'scripts').rglob('test_*.sh')):
+        add('self-test/' + path.name, ['bash', path.relative_to(ROOT).as_posix()],
+            deferred='Ambiente Linux/CI richiesto' if sys.platform == 'win32' else None)
+    for command in STATIC:
+        name = 'statico/' + command[0]
+        add(name, [py, 'scripts/' + command[0], *command[1:]])
+        GRUPPI['statici'].add(name)
     add('fixture-generators', [py, 'scripts/check_fixture_generators.py'])
     add('deny', [py, 'scripts/check_cargo_deny.py', '--esegui'], deferred='Workflow notturno: supply-chain')
     add('audit', [py, 'scripts/audit_ignores.py', '--esegui'], deferred='Workflow notturno: supply-chain')

@@ -73,7 +73,7 @@ from check_wkb_limits_defaults import spoglia  # noqa: E402
 # scritto e provato: `--exact` da solo non basta, perche' un filtro che non
 # trova niente lascia `cargo test` a zero test e a exit 0. Riscriverlo qui
 # vorrebbe dire avere due implementazioni della stessa regola.
-from check_prove_di_confine import esegui as esegui_i_test  # noqa: E402
+from check_assurance_n1_prove import esegui as esegui_i_test  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = ROOT / "crates"
@@ -125,7 +125,7 @@ IMPORTAZIONE = re.compile(r"^\s*(pub\s+)?use\s[^;]*;", re.MULTILINE)
 #
 # L'elenco e' una **mappa chiusa**: un driver che dichiara `true` e non compare
 # qui e' rosso, e una voce che nomina un driver che non dichiara `true` pure. E'
-# la stessa disciplina di `check_prove_di_confine.py`, per la stessa ragione: un
+# la stessa disciplina di `check_assurance_n1_prove.py`, per la stessa ragione: un
 # riferimento testuale non e' una prova, un'esecuzione si'.
 PROVE_DELLA_CAPABILITY: dict[str, tuple[str, ...]] = {
     "driver-csv": ("tests::la_cella_wkt_e_rifiutata_per_componenti_sotto_il_cap_in_byte",),

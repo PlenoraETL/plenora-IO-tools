@@ -2,7 +2,7 @@
 
 Senza PLENORA_DOC_BINARY compila il profilo base; con la variabile verifica
 il binario indicato (e il suo examples/doc_tables) senza cambiarne il profilo,
-come check_docset.py --binary. Il catalogo seleziona i campioni applicabili.
+indipendentemente dai Markdown. Il catalogo seleziona i campioni applicabili.
 """
 import copy
 import os

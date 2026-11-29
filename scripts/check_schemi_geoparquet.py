@@ -46,7 +46,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_prove_di_confine import esegui as esegui_i_test  # noqa: E402
+from check_assurance_n1_prove import esegui as esegui_i_test  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "assurance" / "registries" / "geoparquet-schemi-lock.json"

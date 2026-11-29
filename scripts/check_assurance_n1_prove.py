@@ -236,7 +236,7 @@ def coppie_da_misurare(gruppi: list[dict]) -> list[tuple[str, str, str]]:
 
 
 def esegui_harness(
-    crate: str, configurazione: str, bersaglio: str = BERSAGLIO_PREDEFINITO
+    crate: str, configurazione: str, bersaglio: str = BERSAGLIO_PREDEFINITO, *, nomi=()
 ) -> tuple[dict[str, str], list[str]]:
     """`(test-id -> esito, errori)` da una corsa vera del harness.
 
@@ -258,6 +258,8 @@ def esegui_harness(
     andato storto.
     """
     comando = comando_test(crate, configurazione, bersaglio)
+    if nomi:
+        comando.extend(['--locked', '--', '--exact', *nomi])
     try:
         esecuzione = subprocess.run(
             comando, cwd=ROOT, capture_output=True, text=True, check=False
@@ -300,27 +302,155 @@ def misura(
     return elenchi, errori
 
 
+PROVE_CONFINE: dict[str, tuple[str, ...]] = {
+    "driver-common": (
+        "wkt_progressivo::sonde::il_tetto_sui_componenti_e_esatto",
+        "wkt_progressivo::sonde::l_annidamento_oltre_il_tetto_e_rifiutato",
+        "wkt_progressivo::sonde::la_coda_non_vuota_e_rifiutata_come_sintassi",
+    ),
+    "driver-geojson": (
+        "geometria_progressiva::sonde::il_tetto_sui_componenti_e_esatto",
+        "geometria_progressiva::sonde::una_lista_di_numeri_non_cresce_oltre_una_posizione",
+        "geometria_progressiva::sonde::oltre_una_certa_profondita_rifiuta_serde_e_non_noi",
+        # L'ultima via per entrare nell'albero senza pagare: una lista vuota
+        # non era ne' una posizione ne' un elenco addebitato, e `[[],[],...]`
+        # cresceva finche' il solo cap in byte non lo fermava. La sonda prova
+        # che l'analisi si ferma sulla **prima**.
+        "geometria_progressiva::sonde::una_lista_vuota_ferma_l_analisi_alla_prima",
+    ),
+}
+
+def esegui(crate: str, nomi: tuple[str, ...], cosa: str = "sonda") -> list[str]:
+    if not nomi:
+        return [f"{crate}: nessuna identita da eseguire"]
+    if len(nomi) != len(set(nomi)):
+        return [f"{crate}: identita ripetute"]
+    esiti, errori = esegui_harness(crate, 'default', nomi=nomi)
+    return errori + verifica_nomi(crate, nomi, esiti, cosa)
+
+
+def verifica_nomi(crate, nomi, esiti, cosa="sonda"):
+    return [f"{crate}: {cosa} {nome} non passa o non e stata eseguita ({esiti.get(nome, 'assente')})"
+            for nome in nomi if esiti.get(nome) != 'ok']
+
+
+CAMPI_DETERMINISTICHE = {
+    "ramo",
+    "perche_dipendeva_dallo_scheduling",
+    "seam",
+    "crate",
+    "configurazione",
+    "bersaglio",
+    "test",
+    "che_cosa_provano",
+}
+
+
+def struttura_deterministiche(gruppi: list[dict]) -> list[str]:
+    """Ogni gruppo dice quale ramo, perche' dipendeva, e che cosa prova."""
+    errori: list[str] = []
+    visti: set[str] = set()
+    for voce in gruppi:
+        ramo = voce.get("ramo", "<senza ramo>")
+        mancanti = CAMPI_DETERMINISTICHE - set(voce)
+        if mancanti:
+            errori.append(f"{ramo}: campi mancanti {sorted(mancanti)}")
+            continue
+        if ramo in visti:
+            errori.append(f"{ramo}: voce duplicata")
+        visti.add(ramo)
+
+        if voce["configurazione"] not in CONFIGURAZIONI:
+            errori.append(f"{ramo}: configurazione «{voce['configurazione']}» non ammessa")
+        if voce["bersaglio"] not in BERSAGLI:
+            errori.append(f"{ramo}: bersaglio «{voce['bersaglio']}» non ammesso")
+
+        identita = voce["test"]
+        if not isinstance(identita, list) or not identita:
+            errori.append(
+                f"{ramo}: nessuna sonda. Un ramo dichiarato senza la sonda che "
+                "lo esercita e' un ramo che torna a dipendere dallo scheduling."
+            )
+        elif not all(isinstance(nome, str) and nome for nome in identita):
+            errori.append(f"{ramo}: identificatore che non e' una stringa non vuota")
+        elif len(set(identita)) != len(identita):
+            errori.append(f"{ramo}: identificatori ripetuti")
+
+        for campo in ("perche_dipendeva_dallo_scheduling", "seam", "che_cosa_provano"):
+            if not voce[campo]:
+                errori.append(
+                    f"{ramo}: `{campo}` vuoto. Una sonda senza la ragione per cui "
+                    "esiste e' una sonda che qualcuno togliera'."
+                )
+    return errori
+
+
+def esegui_deterministiche(gruppi: list[dict], elenchi=None) -> list[str]:
+    """Esegue il harness una volta per terna e verifica ogni identita'."""
+    per_terna: dict[tuple[str, str, str], list[dict]] = {}
+    for voce in gruppi:
+        chiave = (
+            voce["crate"],
+            voce["configurazione"],
+            voce.get("bersaglio", BERSAGLIO_PREDEFINITO),
+        )
+        per_terna.setdefault(chiave, []).append(voce)
+
+    errori: list[str] = []
+    for (crate, configurazione, bersaglio), voci in per_terna.items():
+        eseguiti, trovati = (esegui_harness(crate, configurazione, bersaglio) if elenchi is None
+                            else (elenchi.get((crate, configurazione, bersaglio), {}), []))
+        errori.extend(trovati)
+        if not eseguiti:
+            continue
+        for voce in voci:
+            for identita in voce["test"]:
+                risultato = eseguiti.get(identita)
+                if risultato is None:
+                    errori.append(
+                        f"{voce['ramo']}: «{identita}» non compare fra i test "
+                        f"eseguiti di {crate}. Il ramo torna a dipendere dallo "
+                        "scheduling, e la copertura a cambiare fra due corse."
+                    )
+                elif risultato == "ignored":
+                    errori.append(f"{voce['ramo']}: «{identita}» e' marcato `#[ignore]`")
+                elif risultato != "ok":
+                    errori.append(f"{voce['ramo']}: «{identita}» non passa («{risultato}»)")
+    return errori
+
+
+REGISTRO_DETERMINISTICHE = ROOT / 'assurance/registries/sonde-deterministiche.json'
+
+
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    gruppi = strict_json.loads(REGISTRO.read_text(encoding="utf-8"))["gruppi"]
-
-    coppie = coppie_da_misurare(gruppi)
-    elenchi, errori = misura(coppie)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--confine-deterministiche', action='store_true',
+                        help='perimetro PR; N1 eseguito nel checkpoint diagnostico')
+    args = parser.parse_args()
+    # Ogni inventario viene letto una volta; una misura per terna, anche
+    # quando N1, confine e deterministiche nominano lo stesso crate.
+    gruppi = ([] if args.confine_deterministiche else
+              strict_json.loads(REGISTRO.read_text(encoding='utf-8'))['gruppi'])
+    deterministiche = strict_json.loads(REGISTRO_DETERMINISTICHE.read_text(encoding='utf-8'))['gruppi']
+    errori = struttura_deterministiche(deterministiche)
+    if not deterministiche:
+        errori.append('registro sonde deterministiche vuoto')
+    if errori:
+        print('\n'.join(errori), file=sys.stderr)
+        return 1
+    coppie = set(coppie_da_misurare(gruppi))
+    coppie.update((v['crate'], v['configurazione'], v.get('bersaglio', BERSAGLIO_PREDEFINITO)) for v in deterministiche)
+    coppie.update((crate, 'default', 'lib') for crate in PROVE_CONFINE)
+    elenchi, errori = misura(sorted(coppie))
     errori.extend(verifica_prove(gruppi, elenchi))
-
+    errori.extend(esegui_deterministiche(deterministiche, elenchi))
+    for crate, nomi in PROVE_CONFINE.items():
+        errori.extend(verifica_nomi(crate, nomi, elenchi[(crate, 'default', 'lib')], 'confine'))
     for messaggio in errori:
         print(messaggio, file=sys.stderr)
-    if errori:
-        return 1
-
-    quante = len(prove_dichiarate(gruppi))
-    coperte = sum(1 for _, p in prove_dichiarate(gruppi) if p.get("esito") == "coperto")
-    print(
-        f"prove ASSURANCE-N1 eseguite: {quante} su {len(coppie)} configurazioni; "
-        f"{coperte} coprono un ramo, {quante - coperte} provano un'irraggiungibilita'"
-    )
-    return 0
+    print(f'Prove nominate: N1, deterministiche e confine; {len(coppie)} configurazioni distinte')
+    return int(bool(errori))
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == '__main__':
+    raise SystemExit(main())

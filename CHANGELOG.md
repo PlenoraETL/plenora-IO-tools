@@ -1,5 +1,23 @@
 # Changelog
 
+## 11.1.0 - non rilasciata
+
+### Processo
+
+- Lotto gate: controlli ammessi solo per regressioni oltre la suite Rust/SDK,
+  decisioni umane o fatti esterni; nessuna modifica a prodotto e test Rust.
+- Rimosso `check_requires_python.py`: alias senza logica propria; la policy
+  resta in `check_python_version.py`, senza una seconda esecuzione nel piano.
+- Rimosso `check_assurance_fallbacks.sh`: wrapper senza verifiche proprie;
+  i chiamanti usano direttamente `check_assurance_fallbacks.py`.
+- Fuso `check_prove_fonte_unica.py`: inventario in `gate_inventory.py`,
+  esecuzione di tutti i controlli e self-test nel solo runner `qualifica.py`.
+- Fusi `check_prove_di_confine.py` e `check_sonde_deterministiche.py` in
+  `check_assurance_n1_prove.py`: i test Rust provano gia i comportamenti;
+  resta la verifica aggiuntiva di identita, configurazioni e prove ignorate,
+  con un solo caricamento dei registri e una misura per terna.
+  Le controprove Python delle fusioni restano collegate alla discovery.
+
 ## 11.0.0 - non rilasciata
 
 ### Processo

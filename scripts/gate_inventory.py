@@ -5,13 +5,11 @@ I pin storici e gli oracoli indipendenti non vengono rigenerati dall'output IO.
 """
 from __future__ import annotations
 
-import argparse
 import ast
 import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tomllib
 
@@ -29,9 +27,9 @@ except ImportError:
     from piano_gate import STATIC, gruppi_invocati, gate_invocati, piano, selezioni_invocate
 
 
-def python_tests(root: Path, native: bool = False) -> list[Path]:
+def discover_tests(root: Path) -> dict[bool, list[Path]]:
     """Discovery ricorsiva; nessun elenco nominale da aggiornare in CI."""
-    found = []
+    found = {False: [], True: []}
     for path in sorted((root / "scripts").rglob("test_*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -43,9 +41,12 @@ def python_tests(root: Path, native: bool = False) -> list[Path]:
             isinstance(t, ast.Name) and t.id == "NATIVE_PROOF" for t in n.targets)
             and isinstance(n.value, ast.Constant) and n.value.value is True for n in tree.body)
         requires_native = marked or "prove_native" in path.relative_to(root / "scripts").parts
-        if requires_native == native:
-            found.append(path)
+        found[requires_native].append(path)
     return found
+
+
+def python_tests(root: Path, native: bool = False) -> list[Path]:
+    return discover_tests(root)[native]
 
 
 def inventory(root: Path) -> dict:
@@ -61,7 +62,8 @@ def inventory(root: Path) -> dict:
         result["data_sources"].extend(sorted(p.relative_to(root).as_posix()
             for p in (root / folder).rglob("*.json")
             if not {"target", "__pycache__"}.intersection(p.relative_to(root).parts)))
-    for path in sorted(python_tests(root) + python_tests(root, native=True)):
+    discovered = discover_tests(root)
+    for path in sorted(discovered[False] + discovered[True]):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         result["python_tests"][path.relative_to(root).as_posix()] = [
             n.name for n in ast.walk(tree)
@@ -244,8 +246,8 @@ def verify(root: Path, data: dict) -> list[str]:
                 or any(named.get(name) == command for name in gate_invocati(step.get('run', ''))))
 
     native_steps = ci.get("jobs", {}).get("qualifica", {}).get("steps", [])
-    if not any(invokes(s, ['scripts/check_prove_fonte_unica.py', '--native-tests'])
-                for s in native_steps):
+    if not any('completo' == a.gruppo and not a.gate
+               for step in native_steps for a in selezioni_invocate(step.get('run', ''))):
         errors.append("prove native senza discovery indipendente nel job Rust su PR")
     # I runner di sonde non possono tornare a vivere soltanto nei registri.
     for script, job_id in (("check_footer_field_conflicts.py", "qualifica"),
@@ -257,70 +259,20 @@ def verify(root: Path, data: dict) -> list[str]:
     return errors
 
 
-def run_all(commands: list[list[str]], directory: Path, root: Path = ROOT) -> list[dict]:
-    """Conserva ogni log; errore di avvio/timeout non tronca la raccolta."""
-    directory.mkdir(parents=True, exist_ok=True)
-    results = []
-    for index, command in enumerate(commands):
-        log = directory / f"{index:03d}.log"
-        with log.open("w", encoding="utf-8") as output:
-            try:
-                code = subprocess.run(command, cwd=root, stdout=output,
-                                      stderr=subprocess.STDOUT, timeout=600).returncode
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                output.write(str(exc))
-                code = 125
-        record = {"command": command, "exit": code, "log": str(log)}
-        if command[1:3] == ["-m", "unittest"]:
-            counts = re.findall(r"^Ran (\d+) tests? in ", log.read_text(encoding='utf-8', errors='replace'), re.M)
-            record['unittest_cases'] = int(counts[-1]) if counts else 0
-            if code in (0, 5) and not record['unittest_cases']:
-                code = record['exit'] = 126
-                with log.open('a', encoding='utf-8') as output:
-                    output.write('\nDiscovery vuota: zero test non e un verde.\n')
-        results.append(record)
-        print(f"{'OK' if code == 0 else 'FAIL'} {' '.join(command)}", flush=True)
-        if code:
-            print(log.read_text(encoding='utf-8', errors='replace'), flush=True)
-        (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-    return results
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", action="store_true", help="esegue tutti i self-test e i gate statici")
-    parser.add_argument("--native-tests", action="store_true", help="sonde con build o eseguibili Unix nel job Rust")
-    args = parser.parse_args()
-    if args.native_tests:
-        commands = [[sys.executable, "-m", "unittest", ".".join(p.relative_to(ROOT).with_suffix("").parts)]
-                    for p in python_tests(ROOT, native=True)]
-        commands += [["bash", p.relative_to(ROOT).as_posix()]
-                     for p in sorted((ROOT / 'scripts').rglob('test_*.sh'))]
-        results = run_all(commands, ROOT / "target/prove-native")
-        return int(not results or any(r['exit'] for r in results))
     directory = ROOT / "target/prove-fonte-unica"
     directory.mkdir(parents=True, exist_ok=True)
     try:
         data = inventory(ROOT)
         errors = verify(ROOT, data)
     except Exception as exc:
-        # Un inventario malformato e' un rosso, ma i self-test e gli altri
-        # verificatori sono indipendenti e devono ancora essere eseguiti.
         data = {"inventory_error": f"{type(exc).__name__}: {exc}"}
         errors = [data['inventory_error']]
     (directory / "inventory.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     for error in errors:
         print(error, file=sys.stderr)
-    results = []
-    if args.run:
-        # Un processo per modulo evita che patch/globali di una sonda
-        # contaminino la successiva; ogni modulo viene scoperto dai file.
-        commands = [[sys.executable, "-m", "unittest", ".".join(p.relative_to(ROOT).with_suffix("").parts)]
-                    for p in python_tests(ROOT)]
-        commands += [[sys.executable, "scripts/" + cmd[0], *cmd[1:]] for cmd in STATIC]
-        results = run_all(commands, directory)
-    return int(bool(errors) or any(r["exit"] for r in results))
+    return int(bool(errors))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

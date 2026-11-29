@@ -12,6 +12,9 @@ hanno qui una sonda ciascuno.
 from __future__ import annotations
 
 import unittest
+import contextlib
+import io
+import json
 from unittest import mock
 
 from scripts import check_assurance_n1_prove as gate
@@ -109,7 +112,7 @@ class SondeRunnerCondiviso(unittest.TestCase):
 
 class SondeConfine(unittest.TestCase):
     def test_il_gate_di_confine_condivide_i_rifiuti_del_harness(self):
-        from scripts import check_prove_di_confine as confine
+        from scripts import check_assurance_n1_prove as confine
         cases = [
             ((), "", 0, True),
             (("m::t",), "", 0, True),
@@ -263,6 +266,30 @@ class SondeVerifica(unittest.TestCase):
         parziale["residui"] = [{"righe": "1-2", "perche": "una ragione"}]
         self.assertEqual(len(gate.prove_dichiarate([parziale])), 1)
 
+
+
+class SondeFusione(unittest.TestCase):
+    def test_registri_letti_una_volta_e_terna_condivisa_senza_perdere_un_rosso(self):
+        deterministic = dict(ramo='r', perche_dipendeva_dallo_scheduling='corsa',
+                             seam='sincronizzazione', crate='driver-x', configurazione='default',
+                             bersaglio='lib', test=['tests::confine'], che_cosa_provano='quota')
+        sources = {gate.REGISTRO: json.dumps({'gruppi': [gruppo()]}),
+                   gate.REGISTRO_DETERMINISTICHE: json.dumps({'gruppi': [deterministic]})}
+        for status in ('ok', 'ignored'):
+            reads = []
+            def read(path, **kwargs):
+                reads.append(path)
+                return sources[path]
+            outcomes = {('driver-x', 'default', 'lib'):
+                        {'tests::n1_un_ramo_negativo': 'ok', 'tests::confine': status}}
+            with self.subTest(status=status), mock.patch.object(gate.pathlib.Path, 'read_text', read), \
+                    mock.patch.object(gate, 'PROVE_CONFINE', {'driver-x': ('tests::confine',)}), \
+                    mock.patch.object(gate, 'misura', return_value=(outcomes, [])) as measure, \
+                    mock.patch.object(gate.sys, 'argv', ['prove']), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(gate.main(), int(status != 'ok'))
+            self.assertEqual(reads, [gate.REGISTRO, gate.REGISTRO_DETERMINISTICHE])
+            measure.assert_called_once_with([('driver-x', 'default', 'lib')])
 
 if __name__ == "__main__":
     unittest.main()

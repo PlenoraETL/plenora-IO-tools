@@ -389,7 +389,7 @@ class CiLocaleTests(unittest.TestCase):
             self.assertIn(field, receipt)
 
     def test_discovery_registers_script_and_tests(self):
-        from scripts import check_prove_fonte_unica as proofs
+        from scripts import gate_inventory as proofs
         self.assertIn(ci.ROOT / "scripts/test_ci_locale.py", proofs.python_tests(ci.ROOT))
         data = proofs.inventory(ci.ROOT)
         self.assertIn("scripts/ci_locale.py", data["scripts"])

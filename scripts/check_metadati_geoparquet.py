@@ -63,7 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Eseguire test nominati e pretendere che ognuno passi una volta sola e' gia'
 # scritto e provato altrove: riscriverlo qui vorrebbe dire avere due
 # implementazioni della stessa regola.
-from check_prove_di_confine import esegui as esegui_i_test  # noqa: E402
+from check_assurance_n1_prove import esegui as esegui_i_test  # noqa: E402
 
 # Gli schemi fissati, e la loro verifica, vivono nel gate che li custodisce:
 # importarli evita di avere due letture dello stesso lock.

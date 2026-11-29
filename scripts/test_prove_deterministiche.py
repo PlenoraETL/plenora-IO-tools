@@ -22,7 +22,7 @@ import unittest
 from unittest import mock
 
 from scripts import check_assurance_n1_prove as n1
-from scripts import check_sonde_deterministiche as gate
+from scripts import check_assurance_n1_prove as gate
 
 
 def gruppo(**extra):
@@ -47,11 +47,11 @@ def uscita(*righe: str) -> str:
 class SondeStruttura(unittest.TestCase):
     def test_un_gruppo_completo_passa(self) -> None:
         """La controprova positiva: senza, «sempre rosso» sarebbe una difesa."""
-        self.assertEqual(gate.struttura([gruppo()]), [])
+        self.assertEqual(gate.struttura_deterministiche([gruppo()]), [])
 
     def test_un_ramo_senza_sonda_e_rosso(self) -> None:
         """Il caso per cui il registro esiste: il ramo torna alla fortuna."""
-        errori = gate.struttura([gruppo(test=[])])
+        errori = gate.struttura_deterministiche([gruppo(test=[])])
         self.assertTrue(any("nessuna sonda" in e for e in errori), errori)
 
     def test_una_ragione_vuota_e_rossa(self) -> None:
@@ -59,27 +59,27 @@ class SondeStruttura(unittest.TestCase):
         togliera'."""
         for campo in ("perche_dipendeva_dallo_scheduling", "seam", "che_cosa_provano"):
             with self.subTest(campo=campo):
-                errori = gate.struttura([gruppo(**{campo: ""})])
+                errori = gate.struttura_deterministiche([gruppo(**{campo: ""})])
                 self.assertTrue(any(campo in e for e in errori), errori)
 
     def test_campi_mancanti_sono_rossi(self) -> None:
         parziale = gruppo()
         del parziale["seam"]
-        errori = gate.struttura([parziale])
+        errori = gate.struttura_deterministiche([parziale])
         self.assertTrue(any("campi mancanti" in e for e in errori), errori)
 
     def test_un_ramo_duplicato_e_rosso(self) -> None:
-        errori = gate.struttura([gruppo(), gruppo()])
+        errori = gate.struttura_deterministiche([gruppo(), gruppo()])
         self.assertTrue(any("duplicata" in e for e in errori), errori)
 
     def test_una_configurazione_o_un_bersaglio_inventati_sono_rossi(self) -> None:
         for chiave, valore in (("configurazione", "quasi-tutte"), ("bersaglio", "esempi")):
             with self.subTest(chiave=chiave):
-                errori = gate.struttura([gruppo(**{chiave: valore})])
+                errori = gate.struttura_deterministiche([gruppo(**{chiave: valore})])
                 self.assertTrue(any(chiave in e for e in errori), errori)
 
     def test_identificatori_ripetuti_sono_rossi(self) -> None:
-        errori = gate.struttura([gruppo(test=["m::t", "m::t"])])
+        errori = gate.struttura_deterministiche([gruppo(test=["m::t", "m::t"])])
         self.assertTrue(any("ripetuti" in e for e in errori), errori)
 
 
@@ -93,7 +93,7 @@ class SondeEsecuzione(unittest.TestCase):
         """
         finto = mock.Mock(returncode=uscita_del_processo, stdout=testo, stderr="")
         with mock.patch.object(n1.subprocess, "run", return_value=finto) as corsa:
-            return gate.esegui(list(gruppi) or [gruppo()]), corsa
+            return gate.esegui_deterministiche(list(gruppi) or [gruppo()]), corsa
 
     def test_una_sonda_eseguita_e_passata_va_bene(self) -> None:
         errori, _ = self.esegui_con(uscita("modulo::tests::una_sonda ... ok"))
@@ -144,10 +144,10 @@ class SondeEsecuzione(unittest.TestCase):
 
 class SondeRegistroReale(unittest.TestCase):
     def registro(self) -> list[dict]:
-        return strict_json.loads(gate.REGISTRO.read_text(encoding="utf-8"))["gruppi"]
+        return strict_json.loads(gate.REGISTRO_DETERMINISTICHE.read_text(encoding="utf-8"))["gruppi"]
 
     def test_il_registro_reale_e_ben_formato(self) -> None:
-        self.assertEqual(gate.struttura(self.registro()), [])
+        self.assertEqual(gate.struttura_deterministiche(self.registro()), [])
 
     def test_ogni_ramo_dichiara_almeno_una_sonda(self) -> None:
         senza = [v["ramo"] for v in self.registro() if not v["test"]]

@@ -12,7 +12,8 @@ import unittest
 from unittest import mock
 from contextlib import redirect_stdout
 
-from scripts import check_prove_fonte_unica as gate
+from scripts import gate_inventory as gate
+from scripts import qualifica as runner
 from scripts import check_footer_field_conflicts as footer
 from scripts import check_wkb_limits_defaults as wkb
 from scripts import check_fixture_generators as fixtures
@@ -99,7 +100,7 @@ class CollectionTests(unittest.TestCase):
 
     def test_launch_error_and_failure_do_not_hide_later_command(self):
         with tempfile.TemporaryDirectory() as directory:
-            results = gate.run_all([
+            results = runner.run_all([
                 [str(Path(directory) / 'missing-program')],
                 [sys.executable, '-c', 'raise SystemExit(7)'],
                 [sys.executable, '-c', 'print("last proof")'],
@@ -111,14 +112,14 @@ class CollectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=gate.ROOT / 'target') as directory:
             root = Path(directory)
             (root / 'test_empty.py').write_text('value = 1\n')
-            results = gate.run_all([[sys.executable, '-m', 'unittest', 'test_empty']], root, root)
+            results = runner.run_all([[sys.executable, '-m', 'unittest', 'test_empty']], root, root)
             self.assertEqual(results[0]['exit'], 126)
 
     def test_failed_command_diagnostic_is_visible_in_ci_log(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
             with redirect_stdout(output):
-                results = gate.run_all([
+                results = runner.run_all([
                     [sys.executable, '-c', 'print("failure detail"); raise SystemExit(7)'],
                     [sys.executable, '-c', 'print("success detail")'],
                 ], Path(directory))

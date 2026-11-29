@@ -117,7 +117,7 @@
     "cli_oracolo": "GeoParquet -> GeoParquet via CLI, output letto con PyArrow: byte, null, primaria, CRS, tipi e encoding uguali"
   },
   "gate": {
-    "stato": "Cronaca del primo giro del 12/11/2026; non attesta la candidate corrente. Inventari e riferimenti correnti sono verificati da scripts/check_prove_fonte_unica.py.",
+    "stato": "Cronaca del primo giro del 12/11/2026; non attesta la candidate corrente. Inventari e riferimenti correnti sono verificati da scripts/gate_inventory.py.",
     "comandi": [
       "cargo fmt --all",
       "cargo clippy --workspace --all-targets -- -D warnings",

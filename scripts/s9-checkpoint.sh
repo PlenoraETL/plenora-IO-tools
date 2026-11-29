@@ -572,7 +572,6 @@ passo check_wkb_limits python3 scripts/check_wkb_limits_defaults.py
 # la capability che quel commit pubblica.
 passo sonde_capability_ostile python3 -m unittest scripts.test_check_capability_input_ostile
 passo check_capability_ostile python3 scripts/check_capability_input_ostile.py
-passo prove_di_confine python3 scripts/check_prove_di_confine.py
 passo sonde_semi_s12 python3 -m unittest scripts.test_genera_semi_s12
 passo semi_s12 python3 scripts/genera_semi_s12.py --verifica
 # I gate del lotto S10: la validazione dei metadati GeoParquet, e il perimetro
@@ -660,7 +659,7 @@ passo canale_privato python3 scripts/check_canale_privato.py
 # `requires-python` copre esattamente le versioni che la CI prova, nei due
 # versi. Una riga piu' larga della matrice promette un Python su cui nessuno ha
 # guardato; una piu' stretta rifiuta installazioni che funzionano.
-passo check_requires_python python3 scripts/check_requires_python.py
+passo check_requires_python python3 scripts/check_python_version.py
 # Il confine del v1 non c'e' piu' da presidiare.
 #
 # `check_confine_v1.py` verificava che l'adattatore del protocollo congelato
@@ -720,7 +719,7 @@ passo check_shapefile_fork python3 scripts/check_shapefile_fork.py
 passo check_no_legacy_budget python3 scripts/check_no_legacy_budget.py
 passo check_permit_boundary python3 scripts/check_permit_boundary.py
 passo sonde_fallback python3 -m unittest scripts.test_check_assurance_fallbacks
-passo assurance_fallbacks bash scripts/check_assurance_fallbacks.sh
+passo assurance_fallbacks python3 scripts/check_assurance_fallbacks.py
 
 # ASSURANCE-N1 non era cablato qui: lo eseguivo nelle batterie composte a mano,
 # e da quando il livello 1 deriva da questo script ha smesso di girare del

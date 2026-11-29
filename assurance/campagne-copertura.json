@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "descrizione": "Dimostrazione di riproducibilita' della misura di copertura sulla revisione 97e2112, che chiude il blocco `copertura.variazione-fra-corse`.",
-  "che_cosa_e_questo_file": "il **verbale di una dimostrazione**, non una fonte che un gate riderivi. Cio' che tiene vero l'invariante e' la prova eseguita del suo gate — `check_sonde_deterministiche.py` — non questo documento. Qui restano le condizioni della dimostrazione e i digest dei suoi artefatti, perche' una dimostrazione che nessuno puo' rifare e' un'affermazione.",
+  "che_cosa_e_questo_file": "il **verbale di una dimostrazione**, non una fonte che un gate riderivi. Cio' che tiene vero l'invariante e' la prova eseguita del suo gate — `check_assurance_n1_prove.py --confine-deterministiche` — non questo documento. Qui restano le condizioni della dimostrazione e i digest dei suoi artefatti, perche' una dimostrazione che nessuno puo' rifare e' un'affermazione.",
   "revisione": "97e2112c8e9c3124e648201d1af212e73d7c1f3a",
   "albero_all_avvio": "pulito, 0 file non committati",
   "container": "plenora-io-dev, la stessa immagine del checkpoint",

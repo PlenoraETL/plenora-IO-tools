@@ -51,7 +51,7 @@ jobs:
         repository: PlenoraETL/plenora-contracts
         ref: ${{ steps.contracts-pin.outputs.revision }}
         path: .plenora-contracts
-    - name: Qualifica completa, raccolta di tutti gli esiti
+    - name: Qualifica completa, runner unico per suite e controlli
       run: python scripts/qualifica.py --solo-verifica
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: ${{ !cancelled() }}
@@ -60,7 +60,6 @@ jobs:
         path: |-
           target/qualifica/
           target/prove-fonte-unica/
-          target/prove-native/
           target/ci-receipts/
           target/c3-footer-conflicts/
           target/qualifica-pacchetti/

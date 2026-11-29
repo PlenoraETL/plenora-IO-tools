@@ -6,6 +6,12 @@ I rinvii fuzz/ASan documentano limiti delle misure e non autorizzano release.
 
 Regola di famiglia (decisione del titolare, passo 9): niente registri o inventari derivati dal codice e confrontati con il codice. I controlli leggono direttamente i sorgenti; le motivazioni dei fallback stanno accanto al ripiego. Restano i contratti adottati e i pin (compreso scripts/gdal-fork-lock.json), le eccezioni motivate alle dipendenze, i digest delle fixture indipendenti, i rinvii fuzz/ASan con ragione e impronta e i risultati delle campagne. Il tetto resta 67.000 righe: scripts/code_size.py misura il codice a ogni esecuzione, senza registrare la misura corrente.
 
+Dalla 11.1.0 i controlli di processo restano solo se aggiungono una verifica
+alla suite Rust/SDK, custodiscono una decisione umana oppure verificano un
+fatto esterno. Il runner di qualifica e' unico; inventari e prove nominate
+non richiedono orchestratori duplicati. La superficie del prodotto e il
+tetto di codice restano quelli dichiarati qui.
+
 <!-- generato da codice/versione: inizio -->
 
 Versione del prodotto: **11.0.0**.

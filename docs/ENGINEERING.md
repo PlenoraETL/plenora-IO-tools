@@ -412,7 +412,7 @@ le chiamate riusabili locali e le action composite. Conserva filtri PR,
 condizioni, ambiente, shell, directory, servizi e dichiarazioni delle
 toolchain. I filtri dei percorsi sono conservati ma non riducono la verifica
 locale: senza il contesto della PR si considera l'intero piano.
-Il gruppo statico di `qualifica.py` invoca `check_prove_fonte_unica.py --run`; la discovery di quell'orchestratore comprende `scripts/test_ci_locale.py`.
+Il gruppo statico di `qualifica.py` comprende inventario, controlli e discovery di `scripts/test_ci_locale.py`; ogni comando passa dallo stesso runner.
 
 `--job windows` (ripetibile, oppure identificatore completo dal piano) limita
 l'esecuzione, conservando gli altri passi nella ricevuta come NON ESEGUITI.
@@ -971,7 +971,7 @@ I file strutturati conservati esprimono politiche, pin o evidenze:
 | `assurance/registries/dependency-exceptions.json` | advisory accettati, con condizione di chiusura | `audit_ignores.py`, CI |
 | `assurance/registries/vendor-{dxf,gdal}-fork.json` | provenienza dei fork | `check_{dxf,gdal}_fork.py` |
 | `assurance/registries/assurance-n1-copertura-negativa.json` | rami negativi | `check_assurance_n1*.py` |
-| `assurance/registries/sonde-deterministiche.json` | i rami che dipendevano dallo scheduling, e la sonda che li esercita | `check_sonde_deterministiche.py` |
+| `assurance/registries/sonde-deterministiche.json` | i rami che dipendevano dallo scheduling, e la sonda che li esercita | `check_assurance_n1_prove.py` |
 | `assurance/campagne-copertura.json` | il verbale della dimostrazione di riproducibilità della copertura | nessuno: è un fatto passato, non una fonte |
 | `assurance/registries/distribuzione-matrice.json` | piattaforme, profili, layout e contratto del runtime GDAL | nessuno ancora: il gate nasce con il primo artefatto |
 | `release/cli-protocol-v2.json` | le sei buste della CLI | `check_protocollo_v2.py`, CI |
@@ -1375,7 +1375,7 @@ python -m unittest scripts.test_ci_locale
 I test verificano dipendenza assente, rete, precondizioni, errori di avvio,
 timeout e controprova di un processo realmente rosso anche offline.
 Il confronto indipendente piano/workflow e le sue mutazioni restano nei test
-scoperti dal gate CI `check_prove_fonte_unica.py --run`.
+scoperti dal piano comune di `qualifica.py --solo-verifica`.
 
 ### Checkout aggiuntivi
 
@@ -1414,3 +1414,28 @@ installati su Linux/Windows vivono nel tag `release.yml` e bloccano la
 pubblicazione. Distribuzione e qualifica di release conservano gli ingressi
 manuali autonomi, descritti in RELEASE.md. I retry apt sono tre e l'ultimo
 errore termina il job. La CI non trasforma i rinvii locali in evidenze verdi.
+
+## Criterio dei controlli (11.1.0)
+
+Un controllo in `scripts/` resta se prende una regressione che `cargo test
+--workspace` e i test SDK non prendono, custodisce una decisione umana (pin,
+rinvio motivato, eccezione o tetto), oppure verifica un fatto esterno
+(contratti al pin, licenze, supply-chain). I supporti e le loro controprove
+restano in quanto necessari a queste verifiche o alla costruzione degli artefatti.
+
+`piano_gate.py` espande un piano piatto: suite, self-test e controlli hanno
+ciascuno un esito nel verbale di `qualifica.py`, unico runner per log, timeout,
+errori di avvio e discovery vuota. `gate_inventory.py` carica e verifica
+l'inventario una sola volta; non esegue altri controlli. Non esiste un secondo
+runner nascosto nel gruppo statico.
+
+`check_assurance_n1_prove.py` riunisce N1, sonde deterministiche e confini:
+legge una volta ciascun registro e misura una sola volta ogni terna
+crate/configurazione/bersaglio. Conserva il rifiuto di prove assenti, ignorate,
+duplicate e di harness falliti. Il piano PR seleziona `--confine-deterministiche`;
+N1 conserva il perimetro del checkpoint diagnostico, senza aggiungere una
+seconda esecuzione della suite tools alla PR. La suite prova il comportamento; qui resta
+la verifica che le prove dichiarate siano effettivamente presenti ed eseguite.
+I wrapper `check_requires_python.py` e `check_assurance_fallbacks.sh` sono
+ritirati: si invocano direttamente `check_python_version.py` e
+`check_assurance_fallbacks.py`.

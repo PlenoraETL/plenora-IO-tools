@@ -7,6 +7,7 @@ import hashlib
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -32,6 +33,35 @@ try:
     from .piano_gate import piano, GRUPPI
 except ImportError:
     from piano_gate import piano, GRUPPI
+
+
+def run_all(commands: list[list[str]], directory: Path, root: Path = ROOT, *, timeout=600, env=None) -> list[dict]:
+    """Conserva ogni log; errore di avvio/timeout non tronca la raccolta."""
+    directory.mkdir(parents=True, exist_ok=True)
+    results = []
+    for index, command in enumerate(commands):
+        log = directory / f"{index:03d}.log"
+        with log.open("w", encoding="utf-8") as output:
+            try:
+                code = subprocess.run(command, cwd=root, stdout=output,
+                                      stderr=subprocess.STDOUT, timeout=timeout, env=env).returncode
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                output.write(str(exc))
+                code = 125
+        record = {"command": command, "exit": code, "log": str(log)}
+        if command[1:3] == ["-m", "unittest"]:
+            counts = re.findall(r"^Ran (\d+) tests? in ", log.read_text(encoding='utf-8', errors='replace'), re.M)
+            record['unittest_cases'] = int(counts[-1]) if counts else 0
+            if code in (0, 5) and not record['unittest_cases']:
+                code = record['exit'] = 126
+                with log.open('a', encoding='utf-8') as output:
+                    output.write('\nDiscovery vuota: zero test non e un verde.\n')
+        results.append(record)
+        print(f"{'OK' if code == 0 else 'FAIL'} {' '.join(command)}", flush=True)
+        if code:
+            print(log.read_text(encoding='utf-8', errors='replace'), flush=True)
+        (directory / "results.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    return results
 
 
 def main(argv=None):
@@ -75,26 +105,20 @@ def main(argv=None):
         report['gate'].append(record)
         save()
         if not gate.get('motivo'):
-            log = directory / f'{index:03d}.log'
             start = time.monotonic()
             print('Eseguo ' + gate['gate'], flush=True)
-            with log.open('w', encoding='utf-8') as output:
-                try:
-                    command = gate['argv']
-                    if os.environ.get('GITHUB_ACTIONS') == 'true' and gate['gate'] in ('fmt', 'clippy', 'workspace'):
-                        name = 'test_default' if gate['gate'] == 'workspace' else gate['gate']
-                        command = [sys.executable, 'scripts/ci_receipt.py', '--record',
-                                   'target/ci-receipts/' + name + '.json', '--name', name, '--', *command]
-                    code = subprocess.run(command, cwd=ROOT, env={**environment, **gate['ambiente']},
-                                          stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout).returncode
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    output.write(str(exc))
-                    code = 125
+            command = gate['argv']
+            if os.environ.get('GITHUB_ACTIONS') == 'true' and gate['gate'] in ('fmt', 'clippy', 'workspace'):
+                name = 'test_default' if gate['gate'] == 'workspace' else gate['gate']
+                command = [sys.executable, 'scripts/ci_receipt.py', '--record',
+                           'target/ci-receipts/' + name + '.json', '--name', name, '--', *command]
+            result = run_all([command], directory / f'{index:03d}', ROOT,
+                             timeout=args.timeout, env={**environment, **gate['ambiente']})[0]
+            code = result['exit']
             record.update(esito='verde' if code == 0 else 'rosso', exit_code=code,
-                          durata=round(time.monotonic() - start, 3), log=str(log.relative_to(ROOT)))
+                          durata=round(time.monotonic() - start, 3),
+                          log=str(Path(result['log']).relative_to(ROOT)))
         save()
-        if record['esito'] == 'rosso':
-            print(log.read_text(encoding='utf-8', errors='replace'), flush=True)
         print(f"{record['gate']} | {record['esito']} | {record['durata']:.3f}s", flush=True)
     failed = any(g['esito'] == 'rosso' for g in report['gate'])
     report['impronta_finale'] = impronta()
