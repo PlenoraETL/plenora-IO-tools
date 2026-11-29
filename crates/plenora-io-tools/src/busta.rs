@@ -160,15 +160,15 @@ pub const PROTOCOLLO: u64 = 2;
 /// `plenora-error-v1`; soltanto `--version`, fuori catalogo, usa la versione del protocollo.
 #[must_use]
 pub fn contratto(nome: &str) -> String {
+    if let Some(op) = crate::runtime::OPERAZIONI
+        .iter()
+        .find(|op| op.operazione.strip_prefix("io.") == Some(nome))
+    {
+        return op.contratto_uscita.to_owned();
+    }
     match nome {
         "recognize" => "plenora-io-recognize-v1".to_owned(),
         "archive-list" => "plenora-io-archive-list-v1".to_owned(),
-        "catalog" => "plenora-io-catalog-v2".to_owned(),
-        "inspect" => "plenora-io-inspect-v1".to_owned(),
-        "layers" => "plenora-io-layers-v1".to_owned(),
-        "read" => "plenora-io-read-result-v2".to_owned(),
-        "write" => "plenora-io-write-result-v2".to_owned(),
-        "convert" => "plenora-io-convert-v1".to_owned(),
         // Condiviso, non nostro: lo emettono anche gli altri componenti.
         "capabilities" => "plenora-capabilities-v2".to_owned(),
         // La sola busta il cui nome resta nostro, e il solo `v2` che sia

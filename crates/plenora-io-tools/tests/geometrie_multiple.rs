@@ -160,6 +160,7 @@ fn assert_driver_routes(name: &str, source: &str) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // Un solo audit di tutti i passaggi fra le superfici.
 fn enumeration_guards_driver_and_surface_routes() {
     use plenora_io_core::geometry_cardinality::DRIVERS;
     let adoption: serde_json::Value =
@@ -202,7 +203,9 @@ fn enumeration_guards_driver_and_surface_routes() {
     }
     let cli = std::fs::read_to_string(root.join("crates/plenora-io-tools/src/lib.rs")).unwrap();
     for operation in ["cmd_read", "cmd_convert"] {
-        assert!(calls(&cli, operation, "open_selected"), "{operation}");
+        let execution = operation.replace("cmd_", "esegui_");
+        assert!(calls(&cli, operation, &execution), "{operation}");
+        assert!(calls(&cli, &execution, "open_selected"), "{execution}");
     }
     for (path, function, callee) in [
         (
@@ -225,21 +228,30 @@ fn enumeration_guards_driver_and_surface_routes() {
             "project_layer_contract",
             "primary::validate_contract",
         ),
-        ("plenora-io-tools/src/operazioni.rs", "read", "cmd_read"),
-        ("plenora-io-tools/src/operazioni.rs", "write", "cmd_write"),
+        ("plenora-io-tools/src/operazioni.rs", "read", "esegui_read"),
+        (
+            "plenora-io-tools/src/operazioni.rs",
+            "write",
+            "esegui_write",
+        ),
         (
             "plenora-io-tools/src/operazioni.rs",
             "convert",
-            "cmd_convert",
+            "esegui_convert",
         ),
         (
             "plenora-io-tools/src/lib.rs",
-            "cmd_write_inner",
-            "piano_di_scrittura",
+            "esegui_write",
+            "pubblica_selezione",
         ),
         (
             "plenora-io-tools/src/lib.rs",
-            "cmd_convert",
+            "esegui_convert",
+            "pubblica_selezione",
+        ),
+        (
+            "plenora-io-tools/src/lib.rs",
+            "pubblica_selezione",
             "piano_di_scrittura",
         ),
         (

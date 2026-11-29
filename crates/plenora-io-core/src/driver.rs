@@ -656,15 +656,6 @@ pub fn prepare_layer(
     request: &ReadRequest,
     projection_first: bool,
 ) -> Result<usize> {
-    // La sonda AST legacy segue MissingLayer in questa facciata.
-    #[cfg(test)]
-    {
-        dataset
-            .layers()
-            .iter()
-            .position(|layer| layer.id == request.layer)
-            .ok_or_else(|| plenora_io_model::error_table::Situation::MissingLayer.error())?;
-    }
     reader_adapters::prepare_layer_index(dataset, Some(descriptor), request, projection_first)
 }
 

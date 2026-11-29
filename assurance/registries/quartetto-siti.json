@@ -664,11 +664,10 @@
     ]
   },
   "crates/plenora-io-tools/src/lib.rs": {
-    "cmd_convert": [
-      "ResourceLimit/Validate/LimitExceeded/Never",
+    "esegui_convert": [
       "ResourceLimit/Validate/LimitExceeded/Never"
     ],
-    "cmd_write_inner": [
+    "pubblica_selezione": [
       "ResourceLimit/Validate/LimitExceeded/Never"
     ],
     "trasferisci_layer": [

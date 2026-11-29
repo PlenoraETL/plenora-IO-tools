@@ -2408,6 +2408,14 @@
       "classificazione": "non riceve dati esterni",
       "motivazione": "Definizione/invocazione riesaminata: genera solo getter e setter numerici (u64/usize) di PipelineLimits, senza dati Arrow. Hash dei token vincolato; una modifica richiede nuova revisione."
     },
+    "plenora-io-model/src/diagnostics.rs::plenora_io_model::diagnostics::ffa52c82748f8ab9a565f24f220ec7c532c1aaff6b5b78e912fe273811e0713b": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Passo 8, A5: definizione e invocazione locale di row_diagnostics! riesaminate insieme. I campi sono metadati diagnostici, senza tipi o buffer Arrow. Deserialize costruisce la forma privata deny_unknown_fields e chiama RowDiagnostics::validate prima di restituire il valore; Serialize chiama validate prima di emettere la vista borrowed. Restano invariati campi pubblici, omissione degli Option assenti e contratto delle diagnostiche."
+    },
+    "plenora-io-model/src/diagnostics.rs::plenora_io_model::diagnostics::f9b0152bfb63ddc06ca5ba4293ea23b1659d9342bfb671cd76c0b3bf5c882d55": {
+      "classificazione": "ingresso guardato",
+      "motivazione": "Passo 8, A5: definizione e invocazione locale di row_diagnostics! riesaminate insieme. I campi sono metadati diagnostici, senza tipi o buffer Arrow. Deserialize costruisce la forma privata deny_unknown_fields e chiama RowDiagnostics::validate prima di restituire il valore; Serialize chiama validate prima di emettere la vista borrowed. Restano invariati campi pubblici, omissione degli Option assenti e contratto delle diagnostiche."
+    },
     "plenora-io-model/src/error_table.rs::plenora_io_model::error_table::e3aaae379d3605aae2dfe8ee7a737515cf535acf4681e07a40f6b1fc83110e5f": {
       "classificazione": "non riceve dati esterni",
       "motivazione": "Semplificazione 3 C: un solo catalogo genera classificazioni di scenari CLI e costruttori Rust. Le espansioni generano enum, array di regole e match; nessun tipo o buffer Arrow."

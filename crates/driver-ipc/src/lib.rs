@@ -322,14 +322,6 @@ impl OpenDatasetHandle for IpcDataset {
     fn native_read_loss(&self, _index: usize) -> LossReport {
         read_metadata_changes(&self.received_schema, &self.layers[0].contract.schema)
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -583,33 +575,21 @@ impl FormatWriter for IpcWriter {
             .map_err(|_| err(&PublicMessage::Curated("scrittura IPC fallita")))
     }
 
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |mut this| {
-                let w = this
-                    .writer
-                    .take()
-                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-                let mut inner = w.chiudi()?;
-                inner.flush()?;
-                drop(inner);
-
-                Ok((this, ()))
-            },
-            |_| Ok(LossReport::default()),
-            |(mut this, ())| {
-                let (bytes, outcome) = this.staging.publish()?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(this, ())| std::mem::take(&mut this.loss),
-        )
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        let w = self
+            .writer
+            .take()
+            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+        let mut inner = w.chiudi()?;
+        inner.flush()?;
+        drop(inner);
+        let (bytes, outcome) = self.staging.publish()?;
+        Ok(Published {
+            bytes,
+            loss: self.loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

@@ -602,7 +602,10 @@ def product_blocks(binary):
         exits.extend([[re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower(), code] for name in re.findall(r'ErrorCategory::(\w+)', names)])
     blocks["uscite"] = _table(["Categoria", "Exit"], exits)
     envelope_source = (ROOT / "crates/plenora-io-tools/src/busta.rs").read_text(encoding="utf-8")
+    operations = run(binary, "capabilities")["result"]["operations"]
     contracts = re.findall(r'"([a-z-]+)" => "(plenora-[^"]+)"\.to_owned', envelope_source)
+    discovery = next(i for i, (command, _) in enumerate(contracts) if command == 'capabilities')
+    contracts[discovery:discovery] = [(op["id"].removeprefix("io."), op["output"]["contract"]) for op in operations]
     contracts.append(("--version", actual["contract"]))
     output_source = (ROOT / "crates/plenora-io-tools/src/busta/uscita.rs").read_text(encoding="utf-8")
     error_contract = re.search(r'Err\(error\) => \("error", "([^"]+)"\.to_owned\(\), "error", error\)', output_source)

@@ -505,14 +505,6 @@ impl OpenDatasetHandle for KmlDataset {
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         DESCRIPTOR.fidelity_assessment()
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -1546,37 +1538,22 @@ impl FormatWriter for KmlWriterState {
         Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |mut this| {
-                this.output.write_all(b"</Document></kml>")?;
-                this.output.flush()?;
-                drop(this.output);
-
-                let sealed = (this.metadata_check, this.loss, this.staging);
-
-                Ok(sealed)
-            },
-            |(metadata_check, _, staging)| {
-                metadata_check.compare(
-                    &KmlDriver,
-                    plenora_io_core::loss_table::NativeDriver::Kml,
-                    staging.path()?,
-                )
-            },
-            |(_, _, mut staging)| {
-                let (bytes, outcome) = staging.publish()?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(_, loss, _)| std::mem::take(loss),
-        )
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        self.output.write_all(b"</Document></kml>")?;
+        self.output.flush()?;
+        drop(self.output);
+        self.loss.merge(&self.metadata_check.compare(
+            &KmlDriver,
+            plenora_io_core::loss_table::NativeDriver::Kml,
+            self.staging.path()?,
+        )?);
+        let (bytes, outcome) = self.staging.publish()?;
+        Ok(Published {
+            bytes,
+            loss: self.loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

@@ -232,7 +232,7 @@ fn la_richiesta_di_lettura_porta_il_token_legato_al_comando() {
     let token = CancellationToken::new();
     cli.cancellazione = token.clone();
 
-    let richiesta = read_request(&cli, 0, ReadScope::Complete);
+    let richiesta = read_request(&operazioni::Richiesta::da_cli(&cli), 0, ReadScope::Complete);
     assert!(!richiesta.cancellation.is_cancelled());
 
     token.cancel();
@@ -249,7 +249,8 @@ fn i_due_rami_di_convert_osservano_lo_stesso_token() {
     let token = CancellationToken::new();
     cli.cancellazione = token.clone();
 
-    let (ropts, wopts) = convert_pipeline(&cli).expect("pipeline costruita");
+    let (ropts, wopts) =
+        convert_pipeline(&operazioni::Richiesta::da_cli(&cli)).expect("pipeline costruita");
     assert!(ropts.budget().context().ensure_active().is_ok());
     assert!(wopts.budget().context().ensure_active().is_ok());
 
@@ -339,7 +340,8 @@ fn memory_bytes_arriva_a_lettura_e_scrittura_dallo_stesso_context() {
         "134217728".to_owned(),
     ])
     .expect("flag validi");
-    let (ropts, wopts) = convert_pipeline(&cli).expect("pipeline valida");
+    let (ropts, wopts) =
+        convert_pipeline(&operazioni::Richiesta::da_cli(&cli)).expect("pipeline valida");
 
     assert_eq!(
         ropts.budget().context().limits().memory_bytes(),
@@ -358,7 +360,8 @@ fn memory_bytes_arriva_a_lettura_e_scrittura_dallo_stesso_context() {
         .is_same_pipeline(wopts.budget().context()));
 
     // E la lettura semplice lo riceve dallo stesso posto.
-    let solo_lettura = read_pipeline(&cli).expect("pipeline valida");
+    let solo_lettura =
+        read_pipeline(&operazioni::Richiesta::da_cli(&cli)).expect("pipeline valida");
     assert_eq!(
         solo_lettura.budget().context().limits().memory_bytes(),
         134_217_728
@@ -446,7 +449,9 @@ fn scrivi_molte_geometrie_piccole(path: &std::path::Path) {
         .create(
             Sink::Path(path.to_path_buf()),
             &plan,
-            &convert_pipeline(&Cli::default()).unwrap().1,
+            &convert_pipeline(&operazioni::Richiesta::default())
+                .unwrap()
+                .1,
         )
         .unwrap();
     writer.write(&batch).unwrap();
@@ -488,7 +493,7 @@ fn abbassare_memory_bytes_abbassa_il_tetto_della_pagina_geoparquet() {
         let mut argomenti = vec!["read".to_owned(), path.display().to_string()];
         argomenti.extend(flag.iter().map(|f| (*f).to_owned()));
         let cli = parse(&argomenti).expect("flag validi");
-        let opzioni = read_pipeline(&cli).expect("pipeline valida");
+        let opzioni = read_pipeline(&operazioni::Richiesta::da_cli(&cli)).expect("pipeline valida");
         let dataset = driver
             .open(Source::Path(path.clone()), opzioni)
             .expect("il file sta sotto le quote di ingresso");
@@ -549,7 +554,8 @@ fn i_due_rami_di_convert_hanno_contatori_indipendenti_e_context_condiviso() {
         limits: PipelineLimits::default().with_max_rows(100),
         ..Cli::default()
     };
-    let (ropts, wopts) = convert_pipeline(&cli).expect("pipeline valida");
+    let (ropts, wopts) =
+        convert_pipeline(&operazioni::Richiesta::da_cli(&cli)).expect("pipeline valida");
 
     ropts
         .budget()
@@ -2478,7 +2484,7 @@ fn write_output_quota_normalization_uses_identity_before_serialization() {
     let cli = parse(&["write".to_owned()]).unwrap();
     let mut error = Quota::OutputBytes.exceeded(ErrorPhase::Read);
     error.message = "diagnostica alternativa".to_owned();
-    let document = crate::map_write_err(&cli, error).1;
+    let document = crate::map_write_err(&operazioni::Richiesta::da_cli(&cli), error).1;
     assert_eq!(document["error"]["phase"], "write");
     assert_eq!(document["error"]["details"]["quota"], "max_output_bytes");
     assert_eq!(
@@ -2490,7 +2496,7 @@ fn write_output_quota_normalization_uses_identity_before_serialization() {
     )
     .during(ErrorPhase::Read);
     assert_eq!(
-        crate::map_write_err(&cli, impostor).1["error"]["phase"],
+        crate::map_write_err(&operazioni::Richiesta::da_cli(&cli), impostor).1["error"]["phase"],
         "read"
     );
 }

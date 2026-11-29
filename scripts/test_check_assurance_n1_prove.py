@@ -107,6 +107,25 @@ class SondeRunnerCondiviso(unittest.TestCase):
         )
 
 
+class SondeConfine(unittest.TestCase):
+    def test_il_gate_di_confine_condivide_i_rifiuti_del_harness(self):
+        from scripts import check_prove_di_confine as confine
+        cases = [
+            ((), "", 0, True),
+            (("m::t",), "", 0, True),
+            (("m::t",), "test m::t ... ignored\n", 0, True),
+            (("m::t",), "test m::t ... ok\ntest m::t ... ok\n", 0, True),
+            (("m::t", "m::t"), "test m::t ... ok\n", 0, True),
+            (("m::t",), "test m::t ... ok\n", 17, True),
+            (("m::t",), "test m::t ... ok\n", 0, False),
+        ]
+        for names, text, code, rejected in cases:
+            with self.subTest(names=names, text=text, code=code):
+                result = mock.Mock(stdout=text, returncode=code)
+                with mock.patch.object(confine.subprocess, "run", return_value=result):
+                    self.assertEqual(bool(confine.esegui("driver-x", names)), rejected)
+
+
 class SondeVerifica(unittest.TestCase):
     def elenchi(self, uscita: str = USCITA):
         esiti, _ = gate.analizza_uscita(uscita)

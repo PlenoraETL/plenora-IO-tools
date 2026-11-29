@@ -1441,65 +1441,56 @@ mod backend {
             Ok(())
         }
 
-        fn finish(self: Box<Self>) -> Result<Published> {
+        fn finish(mut self: Box<Self>) -> Result<Published> {
             let _scope = self.diagnostics.enter();
-            plenora_io_core::finalization::finish(
-                &DESCRIPTOR,
-                self,
-                |mut this| {
-                    let ds = this
-                        .ds
-                        .take()
-                        .ok_or_else(|| err(&PublicMessage::Curated("dataset writer già chiuso")))?;
-                    drop(ds); // chiude e flush della .gdb
-
-                    Ok((this, ()))
-                },
-                |(this, ())| {
-                    this.compare_written_geometry()?;
-                    this.metadata_check.compare(
-                        &crate::FileGdbDriver,
-                        plenora_io_core::loss_table::NativeDriver::FileGdb,
-                        this.staging.path(),
-                    )
-                },
-                |(mut this, ())| {
-                    let bytes = dir_size(this.staging.path());
-                    if bytes > this.max_output_bytes {
-                        // Misurata dopo la chiusura della .gdb: una scadenza passata
-                        // li' viene prima della quota.
-                        return Err(plenora_io_core::driver::limite_o_scadenza(
-                            &this.contesto,
-                            this.contesto
-                                .output_quota(this.max_output_bytes)
-                                .exceeded_measured(
-                                    plenora_io_model::ErrorPhase::Finalize,
-                                    bytes,
-                                    this.max_output_bytes,
-                                ),
+            let ds = self
+                .ds
+                .take()
+                .ok_or_else(|| err(&PublicMessage::Curated("dataset writer già chiuso")))?;
+            drop(ds); // chiude e flush della .gdb
+            self.compare_written_geometry()?;
+            self.loss.merge(&self.metadata_check.compare(
+                &crate::FileGdbDriver,
+                plenora_io_core::loss_table::NativeDriver::FileGdb,
+                self.staging.path(),
+            )?);
+            let bytes = dir_size(self.staging.path());
+            if bytes > self.max_output_bytes {
+                // Misurata dopo la chiusura della .gdb: una scadenza passata
+                // li' viene prima della quota.
+                return Err(plenora_io_core::driver::limite_o_scadenza(
+                    &self.contesto,
+                    self.contesto
+                        .output_quota(self.max_output_bytes)
+                        .exceeded_measured(
                             plenora_io_model::ErrorPhase::Finalize,
-                        ));
-                    }
-                    #[cfg(test)]
-                    crash_failpoint("before_publish");
-                    DESCRIPTOR.files().ensure_absent_except_staging(
-                        &this.dest,
-                        &[this.staging.path(), &this.staging.lock_path],
-                    )?;
-                    let outcome = publish_dir_atomic(
-                        this.staging.path(),
-                        &this.dest,
-                        this.durable,
-                        &this.contesto,
-                    )?;
-                    #[cfg(test)]
-                    crash_failpoint("after_publish");
-                    this.staging.disarm();
-
-                    Ok((bytes, outcome, this.diagnostics.assessment()))
-                },
-                |(this, ())| std::mem::take(&mut this.loss),
-            )
+                            bytes,
+                            self.max_output_bytes,
+                        ),
+                    plenora_io_model::ErrorPhase::Finalize,
+                ));
+            }
+            #[cfg(test)]
+            crash_failpoint("before_publish");
+            DESCRIPTOR.files().ensure_absent_except_staging(
+                &self.dest,
+                &[self.staging.path(), &self.staging.lock_path],
+            )?;
+            let outcome = publish_dir_atomic(
+                self.staging.path(),
+                &self.dest,
+                self.durable,
+                &self.contesto,
+            )?;
+            #[cfg(test)]
+            crash_failpoint("after_publish");
+            self.staging.disarm();
+            Ok(Published {
+                bytes,
+                loss: self.loss.clone(),
+                fidelity: self.diagnostics.assessment(),
+                outcome,
+            })
         }
     }
 
@@ -2527,14 +2518,6 @@ mod backend {
         }
         fn native_read_loss(&self, index: usize) -> LossReport {
             self.metas[index].loss.clone()
-        }
-        // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-        #[cfg(test)]
-        #[allow(deprecated)]
-        fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-            plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-            let verified = plenora_io_core::driver::verify_layer(self, request)?;
-            self.open_verified_reader(request, &verified)
         }
         fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
             Some(&DESCRIPTOR)

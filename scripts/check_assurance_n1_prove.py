@@ -264,8 +264,12 @@ def esegui_harness(
         )
     except OSError as exc:
         return {}, [f"{crate} ({configurazione}, {bersaglio}): harness non avviato: {exc}"]
+    return esito_harness(esecuzione, comando, f"{crate} ({configurazione}, {bersaglio})")
+
+
+def esito_harness(esecuzione, comando: list[str], intestazione: str) -> tuple[dict[str, str], list[str]]:
+    """Normalizza identita', duplicati, elenco vuoto ed exit code per tutti i gate."""
     esiti, duplicati = analizza_uscita(esecuzione.stdout)
-    intestazione = f"{crate} ({configurazione}, {bersaglio})"
     errori = [f"{intestazione}: {d}" for d in duplicati]
 
     if esecuzione.returncode != 0:

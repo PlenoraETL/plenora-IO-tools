@@ -4929,14 +4929,18 @@ class PolicyProveRelease(unittest.TestCase):
                  'assurance/registries/release-contract-current.json',
                  'assurance/registries/passi-del-checkpoint.json',
                  'scripts/s9-checkpoint.sh', '.github/workflows/ci.yml']
-        for mutation in ('oracolo', 'campagna', 'benchmark'):
+        for mutation in ('oracolo', 'campagna', 'benchmark', 'replay'):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 for relative in paths:
                     dest = root / relative
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(gate.ROOT / relative, dest)
-                if mutation == 'benchmark':
+                if mutation == 'replay':
+                    path = root / '.github/workflows/ci.yml'
+                    path.write_text(path.read_text(encoding='utf-8').replace(
+                        'fuzz/Replay every versioned seed under AddressSanitizer', 'gate-assente'), encoding='utf-8')
+                elif mutation == 'benchmark':
                     path = root / '.github/workflows/ci.yml'
                     path.write_text(path.read_text(encoding='utf-8') + '\nrun: ./scripts/check-windows-filegdb-benchmark.ps1\n', encoding='utf-8')
                 else:

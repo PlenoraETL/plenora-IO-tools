@@ -4044,31 +4044,9 @@ fn n1_spawn_parser_si_ferma_quando_le_geometrie_finiscono_prima_dei_record() {
     let layout = read_dbf_layout(&bundle, None, None).expect("il dbf lungo e' ben formato");
     assert_eq!(layout.record_count, 3, "il dbf porta tre record");
 
-    let schema: SchemaRef = Arc::new(Schema::new(vec![geometry_field(GEOMETRY, "EPSG:4326")]));
-    let layer = LayerContract {
-        id: LayerId(0),
-        name: "misto".to_owned(),
-        contract: DataContract::new(schema.clone(), None),
-    };
-    let ingresso = ShpParserInput {
-        path: bundle,
-        schema: schema.clone(),
-        cols: Vec::new(),
-        dbf_layout: layout.clone(),
-        dimensions: CoordinateDimensions::Xy,
-        expected_shape_type: Some("point-xy"),
-        expected_active_rows: u64::from(layout.record_count),
-        include_geometry: true,
-        batch_sizer: plenora_io_core::AdaptiveBatchSizer::new(&schema, BatchTarget::default()),
-        layer,
-        loss: LossReport::default(),
-        row_diagnostics: ShpRowDiagnosticsConfig::from_options(&BTreeMap::new(), &[], &layout)
-            .expect("nessuna opzione di diagnostica"),
-        scope: ReadScope::Complete,
-        cancellation: plenora_io_model::CancellationToken::new(),
-    };
-
-    let errore = spawn_parser(ingresso)
+    let errore = Sorgenti::per_prove(&bundle, None)
+        .unwrap()
+        .valida(None)
         .err()
         .expect("il confronto precede il thread");
     assert_eq!(
@@ -4091,8 +4069,11 @@ fn cardinalita_cambiata_dopo_inferenza_e_rifiutata_nel_drenaggio() {
         name: "stabile".to_owned(),
         contract: DataContract::new(schema.clone(), None),
     };
-    let ingresso = ShpParserInput {
-        path: bundle,
+    let ingresso = ParserAperto {
+        aperto: Sorgenti::per_prove(&bundle, None)
+            .unwrap()
+            .valida(None)
+            .unwrap(),
         schema: schema.clone(),
         cols: Vec::new(),
         dbf_layout: layout.clone(),
@@ -4110,7 +4091,7 @@ fn cardinalita_cambiata_dopo_inferenza_e_rifiutata_nel_drenaggio() {
         cancellation: plenora_io_model::CancellationToken::new(),
     };
 
-    let mut reader = spawn_parser(ingresso).expect("i file statici sono coerenti");
+    let mut reader = spawn_parser_aperto(ingresso).expect("i file statici sono coerenti");
     let (righe, errore) = consume_until_error(reader.as_mut());
     assert_eq!(righe, 0, "il lotto pendente non deve uscire");
     assert_eq!(

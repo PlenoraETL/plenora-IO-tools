@@ -204,14 +204,6 @@ impl OpenDatasetHandle for GeoJsonDataset {
     fn native_read_loss(&self, _index: usize) -> LossReport {
         self.loss.clone()
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -1759,39 +1751,26 @@ impl FormatWriter for GeoJsonWriter {
         self.first = first;
         Ok(())
     }
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |mut this| {
-                let mut w = this
-                    .writer
-                    .take()
-                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-                w.write_all(b"]}")?;
-                w.flush()?;
-                drop(w);
-
-                Ok((this, ()))
-            },
-            |(this, ())| {
-                this.metadata_check.compare(
-                    &GeoJsonDriver,
-                    plenora_io_core::loss_table::NativeDriver::GeoJson,
-                    this.staging.path()?,
-                )
-            },
-            |(mut this, ())| {
-                let (bytes, outcome) = this.staging.publish()?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(this, ())| std::mem::take(&mut this.loss),
-        )
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        let mut w = self
+            .writer
+            .take()
+            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+        w.write_all(b"]}")?;
+        w.flush()?;
+        drop(w);
+        self.loss.merge(&self.metadata_check.compare(
+            &GeoJsonDriver,
+            plenora_io_core::loss_table::NativeDriver::GeoJson,
+            self.staging.path()?,
+        )?);
+        let (bytes, outcome) = self.staging.publish()?;
+        Ok(Published {
+            bytes,
+            loss: self.loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

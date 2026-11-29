@@ -351,22 +351,57 @@ pub struct RowDiagnosticWriteOutcome {
     pub effect_unknown: KnownOrUnknownCount,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RowDiagnostics {
-    pub contract: String,
-    pub scope: RowDiagnosticScope,
-    pub index_basis: String,
-    pub completeness: RowDiagnosticsCompleteness,
-    pub knowledge_limits: Option<Vec<String>>,
-    pub observed_total: u64,
-    pub total: Option<u64>,
-    pub input_total: Option<u64>,
-    pub counts: BTreeMap<String, u64>,
-    pub examples_limit: u64,
-    pub examples_truncated: bool,
-    pub examples: Vec<RowDiagnosticExample>,
-    pub diagnostic_state_counts: Option<WriteDiagnosticStateCounts>,
-    pub write_outcome: Option<RowDiagnosticWriteOutcome>,
+// Un solo elenco mantiene allineati stato pubblico e viste serde.
+macro_rules! row_diagnostics {
+    ($( $(#[$attr:meta])* $field:ident: $ty:ty, )*) => {
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct RowDiagnostics { $(pub $field: $ty,)* }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct DeserializableRowDiagnostics { $($(#[$attr])* $field: $ty,)* }
+
+        #[derive(Serialize)]
+        struct SerializableRowDiagnostics<'a> { $($(#[$attr])* $field: &'a $ty,)* }
+
+        impl<'de> Deserialize<'de> for RowDiagnostics {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                let raw = DeserializableRowDiagnostics::deserialize(deserializer)?;
+                let diagnostics = Self { $($field: raw.$field,)* };
+                diagnostics.validate().map_err(serde::de::Error::custom)?;
+                Ok(diagnostics)
+            }
+        }
+
+        impl Serialize for RowDiagnostics {
+            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+                self.validate().map_err(serde::ser::Error::custom)?;
+                SerializableRowDiagnostics { $($field: &self.$field,)* }.serialize(serializer)
+            }
+        }
+    };
+}
+
+row_diagnostics! {
+    contract: String,
+    scope: RowDiagnosticScope,
+    index_basis: String,
+    completeness: RowDiagnosticsCompleteness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    knowledge_limits: Option<Vec<String>>,
+    observed_total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_total: Option<u64>,
+    counts: BTreeMap<String, u64>,
+    examples_limit: u64,
+    examples_truncated: bool,
+    examples: Vec<RowDiagnosticExample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic_state_counts: Option<WriteDiagnosticStateCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    write_outcome: Option<RowDiagnosticWriteOutcome>,
 }
 
 impl RowDiagnostics {
@@ -633,100 +668,6 @@ fn validate_key(key: Option<&RowDiagnosticKey>) -> std::result::Result<(), Strin
     match (&key.state, &key.value) {
         (RowDiagnosticKeyState::Redacted | RowDiagnosticKeyState::Unavailable, None) => Ok(()),
         _ => Err("diagnostic key values are forbidden".to_owned()),
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeserializableRowDiagnostics {
-    contract: String,
-    scope: RowDiagnosticScope,
-    index_basis: String,
-    completeness: RowDiagnosticsCompleteness,
-    #[serde(default)]
-    knowledge_limits: Option<Vec<String>>,
-    observed_total: u64,
-    #[serde(default)]
-    total: Option<u64>,
-    #[serde(default)]
-    input_total: Option<u64>,
-    counts: BTreeMap<String, u64>,
-    examples_limit: u64,
-    examples_truncated: bool,
-    examples: Vec<RowDiagnosticExample>,
-    #[serde(default)]
-    diagnostic_state_counts: Option<WriteDiagnosticStateCounts>,
-    #[serde(default)]
-    write_outcome: Option<RowDiagnosticWriteOutcome>,
-}
-
-impl<'de> Deserialize<'de> for RowDiagnostics {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let raw = DeserializableRowDiagnostics::deserialize(deserializer)?;
-        let diagnostics = Self {
-            contract: raw.contract,
-            scope: raw.scope,
-            index_basis: raw.index_basis,
-            completeness: raw.completeness,
-            knowledge_limits: raw.knowledge_limits,
-            observed_total: raw.observed_total,
-            total: raw.total,
-            input_total: raw.input_total,
-            counts: raw.counts,
-            examples_limit: raw.examples_limit,
-            examples_truncated: raw.examples_truncated,
-            examples: raw.examples,
-            diagnostic_state_counts: raw.diagnostic_state_counts,
-            write_outcome: raw.write_outcome,
-        };
-        diagnostics.validate().map_err(serde::de::Error::custom)?;
-        Ok(diagnostics)
-    }
-}
-
-#[derive(Serialize)]
-struct SerializableRowDiagnostics<'a> {
-    contract: &'a str,
-    scope: RowDiagnosticScope,
-    index_basis: &'a str,
-    completeness: RowDiagnosticsCompleteness,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    knowledge_limits: &'a Option<Vec<String>>,
-    observed_total: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    total: &'a Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    input_total: &'a Option<u64>,
-    counts: &'a BTreeMap<String, u64>,
-    examples_limit: u64,
-    examples_truncated: bool,
-    examples: &'a [RowDiagnosticExample],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diagnostic_state_counts: &'a Option<WriteDiagnosticStateCounts>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    write_outcome: &'a Option<RowDiagnosticWriteOutcome>,
-}
-
-impl Serialize for RowDiagnostics {
-    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        self.validate().map_err(serde::ser::Error::custom)?;
-        SerializableRowDiagnostics {
-            contract: &self.contract,
-            scope: self.scope,
-            index_basis: &self.index_basis,
-            completeness: self.completeness,
-            knowledge_limits: &self.knowledge_limits,
-            observed_total: self.observed_total,
-            total: &self.total,
-            input_total: &self.input_total,
-            counts: &self.counts,
-            examples_limit: self.examples_limit,
-            examples_truncated: self.examples_truncated,
-            examples: &self.examples,
-            diagnostic_state_counts: &self.diagnostic_state_counts,
-            write_outcome: &self.write_outcome,
-        }
-        .serialize(serializer)
     }
 }
 

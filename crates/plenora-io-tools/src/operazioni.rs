@@ -187,11 +187,32 @@ impl Richiesta {
     }
 }
 
+impl Richiesta {
+    pub(crate) fn da_cli(cli: &Cli) -> Self {
+        Self {
+            source: cli.positionals.first().map(PathBuf::from),
+            destination: cli.output.clone(),
+            source_bytes: cli.source_bytes.clone(),
+            archive_entry: cli.archive_entry.clone(),
+            archive_limits: cli.archive_limits,
+            source_format: cli.from_.clone(),
+            target_format: cli.to.clone(),
+            layer: cli.layer,
+            limit: cli.limit,
+            assume_crs: cli.assume_crs.clone(),
+            options: cli.opts.clone(),
+            input_options: cli.in_opts.clone(),
+            output_options: cli.out_opts.clone(),
+            durable: cli.durable,
+            limits: cli.limits,
+            cancellation: cli.cancellazione.clone(),
+        }
+    }
+}
+
 impl From<Richiesta> for Cli {
     fn from(richiesta: Richiesta) -> Self {
-        // I posizionali sono la sola concessione al binding: le operazioni li
-        // leggono in quell'ordine, e ricostruirli qui e' meno invasivo che
-        // cambiare sei firme. Un consumatore non li vede.
+        // Conversione pubblica compatibile; l'esecuzione usa direttamente Richiesta.
         let mut positionals = Vec::new();
         if let Some(source) = &richiesta.source {
             positionals.push(source.display().to_string());
@@ -239,11 +260,9 @@ fn senza_uscita(esito: crate::CliResult) -> Esito {
 
 /// I percorsi della richiesta sono testo, o la richiesta si rifiuta.
 ///
-/// Le operazioni leggono sorgente e destinazione come stringhe, e la
-/// conversione da `PathBuf` e' con perdita: un percorso che non e' Unicode
-/// valido -- byte arbitrari su Unix, surrogati isolati su Windows -- vi
-/// diventerebbe un altro percorso, e `write` o `convert` pubblicherebbero sotto
-/// un nome che nessuno ha chiesto. Si rifiuta prima, come errore d'uso.
+/// Conserva il rifiuto storico anche se l'esecuzione usa ora percorsi nominati:
+/// accettare byte arbitrari su Unix o surrogati isolati su Windows cambierebbe
+/// il contratto osservabile della superficie Rust.
 fn rappresentabile(richiesta: &Richiesta) -> Result<(), Value> {
     let illeggibile = [&richiesta.source, &richiesta.destination]
         .into_iter()
@@ -276,9 +295,10 @@ pub fn catalog() -> Value {
 /// quattro assi, il codice, la fase, l'effetto remoto e la politica di
 /// ritentare. Non c'e' un codice d'uscita, che e' del processo: lo proietta il
 /// binding con `uscita_della_categoria`.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn inspect(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_inspect(&richiesta.into()))
+    senza_uscita(crate::esegui_inspect(&richiesta))
 }
 
 /// `io.layers` — i layer indirizzabili, riassunti.
@@ -289,9 +309,10 @@ pub fn inspect(richiesta: Richiesta) -> Esito {
 /// quattro assi, il codice, la fase, l'effetto remoto e la politica di
 /// ritentare. Non c'e' un codice d'uscita, che e' del processo: lo proietta il
 /// binding con `uscita_della_categoria`.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn layers(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_layers(&richiesta.into()))
+    senza_uscita(crate::esegui_layers(&richiesta))
 }
 
 /// `io.read` — legge un layer e, con `destination`, ne consegna il dataset
@@ -303,9 +324,10 @@ pub fn layers(richiesta: Richiesta) -> Esito {
 /// quattro assi, il codice, la fase, l'effetto remoto e la politica di
 /// ritentare. Non c'e' un codice d'uscita, che e' del processo: lo proietta il
 /// binding con `uscita_della_categoria`.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn read(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_read(&richiesta.into()))
+    senza_uscita(crate::esegui_read(&richiesta))
 }
 
 /// `io.write` — pubblica un dataset Arrow nel formato nominato da
@@ -317,9 +339,10 @@ pub fn read(richiesta: Richiesta) -> Esito {
 /// quattro assi, il codice, la fase, l'effetto remoto e la politica di
 /// ritentare. Non c'e' un codice d'uscita, che e' del processo: lo proietta il
 /// binding con `uscita_della_categoria`.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn write(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_write(&richiesta.into()))
+    senza_uscita(crate::esegui_write(&richiesta))
 }
 
 /// `io.convert` — converte fra i due formati nominati da `source_format` e
@@ -331,9 +354,10 @@ pub fn write(richiesta: Richiesta) -> Esito {
 /// quattro assi, il codice, la fase, l'effetto remoto e la politica di
 /// ritentare. Non c'e' un codice d'uscita, che e' del processo: lo proietta il
 /// binding con `uscita_della_categoria`.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn convert(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_convert(&richiesta.into()))
+    senza_uscita(crate::esegui_convert(&richiesta))
 }
 
 /// Il documento capability dell'artefatto: quali operazioni espone, e quali no.
@@ -350,7 +374,8 @@ pub fn capabilities() -> Value {
 ///
 /// # Errors
 /// Busta tipizzata in caso di archivio, quota o configurazione non validi.
+#[allow(clippy::needless_pass_by_value)] // Firma pubblica conservata.
 pub fn elenca_archivio(richiesta: Richiesta) -> Esito {
     rappresentabile(&richiesta)?;
-    senza_uscita(crate::cmd_archive_list(&richiesta.into()))
+    senza_uscita(crate::esegui_archive_list(&richiesta))
 }

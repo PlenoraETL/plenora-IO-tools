@@ -847,14 +847,6 @@ impl OpenDatasetHandle for ShpDataset {
         );
         assessment
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -1061,113 +1053,95 @@ impl FormatWriter for ShpWriter {
         Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |mut this| {
-                // Finalizza .shp/.shx/.dbf (header + bounding box) rilasciando il writer.
-                let w = this
-                    .writer
-                    .take()
-                    .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
-                drop(w);
-                let staging = this
-                    .staging
-                    .take()
-                    .ok_or_else(|| err(&PublicMessage::Curated("staging mancante")))?;
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        // Finalizza .shp/.shx/.dbf (header + bounding box) rilasciando il writer.
+        let w = self
+            .writer
+            .take()
+            .ok_or_else(|| err(&PublicMessage::Curated("writer già chiuso")))?;
+        drop(w);
+        let staging = self
+            .staging
+            .take()
+            .ok_or_else(|| err(&PublicMessage::Curated("staging mancante")))?;
 
-                if let Some(wkt) = &this.prj {
-                    std::fs::write(staging.path().join("data.prj"), wkt)?;
-                }
+        if let Some(wkt) = &self.prj {
+            std::fs::write(staging.path().join("data.prj"), wkt)?;
+        }
 
-                std::fs::write(staging.path().join("data.cpg"), b"UTF-8")?;
+        std::fs::write(staging.path().join("data.cpg"), b"UTF-8")?;
 
-                let dimensioni = ["dbf", "shx", "prj", "cpg", "shp"]
-                    .into_iter()
-                    .map(|ext| staging.path().join(format!("data.{ext}")))
-                    .filter(|path| path.exists())
-                    .map(|path| std::fs::metadata(path).map(|dati| dati.len()))
-                    .collect::<std::io::Result<Vec<_>>>()?;
-                let staged_bytes = byte_dello_staging(dimensioni)?;
-                if staged_bytes > this.max_output_bytes {
-                    // Misurata dopo la chiusura dei file: una scadenza passata li'
-                    // viene prima della quota.
-                    return Err(plenora_io_core::driver::limite_o_scadenza(
-                        &this.contesto,
-                        this.contesto
-                            .output_quota(this.max_output_bytes)
-                            .exceeded_measured(
-                                plenora_io_model::ErrorPhase::Finalize,
-                                staged_bytes,
-                                this.max_output_bytes,
-                            ),
+        let dimensioni = ["dbf", "shx", "prj", "cpg", "shp"]
+            .into_iter()
+            .map(|ext| staging.path().join(format!("data.{ext}")))
+            .filter(|path| path.exists())
+            .map(|path| std::fs::metadata(path).map(|dati| dati.len()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let staged_bytes = byte_dello_staging(dimensioni)?;
+        if staged_bytes > self.max_output_bytes {
+            // Misurata dopo la chiusura dei file: una scadenza passata li'
+            // viene prima della quota.
+            return Err(plenora_io_core::driver::limite_o_scadenza(
+                &self.contesto,
+                self.contesto
+                    .output_quota(self.max_output_bytes)
+                    .exceeded_measured(
                         plenora_io_model::ErrorPhase::Finalize,
-                    ));
-                }
+                        staged_bytes,
+                        self.max_output_bytes,
+                    ),
+                plenora_io_model::ErrorPhase::Finalize,
+            ));
+        }
 
-                Ok((this, (staging, staged_bytes)))
-            },
-            |(this, (staging, _))| {
-                this.metadata_check.compare(
-                    &ShpDriver,
-                    plenora_io_core::loss_table::NativeDriver::Shp,
-                    &staging.path().join("data.shp"),
-                )
-            },
-            |(this, (staging, staged_bytes))| {
-                let (bytes, outcome) = match this.publish_mode {
-                    ShapefilePublishMode::DirectoryDataset => {
-                        let outcome = publish_dir_atomic(
-                            staging.path(),
-                            &this.dest,
-                            this.durable,
-                            &this.contesto,
-                        )?;
-                        (staged_bytes, outcome)
-                    }
-                    ShapefilePublishMode::LooseSet => {
-                        // Companion prima, .shp marker per ultimo.
-                        DESCRIPTOR.files().ensure_absent(&this.dest)?;
-                        let files = DESCRIPTOR
-                            .files()
-                            .members
-                            .iter()
-                            .filter(|member| member.written)
-                            .filter_map(|member| match member.naming {
-                                plenora_io_core::dataset_files::Naming::Extension(extension) => {
-                                    Some(extension)
-                                }
-                                plenora_io_core::dataset_files::Naming::Suffix(_) => None,
-                            })
-                            .chain(std::iter::once("shp"))
-                            .map(|extension| {
-                                (
-                                    staging.path().join(format!("data.{extension}")),
-                                    plenora_io_core::dataset_files::output_companion(
-                                        &this.dest, extension,
-                                    ),
-                                )
-                            })
-                            .filter(|(source, _)| source.exists())
-                            .collect::<Vec<_>>();
-                        publish_files_ordered_limited(
-                            &files,
-                            this.durable,
-                            this.max_output_bytes,
-                            &this.contesto,
-                        )?
-                    }
-                };
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(this, _)| std::mem::take(&mut this.loss),
-        )
+        self.loss.merge(&self.metadata_check.compare(
+            &ShpDriver,
+            plenora_io_core::loss_table::NativeDriver::Shp,
+            &staging.path().join("data.shp"),
+        )?);
+        let (bytes, outcome) = match self.publish_mode {
+            ShapefilePublishMode::DirectoryDataset => {
+                let outcome =
+                    publish_dir_atomic(staging.path(), &self.dest, self.durable, &self.contesto)?;
+                (staged_bytes, outcome)
+            }
+            ShapefilePublishMode::LooseSet => {
+                // Companion prima, .shp marker per ultimo.
+                DESCRIPTOR.files().ensure_absent(&self.dest)?;
+                let files = DESCRIPTOR
+                    .files()
+                    .members
+                    .iter()
+                    .filter(|member| member.written)
+                    .filter_map(|member| match member.naming {
+                        plenora_io_core::dataset_files::Naming::Extension(extension) => {
+                            Some(extension)
+                        }
+                        plenora_io_core::dataset_files::Naming::Suffix(_) => None,
+                    })
+                    .chain(std::iter::once("shp"))
+                    .map(|extension| {
+                        (
+                            staging.path().join(format!("data.{extension}")),
+                            plenora_io_core::dataset_files::output_companion(&self.dest, extension),
+                        )
+                    })
+                    .filter(|(source, _)| source.exists())
+                    .collect::<Vec<_>>();
+                publish_files_ordered_limited(
+                    &files,
+                    self.durable,
+                    self.max_output_bytes,
+                    &self.contesto,
+                )?
+            }
+        };
+        Ok(Published {
+            bytes,
+            loss: self.loss.clone(),
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

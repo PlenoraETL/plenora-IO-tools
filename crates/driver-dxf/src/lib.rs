@@ -742,52 +742,38 @@ impl FormatWriter for DxfWriterState {
         Ok(())
     }
 
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |this| {
-                let mut temp = create_staged_file(&this.path)?;
-                let buffered = BufWriter::with_capacity(1024 * 1024, temp.as_file_mut());
-                let mut output = BoundedOutput::new(buffered, this.max_output_bytes);
-                let save_result = this.drawing.save(&mut output);
-                if output.exceeded() {
-                    return Err(plenora_io_model::quota::Quota::OutputBytes
-                        .exceeded(plenora_io_model::ErrorPhase::Write));
-                }
-                save_result
-                    .map_err(|_| err(&PublicMessage::Curated("serializzazione DXF fallita")))?;
-                output.flush()?;
-                let mut buffered = output.into_inner();
-                buffered.flush()?;
-                drop(buffered);
-
-                Ok((this, temp))
-            },
-            |(this, temp)| {
-                this.metadata_check.compare(
-                    &DxfDriver,
-                    plenora_io_core::loss_table::NativeDriver::Dxf,
-                    temp.path(),
-                )
-            },
-            |(this, temp)| {
-                let (bytes, outcome) = publish_file_atomic_limited(
-                    temp,
-                    &this.path,
-                    this.durable,
-                    this.max_output_bytes,
-                    &this.contesto,
-                )?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(this, _)| std::mem::take(&mut this.loss),
-        )
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        let mut temp = create_staged_file(&self.path)?;
+        let buffered = BufWriter::with_capacity(1024 * 1024, temp.as_file_mut());
+        let mut output = BoundedOutput::new(buffered, self.max_output_bytes);
+        let save_result = self.drawing.save(&mut output);
+        if output.exceeded() {
+            return Err(plenora_io_model::quota::Quota::OutputBytes
+                .exceeded(plenora_io_model::ErrorPhase::Write));
+        }
+        save_result.map_err(|_| err(&PublicMessage::Curated("serializzazione DXF fallita")))?;
+        output.flush()?;
+        let mut buffered = output.into_inner();
+        buffered.flush()?;
+        drop(buffered);
+        self.loss.merge(&self.metadata_check.compare(
+            &DxfDriver,
+            plenora_io_core::loss_table::NativeDriver::Dxf,
+            temp.path(),
+        )?);
+        let (bytes, outcome) = publish_file_atomic_limited(
+            temp,
+            &self.path,
+            self.durable,
+            self.max_output_bytes,
+            &self.contesto,
+        )?;
+        Ok(Published {
+            bytes,
+            loss: self.loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 
@@ -1515,14 +1501,6 @@ impl OpenDatasetHandle for DxfDataset {
     }
     fn fidelity_assessment(&self) -> plenora_io_core::FidelityAssessment {
         DESCRIPTOR.fidelity_assessment()
-    }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
     }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)

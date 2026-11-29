@@ -15,6 +15,7 @@ use plenora_io_core::DriverRegistry;
 use plenora_io_model::PublicMessage;
 
 use crate::busta;
+use crate::runtime::{DescrittoreRuntime, OPERAZIONI};
 use crate::{usage_err, COMPONENTE, FLAG_FORMATO, FORMATO_JSON};
 
 /// Descrive le operazioni e le superfici realmente disponibili nell’artefatto, dichiarando
@@ -23,24 +24,18 @@ use crate::{usage_err, COMPONENTE, FLAG_FORMATO, FORMATO_JSON};
 /// Formati, opzioni e capability dei
 /// driver appartengono esclusivamente a io.catalog, anche per le differenze fra build base e
 /// GDAL.
-fn operazione_esposta(
-    id: &str,
-    ingresso: &str,
-    uscita: &str,
-    effetto: &str,
-    controlli: bool,
-) -> Value {
+fn operazione_esposta(op: &DescrittoreRuntime) -> Value {
     json!({
-        "id": id,
-        "version": if id == "io.catalog" { 2 } else { 1 },
+        "id": op.operazione,
+        "version": op.versione,
         "status": "available",
         "surfaces": ["cli", "rust"],
-        "input": { "contract": ingresso, "content_types": ["application/json"] },
-        "output": { "contract": uscita, "content_types": ["application/json"] },
-        "side_effect": effetto,
+        "input": { "contract": op.contratto_ingresso, "content_types": ["application/json"] },
+        "output": { "contract": op.contratto_uscita, "content_types": ["application/json"] },
+        "side_effect": op.effetto,
         "controls": {
-            "cancellation": controlli,
-            "deadline": controlli,
+            "cancellation": op.controlli,
+            "deadline": op.controlli,
             "idempotency_key": false,
         },
     })
@@ -62,16 +57,16 @@ fn descrittore_di_read() -> Value {
     // scrive niente, ma il descrittore dichiara il **massimo** rischio,
     // non quello del caso migliore.
     json!({
-        "id": "io.read",
-        "version": 2,
+        "id": OPERAZIONI[3].operazione,
+        "version": OPERAZIONI[3].versione,
         "status": "available",
         "surfaces": ["cli", "rust"],
         "input": {
-            "contract": "plenora-io-read-input-v1",
+            "contract": OPERAZIONI[3].contratto_ingresso,
             "content_types": ["application/json"],
         },
         "output": {
-            "contract": "plenora-io-read-result-v2",
+            "contract": OPERAZIONI[3].contratto_uscita,
             // Le due serializzazioni che Arrow IPC registra, e che
             // questa superficie ora produce entrambe. L'ordine segue
             // il catalogo comune; il default resta il contenitore, e
@@ -153,27 +148,9 @@ pub fn capabilities_document() -> Value {
             }
         ],
         "operations": [
-            operazione_esposta(
-                "io.catalog",
-                "plenora-io-catalog-query-v1",
-                "plenora-io-catalog-v2",
-                "none",
-                false,
-            ),
-            operazione_esposta(
-                "io.inspect",
-                "plenora-io-inspect-input-v1",
-                "plenora-io-inspect-v1",
-                "none",
-                true,
-            ),
-            operazione_esposta(
-                "io.layers",
-                "plenora-io-layers-input-v1",
-                "plenora-io-layers-v1",
-                "none",
-                true,
-            ),
+            operazione_esposta(&OPERAZIONI[0]),
+            operazione_esposta(&OPERAZIONI[1]),
+            operazione_esposta(&OPERAZIONI[2]),
             descrittore_di_read(),
             // `io.write` accetta un dataset Arrow e ne pubblica uno esterno,
             // quindi i content type d'ingresso sono due: il documento dei
@@ -182,12 +159,12 @@ pub fn capabilities_document() -> Value {
             // quella di `io.read`: CLI-2.0 §4 riserva stdout alla busta, e
             // stdin a un solo documento non basta a portare i due.
             json!({
-                "id": "io.write",
-                "version": 2,
+                "id": OPERAZIONI[4].operazione,
+                "version": OPERAZIONI[4].versione,
                 "status": "available",
                 "surfaces": ["cli", "rust"],
                 "input": {
-                    "contract": "plenora-io-write-input-v1",
+                    "contract": OPERAZIONI[4].contratto_ingresso,
                     "content_types": [
                         "application/json",
                         // Il payload arriva in una delle due serializzazioni, e
@@ -199,7 +176,7 @@ pub fn capabilities_document() -> Value {
                     // Niente `interchange_contracts`: vedi `descrittore_di_read`.
                 },
                 "output": {
-                    "contract": "plenora-io-write-result-v2",
+                    "contract": OPERAZIONI[4].contratto_uscita,
                     "content_types": ["application/json"],
                 },
                 "side_effect": "local",
@@ -209,13 +186,7 @@ pub fn capabilities_document() -> Value {
                     "idempotency_key": false,
                 },
             }),
-            operazione_esposta(
-                "io.convert",
-                "plenora-io-convert-input-v1",
-                "plenora-io-convert-v1",
-                "local",
-                true,
-            ),
+            operazione_esposta(&OPERAZIONI[5]),
         ],
     })
 }

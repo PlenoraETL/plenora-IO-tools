@@ -22,32 +22,10 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Comandi statici: nessuna build, rete, registrazione o misura sostituita da
-# uno snapshot. La lista e' una politica di esecuzione, non un conteggio.
-STATIC = [
-    ["fuzz_release.py", "--check-policy"],
-    ["check_python_version.py", "--runtime"], ["system_qualification.py"], ["check_async_surface.py"],
-    ["check_action_pins.py"], ["check_public_identity.py"],
-    ["check_docset.py"], ["check_comments.py"], ["check_test_layout.py"],
-    ["code_size.py"], ["check_unsafe_forbid.py"],
-    ["check_dependency_pins.py"], ["check_toolchain_pins.py"],
-    ["check_coverage_exclusions.py"], ["check_prevalidazione_decoder.py"],
-    ["check_quarantena_fuzz.py"], ["check_riuso_evidenze.py"],
-    ["check_assurance_fallbacks.py"], ["check_no_legacy_budget.py"],
-    ["check_quartetto_sito.py"], ["check_assurance_n1.py", "--integrita"],
-    ["check_errori_redatti.py"], ["check_wkb_limits_defaults.py"],
-    ["check_permit_boundary.py"], ["check_niente_leak.py"],
-    ["check_capability_input_ostile.py"],
-    ["check_metadati_geoparquet.py"], ["check_schemi_geoparquet.py"],
-    ["check_categorie_di_perdita.py"], ["check_protocollo_v2.py"],
-    ["check-conversioni.py"],
-    ["check-fixture-canoniche.py"], ["generate_shared_wkb_corpus.py", "--check"],
-    ["genera_semi_shp.py", "--verifica"],
-    ["genera_fixture_filegdb.py", "--verifica"],
-    ["genera_semi_filegdb.py", "--verifica"],
-    ["genera_semi_s12.py", "--verifica"], ["genera_semi_gpkg.py", "--verifica"],
-    ["check_cargo_deny.py"],
-]
+try:
+    from .piano_gate import STATIC, gruppi_invocati, gate_invocati, piano
+except ImportError:
+    from piano_gate import STATIC, gruppi_invocati, gate_invocati, piano
 
 
 def python_tests(root: Path, native: bool = False) -> list[Path]:
@@ -227,6 +205,7 @@ def pr_scripts(root: Path, workflows: dict) -> set[str]:
 
 def verify(root: Path, data: dict) -> list[str]:
     errors = check_checkpoint(root) + check_multigeometry(root)
+    named = {g['gate']: g.get('argv', [])[1:] for g in piano()}
     reached = pr_scripts(root, data['workflows'])
     if not data["python_tests"]:
         errors.append("discovery Python vuota")
@@ -247,6 +226,8 @@ def verify(root: Path, data: dict) -> list[str]:
                 errors.append(f"{name}:{job_name}: matrice senza fail-fast: false")
             for step in job.get("steps", []):
                 run = step.get("run", "")
+                for gate_name in gate_invocati(run) - named.keys():
+                    errors.append(f"{gate_name}: gate assente dal piano comune")
                 for script in re.findall(r"(?<![\w/.-])(scripts/[\w./-]+\.(?:py|sh|ps1))\b", run):
                     if not (root / script).is_file():
                         errors.append(f"{name}:{job_name}: script assente {script}")
@@ -256,17 +237,20 @@ def verify(root: Path, data: dict) -> list[str]:
             or "if" in job or job.get("needs")):
         errors.append("il gate fonte unica deve essere indipendente su ogni PR")
     runs = [s.get("run", "") for s in job.get("steps", [])]
-    if not any("python scripts/qualifica.py --solo-verifica --gruppo statici" == s.strip() for s in runs):
+    if not any("statici" in gruppi_invocati(s) for s in runs):
         errors.append("job PR senza esecuzione completa del gate fonte unica")
+    def invokes(step, command):
+        return any(named.get(name) == command for name in gate_invocati(step.get('run', '')))
+
     native_steps = ci.get("jobs", {}).get("rust", {}).get("steps", [])
-    if not any("python3 scripts/check_prove_fonte_unica.py --native-tests" == s.get("run", "").strip()
+    if not any(invokes(s, ['scripts/check_prove_fonte_unica.py', '--native-tests'])
                and s.get("if") == "${{ !cancelled() }}" for s in native_steps):
         errors.append("prove native senza discovery indipendente nel job Rust su PR")
     # I runner di sonde non possono tornare a vivere soltanto nei registri.
     for script, job_id in (("check_footer_field_conflicts.py", "profilo-pubblico"),
                            ("check_fixture_generators.py", "prove-fonte-unica")):
         target = ci.get("jobs", {}).get(job_id, {})
-        if "if" in target or not any("scripts/" + script in s.get("run", "")
+        if "if" in target or not any(("scripts/" + script in s.get("run", "") or any(named.get(name, [])[:1] == ["scripts/" + script] for name in gate_invocati(s.get("run", ""))) or (script == "check_fixture_generators.py" and "statici" in gruppi_invocati(s.get("run", ""))))
                                     for s in target.get("steps", [])):
             errors.append(f"{script}: esecuzione PR assente")
     return errors

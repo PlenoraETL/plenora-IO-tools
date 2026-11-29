@@ -51,62 +51,6 @@ impl DbfExactIntegerRows {
     }
 }
 
-pub struct ShpParserInput {
-    pub(super) path: PathBuf,
-    pub(super) schema: SchemaRef,
-    pub(super) cols: Vec<ShpColumn>,
-    pub(super) dbf_layout: DbfLayout,
-    pub(super) dimensions: CoordinateDimensions,
-    pub(super) expected_shape_type: Option<&'static str>,
-    pub(super) expected_active_rows: u64,
-    pub(super) include_geometry: bool,
-    pub(super) batch_sizer: plenora_io_core::AdaptiveBatchSizer,
-    pub(super) layer: LayerContract,
-    pub(super) loss: LossReport,
-    pub(super) row_diagnostics: ShpRowDiagnosticsConfig,
-    pub(super) scope: ReadScope,
-    pub(super) cancellation: plenora_io_model::CancellationToken,
-}
-
-#[cfg(test)]
-pub fn spawn_parser(input: ShpParserInput) -> Result<Box<dyn LayerReader>> {
-    let ShpParserInput {
-        path,
-        schema,
-        cols,
-        dbf_layout,
-        dimensions,
-        expected_shape_type,
-        expected_active_rows,
-        include_geometry,
-        batch_sizer,
-        layer,
-        loss,
-        row_diagnostics,
-        scope,
-        cancellation,
-    } = input;
-    let aperto = Sorgenti::per_prove(&path, None)?.valida(match scope {
-        ReadScope::Complete => None,
-        ReadScope::AcceptedRows(n) => Some(n),
-    })?;
-    super::spawn_parser_aperto(ParserAperto {
-        aperto,
-        schema,
-        cols,
-        dbf_layout,
-        dimensions,
-        expected_shape_type,
-        expected_active_rows,
-        include_geometry,
-        batch_sizer,
-        layer,
-        loss,
-        row_diagnostics,
-        scope,
-        cancellation,
-    })
-}
 pub fn infer_shp_schema(
     path: &Path,
     limit: Option<u64>,

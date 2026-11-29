@@ -28,7 +28,6 @@ un riferimento testuale non e' una prova, un'esecuzione si'.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -56,7 +55,10 @@ PROVE: dict[str, tuple[str, ...]] = {
     ),
 }
 
-RIGA_DI_ESITO = re.compile(r"^test (?P<nome>\S+) \.\.\. (?P<esito>\w+)")
+try:
+    from .check_assurance_n1_prove import esito_harness
+except ImportError:
+    from check_assurance_n1_prove import esito_harness
 
 
 def esegui(crate: str, nomi: tuple[str, ...], cosa: str = "sonda") -> list[str]:
@@ -91,23 +93,7 @@ def esegui(crate: str, nomi: tuple[str, ...], cosa: str = "sonda") -> list[str]:
     except OSError as errore:
         return [f"{crate}: `cargo` non e' invocabile ({errore})"]
 
-    visti: dict[str, str] = {}
-    for riga in esito.stdout.splitlines():
-        trovato = RIGA_DI_ESITO.match(riga)
-        if trovato:
-            nome = trovato.group("nome")
-            if nome in visti:
-                return [f"{crate}: {cosa} «{nome}» compare due volte nell'elenco"]
-            visti[nome] = trovato.group("esito")
-
-    errori: list[str] = []
-    if esito.returncode != 0:
-        coda = "\n".join(esito.stdout.strip().splitlines()[-4:])
-        errori.append(
-            f"{crate}: il harness esce con {esito.returncode}. Un harness che "
-            f"fallisce non certifica cio' che ha elencato prima di "
-            f"fallire.\n{coda}"
-        )
+    visti, errori = esito_harness(esito, comando, crate)
     for nome in nomi:
         stato = visti.get(nome)
         if stato is None:

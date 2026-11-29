@@ -669,14 +669,6 @@ impl OpenDatasetHandle for XlsDataset {
             .as_ref()
             .map_or_else(LossReport::default, |(layout, _)| layout.loss.clone())
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -850,141 +842,124 @@ impl FormatWriter for XlsWriterState {
     }
 
     #[allow(clippy::too_many_lines)] // Serialization and verification precede the single publish point.
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |this| {
-                let mut wb = Workbook::new();
-                let sheet = wb.add_worksheet();
-                let limits = this.wkb_limits;
-                let mut wrote_header = false;
-                let mut r: u32 = 0;
-                let mut empty_cells = BTreeSet::new();
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        let mut wb = Workbook::new();
+        let sheet = wb.add_worksheet();
+        let limits = self.wkb_limits;
+        let mut wrote_header = false;
+        let mut r: u32 = 0;
+        let mut empty_cells = BTreeSet::new();
 
-                for batch in &this.batches {
-                    let cells = ValidatedArray::columns(batch.columns())?;
-                    let schema = batch.schema();
-                    let geom_idx = geometry_index(&schema);
-                    let geom_col = geom_idx
-                        .map(|index| {
-                            batch
-                                .column(index)
-                                .as_any()
-                                .downcast_ref::<BinaryArray>()
-                                .ok_or_else(|| {
-                                    err(&PublicMessage::Curated("colonna geometria non binaria"))
-                                })
+        for batch in &self.batches {
+            let cells = ValidatedArray::columns(batch.columns())?;
+            let schema = batch.schema();
+            let geom_idx = geometry_index(&schema);
+            let geom_col = geom_idx
+                .map(|index| {
+                    batch
+                        .column(index)
+                        .as_any()
+                        .downcast_ref::<BinaryArray>()
+                        .ok_or_else(|| {
+                            err(&PublicMessage::Curated("colonna geometria non binaria"))
                         })
-                        .transpose()?;
+                })
+                .transpose()?;
 
-                    if !wrote_header {
-                        let mut col: u16 = 0;
-                        for (i, f) in schema.fields().iter().enumerate() {
-                            if Some(i) != geom_idx {
-                                sheet.write_string(0, col, f.name()).map_err(xls_err)?;
-                                col += 1;
-                            }
-                        }
-                        if geom_idx.is_none() {
-                        } else if this.xy {
-                            sheet.write_string(0, col, "x").map_err(xls_err)?;
-                            sheet.write_string(0, col + 1, "y").map_err(xls_err)?;
-                        } else {
-                            sheet.write_string(0, col, "geometry").map_err(xls_err)?;
-                        }
-                        wrote_header = true;
-                        r = 1;
-                    }
-
-                    for row in 0..batch.num_rows() {
-                        let mut col: u16 = 0;
-                        for (i, _) in schema.fields().iter().enumerate() {
-                            if Some(i) != geom_idx {
-                                write_cell(sheet, r, col, &cells[i], row, &mut empty_cells)?;
-                                col += 1;
-                            }
-                        }
-                        // A null geometry still occupies a row. An omitted trailing
-                        // cell disappears from the workbook range on read; whitespace
-                        // is an explicit null WKT/XY token and keeps the row present.
-                        if geom_col.is_some_and(|column| column.is_null(row)) {
-                            sheet.write_string(r, col, " ").map_err(xls_err)?;
-                        }
-                        if let Some(geom_col) = geom_col.filter(|column| !column.is_null(row)) {
-                            // `Finalize` e non `Write`: il writer XLSX accumula i batch e
-                            // materializza il foglio in `finish`, che e' dove siamo. E'
-                            // la stessa fase che `scrittura_limitata` dichiara li'.
-                            let g = decode_wkb(geom_col.value(row), &limits).map_err(|errore| {
-                                errore.during(plenora_io_model::ErrorPhase::Finalize)
-                            })?;
-                            if this.xy {
-                                match &g.value {
-                                    WkbValue::Point(point)
-                                        if g.dimensions == CoordinateDimensions::Xy =>
-                                    {
-                                        sheet.write_number(r, col, point.x).map_err(xls_err)?;
-                                        sheet.write_number(r, col + 1, point.y).map_err(xls_err)?;
-                                    }
-                                    _ => {
-                                        return Err(err(&PublicMessage::Curated(
-                                            "encoding xy richiede geometrie Point strettamente XY",
-                                        )))
-                                    }
-                                }
-                            } else {
-                                sheet
-                                    .write_string(
-                                        r,
-                                        col,
-                                        format_wkt(&g).map_err(|errore| {
-                                            errore.during(plenora_io_model::ErrorPhase::Finalize)
-                                        })?,
-                                    )
-                                    .map_err(xls_err)?;
-                            }
-                        }
-                        r += 1;
+            if !wrote_header {
+                let mut col: u16 = 0;
+                for (i, f) in schema.fields().iter().enumerate() {
+                    if Some(i) != geom_idx {
+                        sheet.write_string(0, col, f.name()).map_err(xls_err)?;
+                        col += 1;
                     }
                 }
+                if geom_idx.is_none() {
+                } else if self.xy {
+                    sheet.write_string(0, col, "x").map_err(xls_err)?;
+                    sheet.write_string(0, col + 1, "y").map_err(xls_err)?;
+                } else {
+                    sheet.write_string(0, col, "geometry").map_err(xls_err)?;
+                }
+                wrote_header = true;
+                r = 1;
+            }
 
-                let buf =
-                    empty_strings::encode(wb.save_to_buffer().map_err(xls_err)?, &empty_cells)?;
-                let mut temp = tempfile::Builder::new().suffix(".xlsx").tempfile_in(
-                    this.path
-                        .parent()
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .unwrap_or_else(|| std::path::Path::new(".")),
-                )?;
-                temp.as_file_mut().write_all(&buf)?;
-                temp.as_file_mut().flush()?;
+            for row in 0..batch.num_rows() {
+                let mut col: u16 = 0;
+                for (i, _) in schema.fields().iter().enumerate() {
+                    if Some(i) != geom_idx {
+                        write_cell(sheet, r, col, &cells[i], row, &mut empty_cells)?;
+                        col += 1;
+                    }
+                }
+                // A null geometry still occupies a row. An omitted trailing
+                // cell disappears from the workbook range on read; whitespace
+                // is an explicit null WKT/XY token and keeps the row present.
+                if geom_col.is_some_and(|column| column.is_null(row)) {
+                    sheet.write_string(r, col, " ").map_err(xls_err)?;
+                }
+                if let Some(geom_col) = geom_col.filter(|column| !column.is_null(row)) {
+                    // `Finalize` e non `Write`: il writer XLSX accumula i batch e
+                    // materializza il foglio in `finish`, che e' dove siamo. E'
+                    // la stessa fase che `scrittura_limitata` dichiara li'.
+                    let g = decode_wkb(geom_col.value(row), &limits)
+                        .map_err(|errore| errore.during(plenora_io_model::ErrorPhase::Finalize))?;
+                    if self.xy {
+                        match &g.value {
+                            WkbValue::Point(point) if g.dimensions == CoordinateDimensions::Xy => {
+                                sheet.write_number(r, col, point.x).map_err(xls_err)?;
+                                sheet.write_number(r, col + 1, point.y).map_err(xls_err)?;
+                            }
+                            _ => {
+                                return Err(err(&PublicMessage::Curated(
+                                    "encoding xy richiede geometrie Point strettamente XY",
+                                )))
+                            }
+                        }
+                    } else {
+                        sheet
+                            .write_string(
+                                r,
+                                col,
+                                format_wkt(&g).map_err(|errore| {
+                                    errore.during(plenora_io_model::ErrorPhase::Finalize)
+                                })?,
+                            )
+                            .map_err(xls_err)?;
+                    }
+                }
+                r += 1;
+            }
+        }
 
-                Ok((this, temp))
-            },
-            |(this, temp)| {
-                this.metadata_check.compare(
-                    &XlsDriver,
-                    plenora_io_core::loss_table::NativeDriver::Xls,
-                    temp.path(),
-                )
-            },
-            |(this, temp)| {
-                let (bytes, outcome) = publish_file_atomic_limited(
-                    temp,
-                    &this.path,
-                    this.durable,
-                    this.max_output_bytes,
-                    &this.contesto,
-                )?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |(this, _)| std::mem::take(&mut this.loss),
-        )
+        let buf = empty_strings::encode(wb.save_to_buffer().map_err(xls_err)?, &empty_cells)?;
+        let mut temp = tempfile::Builder::new().suffix(".xlsx").tempfile_in(
+            self.path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new(".")),
+        )?;
+        temp.as_file_mut().write_all(&buf)?;
+        temp.as_file_mut().flush()?;
+        self.loss.merge(&self.metadata_check.compare(
+            &XlsDriver,
+            plenora_io_core::loss_table::NativeDriver::Xls,
+            temp.path(),
+        )?);
+        let (bytes, outcome) = publish_file_atomic_limited(
+            temp,
+            &self.path,
+            self.durable,
+            self.max_output_bytes,
+            &self.contesto,
+        )?;
+        Ok(Published {
+            bytes,
+            loss: self.loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

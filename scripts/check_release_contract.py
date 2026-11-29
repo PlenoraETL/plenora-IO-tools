@@ -4260,7 +4260,13 @@ def verifica_policy_prove(root=ROOT):
                     'passo_pesante fuzz_campagna_completa python3 scripts/fuzz_release.py'):
         if command not in runner:
             errors.append('checkpoint: prova finita assente: ' + command)
-    if 'run: python3 scripts/fuzz_release.py --execute' not in ci:
+    try:
+        from .piano_gate import gate_invocati, piano
+    except ImportError:
+        from piano_gate import gate_invocati, piano
+    linked = gate_invocati(re.sub(r'(?m)^\s*run:\s*', '', ci))
+    if not any(g['gate'] in linked and g.get('argv', [])[1:] == ['scripts/fuzz_release.py', '--execute']
+               for g in piano()):
         errors.append('CI senza replay finito')
     if 'run: ./scripts/check-windows-filegdb-benchmark.ps1' in ci:
         errors.append('benchmark storico ancora bloccante')

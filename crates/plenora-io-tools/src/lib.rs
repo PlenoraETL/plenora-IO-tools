@@ -343,10 +343,10 @@ fn layer_json(l: &LayerContract) -> Value {
 /// Un flag fuori intervallo, o limiti che non superano la validazione del
 /// modello: in entrambi i casi si fallisce chiuso invece di degradare a un
 /// default che l'utente non ha chiesto.
-fn read_pipeline(cli: &Cli) -> Result<ReadOptions, PlenoraIoError> {
+fn read_pipeline(cli: &operazioni::Richiesta) -> Result<ReadOptions, PlenoraIoError> {
     let bundle = PipelineBudget::builder()
         .limits(cli.limits)
-        .cancellation(cli.cancellazione.clone())
+        .cancellation(cli.cancellation.clone())
         .build()?;
     let mut opts = ReadOptions::from_read_parts(bundle.into_read_parts());
     opts.limiti_archivio = cli.archive_limits;
@@ -360,10 +360,12 @@ fn read_pipeline(cli: &Cli) -> Result<ReadOptions, PlenoraIoError> {
 ///
 /// Un flag fuori intervallo, o limiti che non superano la validazione del
 /// modello.
-fn convert_pipeline(cli: &Cli) -> Result<(ReadOptions, WriteOptions), PlenoraIoError> {
+fn convert_pipeline(
+    cli: &operazioni::Richiesta,
+) -> Result<(ReadOptions, WriteOptions), PlenoraIoError> {
     let bundle = PipelineBudget::builder()
         .limits(cli.limits)
-        .cancellation(cli.cancellazione.clone())
+        .cancellation(cli.cancellation.clone())
         .build()?;
     let (read, write) = bundle.into_convert_parts().into_parts();
     Ok((
@@ -391,7 +393,7 @@ fn opts_uniti(
     risultato
 }
 
-fn read_options(cli: &Cli) -> Result<ReadOptions, PlenoraIoError> {
+fn read_options(cli: &operazioni::Richiesta) -> Result<ReadOptions, PlenoraIoError> {
     // Finding #3: il budget deve riflettere i flag CLI. Fallire chiuso qui
     // preserva la semantica fail-closed dichiarata dal componente: un flag
     // fuori intervallo non deve degradare silenziosamente a un default.
@@ -407,7 +409,8 @@ fn read_options(cli: &Cli) -> Result<ReadOptions, PlenoraIoError> {
     // La precedenza e' quella dichiarata dal README e fissata da
     // `opts_uniti_preserva_precedenza_direzionale`: la direzionale sovrascrive
     // la comune, per chiave.
-    let mut opzioni = read_pipeline(cli)?.with_format_options(opts_uniti(&cli.opts, &cli.in_opts));
+    let mut opzioni =
+        read_pipeline(cli)?.with_format_options(opts_uniti(&cli.options, &cli.input_options));
     opzioni.assume_crs.clone_from(&cli.assume_crs);
     opzioni.row_limit = cli.limit.map(|limit| limit as u64);
     Ok(opzioni)
@@ -424,10 +427,12 @@ pub fn cmd_catalog() -> Value {
     catalog_document_con(driver_filegdb::runtime_available())
 }
 
-fn open_source(cli: &Cli) -> Result<(Box<dyn FormatDriver>, PathBuf), (i32, Value)> {
+fn open_source(
+    cli: &operazioni::Richiesta,
+) -> Result<(Box<dyn FormatDriver>, PathBuf), (i32, Value)> {
     let path = PathBuf::from(
-        cli.positionals
-            .first()
+        cli.source
+            .as_ref()
             .ok_or_else(|| usage_err(&PublicMessage::Curated("manca il percorso del file")))?,
     );
     // Una voce ZIP dentro l'archivio e' un archivio annidato, prima della
@@ -452,7 +457,7 @@ fn open_source(cli: &Cli) -> Result<(Box<dyn FormatDriver>, PathBuf), (i32, Valu
 }
 
 fn selected_layer_id(
-    cli: &Cli,
+    cli: &operazioni::Richiesta,
     dataset: &dyn plenora_io_core::driver::OpenDatasetHandle,
 ) -> Result<u32, (i32, Value)> {
     plenora_io_core::driver::select_layer(
@@ -498,11 +503,26 @@ fn layer_status(
 /// La busta d'errore del contratto comune quando la sorgente non si apre, il
 /// formato non si riconosce o le opzioni non sono ammesse.
 pub fn cmd_inspect(cli: &Cli) -> CliResult {
+    let richiesta = operazioni::Richiesta::da_cli(cli);
+    esegui_inspect(&richiesta)
+}
+
+type DescrizioneAperta = (
+    Box<dyn FormatDriver>,
+    Box<dyn plenora_io_core::driver::OpenDatasetHandle>,
+);
+
+fn apri_descrizione(cli: &operazioni::Richiesta) -> Result<DescrizioneAperta, (i32, Value)> {
     let (driver, path) = open_source(cli)?;
     let mut ropts = read_options(cli).map_err(map_err)?;
     let ds = driver
         .open(cli_source(cli, path, &mut ropts)?, ropts)
         .map_err(map_err)?;
+    Ok((driver, ds))
+}
+
+fn esegui_inspect(cli: &operazioni::Richiesta) -> CliResult {
+    let (driver, ds) = apri_descrizione(cli)?;
     let fidelity = ds.fidelity_assessment();
     let layers: Vec<Value> = ds
         .layers()
@@ -534,11 +554,12 @@ pub fn cmd_inspect(cli: &Cli) -> CliResult {
 ///
 /// Come `cmd_inspect`: la sorgente e' lo stesso ingresso.
 pub fn cmd_layers(cli: &Cli) -> CliResult {
-    let (driver, path) = open_source(cli)?;
-    let mut ropts = read_options(cli).map_err(map_err)?;
-    let ds = driver
-        .open(cli_source(cli, path, &mut ropts)?, ropts)
-        .map_err(map_err)?;
+    let richiesta = operazioni::Richiesta::da_cli(cli);
+    esegui_layers(&richiesta)
+}
+
+fn esegui_layers(cli: &operazioni::Richiesta) -> CliResult {
+    let (driver, ds) = apri_descrizione(cli)?;
     let fidelity = ds.fidelity_assessment();
     let layers: Vec<Value> = ds
         .layers()
@@ -571,7 +592,7 @@ pub fn cmd_layers(cli: &Cli) -> CliResult {
 /// ogni richiesta: sintatticamente valido e semanticamente inerte, perche'
 /// nessuno poteva annullarlo. Il reader interrogava un canale che non aveva un
 /// altro capo.
-fn read_request(cli: &Cli, layer_id: u32, scope: ReadScope) -> ReadRequest {
+fn read_request(cli: &operazioni::Richiesta, layer_id: u32, scope: ReadScope) -> ReadRequest {
     ReadRequest {
         layer: plenora_io_model::contract::LayerId(layer_id),
         projected_fields: None,
@@ -580,7 +601,7 @@ fn read_request(cli: &Cli, layer_id: u32, scope: ReadScope) -> ReadRequest {
         spatial_pruning_hint: None,
         scope,
         batch_target: BatchTarget::default(),
-        cancellation: cli.cancellazione.clone(),
+        cancellation: cli.cancellation.clone(),
     }
 }
 
@@ -601,7 +622,7 @@ const fn esito_di_pubblicazione(esito: PublishOutcome) -> &'static str {
 /// Conserva il giudizio invece dei dati. Senza limite arriva a EOF; con
 /// limite valida il prefisso richiesto senza esaminare la coda.
 fn legge_senza_consegnare(
-    cli: &Cli,
+    cli: &operazioni::Richiesta,
     ds: &dyn plenora_io_core::driver::OpenDatasetHandle,
     driver: &dyn FormatDriver,
     contract: &LayerContract,
@@ -648,7 +669,7 @@ fn legge_senza_consegnare(
 /// dichiara. Le due devono rifiutare lo stesso insieme, e
 /// `tests/schemi_io_read.rs` lo verifica invocando il binario sugli esempi
 /// invalidi dello schema.
-fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
+fn ingresso_ammissibile(cli: &operazioni::Richiesta) -> Result<(), (i32, Value)> {
     // Opzioni indirizzate a un sink che non esistera'.
     //
     // Senza `--output` non si crea nessun writer, quindi `--out-opt` e
@@ -660,7 +681,7 @@ fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
     // E' lo stesso principio che governa `--in-opt`: un'opzione accettata e
     // senza effetto e' indistinguibile da una applicata, e chi la scrive
     // crede di aver cambiato qualcosa.
-    if cli.output.is_none() && (!cli.out_opts.is_empty() || cli.durable) {
+    if cli.destination.is_none() && (!cli.output_options.is_empty() || cli.durable) {
         return Err(local_err_doc(
             plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
@@ -671,7 +692,7 @@ fn ingresso_ammissibile(cli: &Cli) -> Result<(), (i32, Value)> {
         ));
     }
 
-    if cli.limit.is_some() && cli.output.is_some() {
+    if cli.limit.is_some() && cli.destination.is_some() {
         return Err(local_err_doc(
             plenora_io_model::error_table::Situation::InvalidConfiguration,
             &PublicMessage::Curated(
@@ -772,22 +793,10 @@ fn piano_di_scrittura(
     plenora_io_core::ewkb::PreparedWrite::new(&original, sink, limiti)
 }
 
-/// `io.write` pubblica un dataset Arrow nel formato nominato, con fedeltà di ingresso e scrittura
-/// distinte e giudizio combinato.
-///
-/// Restituisce la busta d’errore comune per formato assente o fuori
-/// catalogo e rifiuti del sink.
-///
-/// # Errors
-///
-/// La busta d'errore del contratto comune. Fra i casi propri: `CLI_USAGE`
-/// per un `--to` fuori dal catalogo, l'errore d'uso senza `--to`, e i rifiuti
-/// di capacita' del formato di destinazione.
-pub fn cmd_write(cli: &Cli) -> CliResult {
-    cmd_write_inner(cli)
-}
-
-fn map_write_err(cli: &Cli, error: plenora_io_model::PlenoraIoError) -> (i32, Value) {
+fn map_write_err(
+    cli: &operazioni::Richiesta,
+    error: plenora_io_model::PlenoraIoError,
+) -> (i32, Value) {
     let output_read = error.category == ErrorCategory::ResourceLimit
         && error.phase == plenora_io_model::ErrorPhase::Read
         && error.situazione
@@ -807,14 +816,31 @@ fn map_write_err(cli: &Cli, error: plenora_io_model::PlenoraIoError) -> (i32, Va
     (code, document)
 }
 
-fn cmd_write_inner(cli: &Cli) -> CliResult {
+/// `io.write` pubblica un dataset Arrow nel formato nominato, con fedeltà di ingresso e scrittura
+/// distinte e giudizio combinato.
+///
+/// Restituisce la busta d’errore comune per formato assente o fuori
+/// catalogo e rifiuti del sink.
+///
+/// # Errors
+///
+/// La busta d'errore del contratto comune. Fra i casi propri: `CLI_USAGE`
+/// per un `--to` fuori dal catalogo, l'errore d'uso senza `--to`, e i rifiuti
+/// di capacita' del formato di destinazione.
+pub fn cmd_write(cli: &Cli) -> CliResult {
+    let mut richiesta = operazioni::Richiesta::da_cli(cli);
+    richiesta.destination = cli.positionals.get(1).map(PathBuf::from);
+    esegui_write(&richiesta)
+}
+
+fn esegui_write(cli: &operazioni::Richiesta) -> CliResult {
     let map_err = |error| map_write_err(cli, error);
-    if cli.positionals.len() < 2 {
+    if cli.source.is_none() || cli.destination.is_none() {
         return Err(usage_err(&PublicMessage::Curated(
             "write richiede <ingresso.arrow> <destinazione> --to <formato>",
         )));
     }
-    let Some(formato) = cli.to.as_deref() else {
+    let Some(formato) = cli.target_format.as_deref() else {
         // Un default qui sarebbe la scelta implicita che il profilo vieta:
         // meglio un rifiuto che nomina la mancanza.
         return Err(usage_err(&PublicMessage::Curated(
@@ -823,84 +849,53 @@ fn cmd_write_inner(cli: &Cli) -> CliResult {
         )));
     };
 
-    let in_path = PathBuf::from(&cli.positionals[0]);
+    let in_path = cli
+        .source
+        .clone()
+        .ok_or_else(|| usage_err(&PublicMessage::Curated("manca il percorso del file")))?;
     // Letto **prima** che la sorgente vada al lettore: il content type del
     // payload si misura sui byte d'ingresso -- file, stdin o voce d'archivio,
     // mai il posizionale quando e' solo un nome logico.
     let content_type_ingresso =
         content_type_della_sorgente(&cli_sorgente(cli, in_path.clone())?, &cli.archive_limits);
-    let out_path = PathBuf::from(&cli.positionals[1]);
     let sorgente = driver_ipc::IpcDriver;
     let sink = driver_per_formato(formato)?;
 
-    let (mut ropts, mut wopts) = convert_pipeline(cli).map_err(map_err)?;
+    let (mut ropts, wopts) = convert_pipeline(cli).map_err(map_err)?;
     ropts.assume_crs.clone_from(&cli.assume_crs);
-    ropts.format_options = opts_uniti(&cli.opts, &cli.in_opts);
+    ropts.format_options = opts_uniti(&cli.options, &cli.input_options);
     let ds = sorgente
         .open(cli_source(cli, in_path, &mut ropts)?, ropts)
         .map_err(map_err)?;
 
     let selezionati =
         strati_da_pubblicare(ds.layers(), Some(selected_layer_id(cli, ds.as_ref())?))?;
-    let plenora_io_core::ewkb::PreparedWrite {
-        plan: piano,
-        conversions: conversioni,
-        properties,
-    } = piano_di_scrittura(&selezionati, sink.descriptor(), wopts.wkb_limits()).map_err(map_err)?;
-    wopts = wopts.with_property_plans(properties);
-    wopts.durable = cli.durable;
-    wopts.format_options = opts_uniti(&cli.opts, &cli.out_opts);
-    let mut writer = sink
-        .create(Sink::Path(out_path), &piano, &wopts)
-        .map_err(map_err)?;
-
-    let mut righe_totali = 0usize;
-    let mut perdita_in_ingresso = LossReport::default();
-    let mut rapporti = Vec::new();
-    for (indice, strato) in selezionati.iter().enumerate() {
-        let mut reader = ds
-            .open_layer_reader(&read_request(cli, strato.id.0, ReadScope::Complete))
-            .map_err(map_err)?;
-        let sink_layer =
-            plenora_io_model::contract::LayerId(u32::try_from(indice).map_err(|_| {
-                map_err(PlenoraIoError::limite_redatto(&PublicMessage::Curated(
-                    "numero di layer non rappresentabile",
-                )))
-            })?);
-        let (righe, batch) = trasferisci_layer(
-            reader.as_mut(),
-            writer.as_mut(),
-            sink_layer,
-            conversioni[indice].as_ref(),
-        )
-        .map_err(map_err)?;
-        perdita_in_ingresso.merge(&reader.loss_report());
-        righe_totali = righe_totali.checked_add(righe).ok_or_else(|| {
-            map_err(
-                plenora_io_model::quota::Quota::Rows.exceeded(plenora_io_model::ErrorPhase::Read),
-            )
-        })?;
-        rapporti.push(json!({"name": strato.name, "rows": righe, "batches": batch}));
-    }
-    let pubblicato = writer.finish().map_err(map_err)?;
-    let fedelta_ingresso = ds
-        .fidelity_assessment()
-        .with_loss_report(&perdita_in_ingresso);
-    let combinata = combined_fidelity(&fedelta_ingresso, &pubblicato.fidelity);
-
-    let ingresso = fidelity_doc(&fedelta_ingresso)?;
-    let scrittura = fidelity_doc(&pubblicato.fidelity)?;
-    let complessiva = fidelity_doc(&combinata)?;
-    let perdita_ingresso = loss_doc(&fedelta_ingresso, &perdita_in_ingresso)?;
-    let perdita_scrittura = loss_doc(&pubblicato.fidelity, &pubblicato.loss)?;
-    busta::diagnostica_entro_il_totale(&[
-        ("input_fidelity", &ingresso),
-        ("write_fidelity", &scrittura),
-        ("fidelity", &complessiva),
-        ("input_loss", &perdita_ingresso),
-        ("write_loss", &perdita_scrittura),
-    ])
-    .map_err(|_| budget_err())?;
+    let (pubblicato, rapporti, righe_totali, perdita_in_ingresso) = pubblica_selezione(
+        cli,
+        ds.as_ref(),
+        &selezionati,
+        sink.as_ref(),
+        wopts,
+        LossReport::default(),
+        (
+            &map_err,
+            || plenora_io_model::quota::Quota::Rows.exceeded(plenora_io_model::ErrorPhase::Read),
+            "numero di layer non rappresentabile",
+        ),
+    )?;
+    let [ingresso, scrittura, complessiva, perdita_ingresso, perdita_scrittura] =
+        diagnostiche_trasferimento(
+            ds.as_ref(),
+            &pubblicato,
+            &perdita_in_ingresso,
+            [
+                "input_fidelity",
+                "write_fidelity",
+                "fidelity",
+                "input_loss",
+                "write_loss",
+            ],
+        )?;
 
     Ok(json!({
         "format": sink.descriptor().id(),
@@ -933,6 +928,11 @@ fn cmd_write_inner(cli: &Cli) -> CliResult {
 /// `SINK_OPTIONS_WITHOUT_SINK` quando le opzioni del sink arrivano senza
 /// destinazione, e i rifiuti di capacita' del sink Arrow.
 pub fn cmd_read(cli: &Cli) -> CliResult {
+    let richiesta = operazioni::Richiesta::da_cli(cli);
+    esegui_read(&richiesta)
+}
+
+fn esegui_read(cli: &operazioni::Richiesta) -> CliResult {
     let (driver, path) = open_source(cli)?;
     let mut ropts = read_options(cli).map_err(map_err)?;
     let ds = driver
@@ -1008,7 +1008,7 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
     // consegnano.
     ingresso_ammissibile(cli)?;
 
-    let Some(uscita) = cli.output.clone() else {
+    let Some(uscita) = cli.destination.clone() else {
         return legge_senza_consegnare(
             cli,
             ds.as_ref(),
@@ -1037,7 +1037,7 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
     // chiesto.
     let (_, mut wopts) = convert_pipeline(cli).map_err(map_err)?;
     wopts.durable = cli.durable;
-    wopts.format_options = opts_uniti(&cli.opts, &cli.out_opts);
+    wopts.format_options = opts_uniti(&cli.options, &cli.output_options);
     let mut writer = sink
         .create(Sink::Path(uscita.clone()), &piano, &wopts)
         .map_err(map_err)?;
@@ -1077,12 +1077,99 @@ pub fn cmd_read(cli: &Cli) -> CliResult {
         "batches": batches,
         "truncated": false,
         "delivered": {
-            "content_type": content_type_consegnato(&cli.out_opts),
+            "content_type": content_type_consegnato(&cli.output_options),
             "interchange_contract": "plenora-arrow-interchange-v1",
             "bytes_written": byte,
             "publish_outcome": esito_di_pubblicazione(pubblicato.outcome),
         },
     }))
+}
+
+// Preparazione e trasferimento comuni; i chiamanti conservano selezione e rifiuti.
+type TrasferimentoPubblicato = (plenora_io_core::Published, Vec<Value>, usize, LossReport);
+
+fn pubblica_selezione(
+    cli: &operazioni::Richiesta,
+    ds: &dyn plenora_io_core::driver::OpenDatasetHandle,
+    selezionati: &[LayerContract],
+    sink: &dyn FormatDriver,
+    mut wopts: WriteOptions,
+    mut perdita_in_ingresso: LossReport,
+    failure: ErroriTrasferimento<'_>,
+) -> Result<TrasferimentoPubblicato, (i32, Value)> {
+    let map_err = failure.0;
+    let out_path = cli
+        .destination
+        .clone()
+        .ok_or_else(|| usage_err(&PublicMessage::Curated("manca la destinazione")))?;
+    let plenora_io_core::ewkb::PreparedWrite {
+        plan: piano,
+        conversions: conversioni,
+        properties,
+    } = piano_di_scrittura(selezionati, sink.descriptor(), wopts.wkb_limits()).map_err(map_err)?;
+    wopts = wopts.with_property_plans(properties);
+    wopts.durable = cli.durable;
+    wopts.format_options = opts_uniti(&cli.options, &cli.output_options);
+    let mut writer = sink
+        .create(Sink::Path(out_path), &piano, &wopts)
+        .map_err(map_err)?;
+
+    let mut righe_totali = 0usize;
+
+    let mut rapporti = Vec::new();
+    for (indice, strato) in selezionati.iter().enumerate() {
+        let mut reader = ds
+            .open_layer_reader(&read_request(cli, strato.id.0, ReadScope::Complete))
+            .map_err(map_err)?;
+        let sink_layer =
+            plenora_io_model::contract::LayerId(u32::try_from(indice).map_err(|_| {
+                map_err(PlenoraIoError::limite_redatto(&PublicMessage::Curated(
+                    failure.2,
+                )))
+            })?);
+        let (righe, batch) = trasferisci_layer(
+            reader.as_mut(),
+            writer.as_mut(),
+            sink_layer,
+            conversioni[indice].as_ref(),
+        )
+        .map_err(map_err)?;
+        perdita_in_ingresso.merge(&reader.loss_report());
+        righe_totali = righe_totali
+            .checked_add(righe)
+            .ok_or_else(|| map_err((failure.1)()))?;
+        rapporti.push(json!({"name": strato.name, "rows": righe, "batches": batch}));
+    }
+    let pubblicato = writer.finish().map_err(map_err)?;
+    Ok((pubblicato, rapporti, righe_totali, perdita_in_ingresso))
+}
+
+type ErroriTrasferimento<'a> = (
+    &'a dyn Fn(PlenoraIoError) -> (i32, Value),
+    fn() -> PlenoraIoError,
+    &'static str,
+);
+
+fn diagnostiche_trasferimento(
+    ds: &dyn plenora_io_core::driver::OpenDatasetHandle,
+    pubblicato: &plenora_io_core::Published,
+    perdita: &LossReport,
+    nomi: [&str; 5],
+) -> Result<[Value; 5], (i32, Value)> {
+    let ingresso = ds.fidelity_assessment().with_loss_report(perdita);
+    let combinata = combined_fidelity(&ingresso, &pubblicato.fidelity);
+    let documenti = [
+        fidelity_doc(&ingresso)?,
+        fidelity_doc(&pubblicato.fidelity)?,
+        fidelity_doc(&combinata)?,
+        loss_doc(&ingresso, perdita)?,
+        loss_doc(&pubblicato.fidelity, &pubblicato.loss)?,
+    ];
+    busta::diagnostica_entro_il_totale(&std::array::from_fn::<_, 5, _>(|i| {
+        (nomi[i], &documenti[i])
+    }))
+    .map_err(|_| budget_err())?;
+    Ok(documenti)
 }
 
 /// Trasferisce un layer custodendo un solo batch: il primo `next_batch` completa la verifica
@@ -1135,14 +1222,20 @@ fn trasferisci_layer(
 // La pipeline di conversione è operation-atomic: apertura, validazione fino a
 // EOF, trasferimento batch e pubblicazione devono restare in un'unica sequenza
 // leggibile, con i fallimenti nell'ordine esatto in cui la CLI li espone.
-#[allow(clippy::too_many_lines)]
 /// # Errors
 ///
 /// La busta d'errore del contratto comune. Fra i casi propri: l'errore d'uso
 /// senza i due formati espliciti, `CLI_USAGE` per un identificatore fuori
 /// dal catalogo, e i rifiuti di capacita' dei due formati.
 pub fn cmd_convert(cli: &Cli) -> CliResult {
-    if cli.positionals.len() < 2 {
+    let mut richiesta = operazioni::Richiesta::da_cli(cli);
+    richiesta.destination = cli.positionals.get(1).map(PathBuf::from);
+    esegui_convert(&richiesta)
+}
+
+#[allow(clippy::too_many_lines)] // Ordine dei rifiuti della pipeline atomica.
+fn esegui_convert(cli: &operazioni::Richiesta) -> CliResult {
+    if cli.source.is_none() || cli.destination.is_none() {
         return Err(usage_err(&PublicMessage::Curated(
             "convert richiede <ingresso> <uscita> --from <formato> --to <formato>",
         )));
@@ -1167,15 +1260,19 @@ pub fn cmd_convert(cli: &Cli) -> CliResult {
     // l'operazione richiede un formato esplicito. Dedurre era comodo e diceva
     // una cosa falsa: che `.json` significhi GeoJSON, che un percorso senza
     // estensione non abbia formato, e che il nome di un file sia un contratto.
-    let (Some(nome_ingresso), Some(nome_uscita)) = (cli.from_.as_deref(), cli.to.as_deref()) else {
+    let (Some(nome_ingresso), Some(nome_uscita)) =
+        (cli.source_format.as_deref(), cli.target_format.as_deref())
+    else {
         return Err(usage_err(&PublicMessage::Curated(
             "convert richiede --from <formato> e --to <formato>: i due formati \
              sono espliciti e non si deducono dalle estensioni. Gli \
              identificatori sono quelli di io.catalog",
         )));
     };
-    let in_path = PathBuf::from(&cli.positionals[0]);
-    let out_path = PathBuf::from(&cli.positionals[1]);
+    let in_path = cli
+        .source
+        .clone()
+        .ok_or_else(|| usage_err(&PublicMessage::Curated("manca il percorso del file")))?;
     let src = driver_per_formato(nome_ingresso)?;
     let dst = driver_per_formato(nome_uscita)?;
     // Finding #3 (follow-up review 2026-08-15): reader e writer devono avere
@@ -1189,13 +1286,13 @@ pub fn cmd_convert(cli: &Cli) -> CliResult {
     // I due rami escono dalle stesse parti, quindi condividono il context:
     // contatori indipendenti, memoria e spill contati una volta sola, e il
     // writer vede l'input osservato dal reader (INV-6).
-    let (mut ropts, mut wopts) = convert_pipeline(cli).map_err(map_err)?;
+    let (mut ropts, wopts) = convert_pipeline(cli).map_err(map_err)?;
     ropts.assume_crs.clone_from(&cli.assume_crs);
     // Finding #11 della review 2026-08-15: `--opt` era accettato dal parser
     // ma non consumato da `convert`. Ora `--opt` fa da base comune per
     // ingresso e uscita; `--in-opt` (e `--out-opt`) sovrascrivono per chiave
     // la stessa opzione, come dichiarato dal README.
-    ropts.format_options = opts_uniti(&cli.opts, &cli.in_opts);
+    ropts.format_options = opts_uniti(&cli.options, &cli.input_options);
     let ds = src
         .open_selected(
             cli_source(cli, in_path, &mut ropts)?,
@@ -1231,22 +1328,6 @@ pub fn cmd_convert(cli: &Cli) -> CliResult {
     {
         return Err(map_err(rifiuto));
     }
-    let plenora_io_core::ewkb::PreparedWrite {
-        plan,
-        conversions: da_ewkb,
-        properties,
-    } = piano_di_scrittura(&selected, dst.descriptor(), wopts.wkb_limits()).map_err(map_err)?;
-    wopts = wopts.with_property_plans(properties);
-    wopts.durable = cli.durable;
-    // Finding #11: vedi commento speculare in `ropts`.
-    wopts.format_options = opts_uniti(&cli.opts, &cli.out_opts);
-    let mut writer = dst
-        .create(Sink::Path(out_path), &plan, &wopts)
-        .map_err(map_err)?;
-
-    // L'i-esimo layer sorgente scrive nel LayerId(i) del piano di destinazione.
-    let mut layer_reports = Vec::new();
-    let mut total_rows = 0usize;
     let mut read_loss = LossReport::default();
     if cli.layer.is_none()
         && ds.explicit_layer().is_none()
@@ -1268,54 +1349,37 @@ pub fn cmd_convert(cli: &Cli) -> CliResult {
             }
         }
     }
-    for (sink_idx, l) in selected.iter().enumerate() {
-        let mut reader = ds
-            .open_layer_reader(&read_request(cli, l.id.0, ReadScope::Complete))
-            .map_err(map_err)?;
-        let sink_layer =
-            plenora_io_model::contract::LayerId(u32::try_from(sink_idx).map_err(|_| {
-                map_err(PlenoraIoError::limite_redatto(&PublicMessage::Curated(
-                    "numero di layer sorgente non rappresentabile",
-                )))
-            })?);
-        let (rows, batches) = trasferisci_layer(
-            reader.as_mut(),
-            writer.as_mut(),
-            sink_layer,
-            da_ewkb[sink_idx].as_ref(),
-        )
-        .map_err(map_err)?;
-        read_loss.merge(&reader.loss_report());
-        total_rows = total_rows.checked_add(rows).ok_or_else(|| {
-            map_err(PlenoraIoError::limite_redatto(&PublicMessage::Curated(
-                "overflow nel conteggio totale righe CLI",
-            )))
-        })?;
-        layer_reports.push(json!({"name": l.name, "rows": rows, "batches": batches}));
-    }
-    let published = writer.finish().map_err(map_err)?;
-    let read_fidelity = ds.fidelity_assessment().with_loss_report(&read_loss);
-    let conversion_fidelity = combined_fidelity(&read_fidelity, &published.fidelity);
-
+    let (published, layer_reports, total_rows, read_loss) = pubblica_selezione(
+        cli,
+        ds.as_ref(),
+        &selected,
+        dst.as_ref(),
+        wopts,
+        read_loss,
+        (
+            &map_err,
+            || {
+                PlenoraIoError::limite_redatto(&PublicMessage::Curated(
+                    "overflow nel conteggio totale righe CLI",
+                ))
+            },
+            "numero di layer sorgente non rappresentabile",
+        ),
+    )?;
     let outcome = esito_di_pubblicazione(published.outcome);
-    // Le cinque sezioni si costruiscono prima, perche' il tetto complessivo si
-    // verifica sull'insieme: i tetti per sezione non delimitano l'aggregato.
-    let lettura = fidelity_doc(&read_fidelity)?;
-    let scrittura = fidelity_doc(&published.fidelity)?;
-    let conversione = fidelity_doc(&conversion_fidelity)?;
-    let perdita_in_lettura = loss_doc(&read_fidelity, &read_loss)?;
-    let perdita_in_scrittura = loss_doc(&published.fidelity, &published.loss)?;
-    // Il tetto complessivo vale sempre: era condizionato al v2 perche' il v1
-    // congelato non aveva budget da rispettare, e con un protocollo solo la
-    // condizione non ha piu' un secondo caso.
-    busta::diagnostica_entro_il_totale(&[
-        ("read_fidelity", &lettura),
-        ("write_fidelity", &scrittura),
-        ("conversion_fidelity", &conversione),
-        ("read_loss", &perdita_in_lettura),
-        ("write_loss", &perdita_in_scrittura),
-    ])
-    .map_err(|_| budget_err())?;
+    let [lettura, scrittura, conversione, perdita_in_lettura, perdita_in_scrittura] =
+        diagnostiche_trasferimento(
+            ds.as_ref(),
+            &published,
+            &read_loss,
+            [
+                "read_fidelity",
+                "write_fidelity",
+                "conversion_fidelity",
+                "read_loss",
+                "write_loss",
+            ],
+        )?;
     Ok(json!({
 
         "from": src.descriptor().id(),
@@ -1683,7 +1747,10 @@ mod conformance_tests;
 /// La sorgente della riga di comando: il primo posizionale, con i byte di
 /// `--source-stdin` e la voce di `--archive-entry`. Una sola costruzione per
 /// tutti i comandi.
-fn cli_sorgente(cli: &Cli, path: PathBuf) -> Result<plenora_io_core::Sorgente, (i32, Value)> {
+fn cli_sorgente(
+    cli: &operazioni::Richiesta,
+    path: PathBuf,
+) -> Result<plenora_io_core::Sorgente, (i32, Value)> {
     let base = match &cli.source_bytes {
         Some(dati) => plenora_io_core::Sorgente::Byte {
             nome: path
@@ -1703,14 +1770,23 @@ fn cli_sorgente(cli: &Cli, path: PathBuf) -> Result<plenora_io_core::Sorgente, (
 }
 
 /// La `Source` da passare al driver, con i byte affidati a `ropts`.
-fn cli_source(cli: &Cli, path: PathBuf, ropts: &mut ReadOptions) -> Result<Source, (i32, Value)> {
+fn cli_source(
+    cli: &operazioni::Richiesta,
+    path: PathBuf,
+    ropts: &mut ReadOptions,
+) -> Result<Source, (i32, Value)> {
     Ok(cli_sorgente(cli, path)?.per_lettura(ropts))
 }
 
 fn cmd_archive_list(cli: &Cli) -> CliResult {
+    let richiesta = operazioni::Richiesta::da_cli(cli);
+    esegui_archive_list(&richiesta)
+}
+
+fn esegui_archive_list(cli: &operazioni::Richiesta) -> CliResult {
     let path = cli
-        .positionals
-        .first()
+        .source
+        .as_ref()
         .ok_or_else(|| usage_err(&PublicMessage::Curated("manca l'archivio da elencare")))?;
     let sorgente = cli_sorgente(cli, path.into())?;
     let opts = read_options(cli).map_err(map_err)?;

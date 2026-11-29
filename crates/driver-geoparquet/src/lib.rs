@@ -1651,14 +1651,6 @@ impl OpenDatasetHandle for GeoParquetDataset {
     fn native_read_loss(&self, _index: usize) -> LossReport {
         self.loss.clone()
     }
-    // Facciata delle prove legacy che accedono direttamente allo stato aperto.
-    #[cfg(test)]
-    #[allow(deprecated)]
-    fn open_layer_reader(&self, request: &ReadRequest) -> Result<Box<dyn LayerReader>> {
-        plenora_io_core::driver::prepare_layer(self, &DESCRIPTOR, request, false)?;
-        let verified = plenora_io_core::driver::verify_layer(self, request)?;
-        self.open_verified_reader(request, &verified)
-    }
     fn read_descriptor(&self) -> Option<&plenora_io_core::FormatDescriptor> {
         Some(&DESCRIPTOR)
     }
@@ -1958,70 +1950,57 @@ impl FormatWriter for GeoParquetWriter {
             .map_err(|_| fmt_err(&PublicMessage::Curated("scrittura Parquet fallita")))
     }
 
-    fn finish(self: Box<Self>) -> Result<Published> {
-        plenora_io_core::finalization::finish(
-            &DESCRIPTOR,
-            self,
-            |mut this| {
-                let mut writer = this.writer.take().ok_or_else(|| {
-                    fmt_err(&PublicMessage::Curated(
-                        "writer Parquet non disponibile al finish",
-                    ))
-                })?;
-                let geo = build_geo_metadata(
-                    &this.geom_name,
-                    &this.geometry_types,
-                    &this.crs_meta,
-                    this.epoca.as_deref(),
-                )?;
+    fn finish(mut self: Box<Self>) -> Result<Published> {
+        let mut writer = self.writer.take().ok_or_else(|| {
+            fmt_err(&PublicMessage::Curated(
+                "writer Parquet non disponibile al finish",
+            ))
+        })?;
+        let geo = build_geo_metadata(
+            &self.geom_name,
+            &self.geometry_types,
+            &self.crs_meta,
+            self.epoca.as_deref(),
+        )?;
 
-                let geo = multigeometria::aggiungi_colonne(geo, &this.secondarie)?;
+        let geo = multigeometria::aggiungi_colonne(geo, &self.secondarie)?;
 
-                // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
-                //
-                // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
-                // il covering altrove -- e ciascuna copre il caso che conosce. Questa
-                // copre il documento **intero**, cioe' anche le combinazioni che nessuno
-                // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
-                // se il metadato non e' conforme quel file non deve esistere.
-                let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
-                    fmt_err(&PublicMessage::Curated(
-                        "metadato `geo` costruito e non rileggibile come JSON",
-                    ))
-                })?;
-                schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
+        // Ultimo cancello prima della pubblicazione, e lo tiene l'autorita'.
+        //
+        // Le difese a monte sono puntuali -- il CRS qui, i tipi geometrici la',
+        // il covering altrove -- e ciascuna copre il caso che conosce. Questa
+        // copre il documento **intero**, cioe' anche le combinazioni che nessuno
+        // ha previsto. E sta qui, non dopo: un file pubblicato non si ritira, e
+        // se il metadato non e' conforme quel file non deve esistere.
+        let documento: serde_json::Value = serde_json::from_str(&geo).map_err(|_| {
+            fmt_err(&PublicMessage::Curated(
+                "metadato `geo` costruito e non rileggibile come JSON",
+            ))
+        })?;
+        schema_ufficiale::valida(&documento, VERSIONE_SCRITTA)?;
 
-                writer.append_key_value_metadata(KeyValue::new(
-                    "ARROW:schema".to_owned(),
-                    schema_arrow_con_geo(&this.write_schema, &geo)?,
-                ));
-                writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
-                writer.close().map_err(|_| {
-                    fmt_err(&PublicMessage::Curated(
-                        "chiusura del writer Parquet fallita",
-                    ))
-                })?;
-
-                Ok((this, ()))
-            },
-            |(this, ())| {
-                this.metadata_check.compare(
-                    &GeoParquetDriver,
-                    NativeDriver::GeoParquet,
-                    this.staging.path()?,
-                )
-            },
-            |(mut this, ())| {
-                let (bytes, outcome) = this.staging.publish()?;
-
-                Ok((
-                    bytes,
-                    outcome,
-                    plenora_io_core::FidelityAssessment::lossless(),
-                ))
-            },
-            |_| LossReport::default(),
-        )
+        writer.append_key_value_metadata(KeyValue::new(
+            "ARROW:schema".to_owned(),
+            schema_arrow_con_geo(&self.write_schema, &geo)?,
+        ));
+        writer.append_key_value_metadata(KeyValue::new("geo".to_owned(), geo));
+        writer.close().map_err(|_| {
+            fmt_err(&PublicMessage::Curated(
+                "chiusura del writer Parquet fallita",
+            ))
+        })?;
+        let loss = self.metadata_check.compare(
+            &GeoParquetDriver,
+            NativeDriver::GeoParquet,
+            self.staging.path()?,
+        )?;
+        let (bytes, outcome) = self.staging.publish()?;
+        Ok(Published {
+            bytes,
+            loss,
+            fidelity: plenora_io_core::FidelityAssessment::lossless(),
+            outcome,
+        })
     }
 }
 

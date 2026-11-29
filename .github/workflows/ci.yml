@@ -86,9 +86,6 @@ jobs:
           path: .plenora-contracts
       - name: Tutti i self-test e controlli statici, raccolta completa
         run: python scripts/qualifica.py --solo-verifica --gruppo statici
-      - name: Fixture indipendenti riproducibili
-        if: ${{ !cancelled() }}
-        run: python scripts/check_fixture_generators.py
       - name: Conserva inventari ed esiti anche sul rosso
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -155,86 +152,48 @@ jobs:
           path: .plenora-contracts
       - name: Self-test che richiedono binari e GDAL
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_prove_fonte_unica.py --native-tests
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'rust/Self-test che richiedono binari e GDAL'
       - name: Verify real feature-on FileGDB catalog evidence
         run: |
-          python3 -m unittest scripts.test_check_filegdb_catalog
           ogrinfo --formats | grep -F OpenFileGDB
           cargo run --quiet -p plenora-io-tools --features gdal-backend --locked -- catalog |
             python3 scripts/check_filegdb_catalog.py
       - name: Qualifica Rust comune
         run: python3 scripts/qualifica.py --solo-verifica --gruppo rust
-      - name: Verify immutable GitHub Action references
-        run: |
-          python3 -m unittest scripts.test_check_action_pins
-          python3 scripts/check_action_pins.py
       # La licenza del prodotto, detta allo stesso modo nel dato, nei metadati,
       # nei crate e dentro i pacchetti: costa millisecondi, e prima della 4.1.1
       # due di questi posti si contraddicevano.
-      - name: Probe the product license
-        run: python3 -m unittest scripts.test_licenza_del_prodotto
-      - name: Verify unique public identities
-        run: |
-          python3 -m unittest scripts.test_check_public_identity
-          python3 scripts/check_public_identity.py
       - name: Verify the current contract registry
         run: |
-          python3 -m unittest scripts.test_check_release_contract
-          python3 scripts/check_release_contract.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_release_contract.py
       # La sonda gira nel checkpoint (`sonde_docset`) e non girava qui: il
       # gate veniva eseguito in CI senza che nulla verificasse **il gate**. Un
       # gate senza sonda e' un gate di cui ci si fida perche' non lo si e' mai
       # visto sbagliare, e questo verifica proprieta' che si rompono in
       # silenzio — l'allowlist esatta, il blocco di stato reso dalla fonte, i
       # riferimenti alla cronaca eliminata.
-      - name: Verify the docset
-        run: |
-          python3 -m unittest scripts.test_check_docset
-          python3 scripts/check_docset.py
       # Tre regole di struttura, nessuna delle quali viene da un contratto
       # fissato: i commenti che non nominano artefatti di processo
       # irrisolvibili, le prove fuori dai file di prodotto, e il budget sulle
       # righe di prodotto. Girano qui e non solo nel checkpoint perche' si
       # rompono in una riga -- un `TODO` in una PR, un modulo di prove scritto
       # inline per abitudine -- e perche' costano millisecondi.
-      - name: Verify comments, test layout and code size
-        run: |
-          python3 -m unittest scripts.test_check_comments
-          python3 scripts/check_comments.py
-          python3 -m unittest scripts.test_check_test_layout
-          python3 scripts/check_test_layout.py
-          python3 -m unittest scripts.test_code_size
-          python3 scripts/code_size.py
-          python3 -m unittest scripts.test_check_unsafe_forbid
-          python3 scripts/check_unsafe_forbid.py
       # Il gate tiene in piedi la correzione di `copertura.variazione-fra-corse`:
       # senza le sonde che esercitano i rami scheduling-dipendenti, la copertura
       # torna a cambiare fra due corse sullo stesso albero. Il gate stesso gira
       # dentro `check_release_contract.py`, come prova di quell'invariante; qui
       # entra la sua sonda.
-      - name: Verify the deterministic race probes gate itself
-        run: python3 -m unittest scripts.test_check_sonde_deterministiche
       # Il confronto fra campagne di copertura e' lo strumento con cui si cerca
       # la causa di `copertura.variazione-fra-corse`. Se sbagliasse direbbe «le
       # campagne coincidono» su campagne diverse, e quella frase chiuderebbe un
       # blocco. Qui gira la sua sonda: le campagne vere costano un'ora e non
       # appartengono alla CI.
-      - name: Verify the coverage campaign comparator
-        run: python3 -m unittest scripts.test_confronta_copertura
-      - name: Verify shared WKB/EWKB corpus
-        run: |
-          python3 -m unittest scripts.test_compare_shared_wkb_observations
-          python3 scripts/generate_shared_wkb_corpus.py --check
       # I semi di `shp_reader` sono binari, e un binario committato senza il
       # modo di riprodurlo non si puo' rileggere. `--verifica` ricontrolla che
       # quelli sul disco siano quelli che il generatore produce oggi: un seme
       # modificato a mano, o lasciato indietro da un cambio di formato del
       # bundle, e' rosso qui invece che scoperto da una campagna che smette di
       # raggiungere il parser.
-      - name: Verify the shp_reader seeds are reproducible
-        run: |
-          python3 -m unittest scripts.test_genera_semi_shp
-          python3 scripts/genera_semi_shp.py --verifica
       # Il gate che tiene chiuso `fuzz.reader-shapefile`. La **misura** costa
       # minuti e nightly e si fa a mano (scripts/fuzz-profondita-shp.sh); qui
       # gira solo la sua lettura, che ricalcola l'impronta del perimetro e
@@ -246,101 +205,51 @@ jobs:
       # rimisura.
       - name: Verify each fuzz target reaches the format it claims
         run: |
-          python3 -m unittest scripts.test_seleziona_binario_strumentato
-          python3 -m unittest scripts.test_check_profondita_fuzz
-          python3 scripts/check_profondita_fuzz.py shp_reader
-          python3 scripts/check_profondita_fuzz.py filegdb_reader
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/shp_reader
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/filegdb_reader
       # La fixture FileGDB e i semi che ne derivano. La **produzione** della
       # fixture vuole GDAL e sta in scripts/genera-fixture-filegdb.sh; qui gira
       # solo la rilettura, che costa millisecondi e non pretende la toolchain.
-      - name: Verify the FileGDB fixture and its seeds
-        run: |
-          python3 -m unittest scripts.test_genera_semi_filegdb
-          python3 scripts/genera_fixture_filegdb.py --verifica
-          python3 scripts/genera_semi_filegdb.py --verifica
-          python3 -m unittest scripts.test_genera_fixture_filegdb
       # I due confini limitati durante il parse (S12) e i semi che li
       # esercitano. La **misura** vuole la toolchain di fuzzing e sta in
       # scripts/fuzz-profondita.sh; qui gira la rilettura, che costa
       # millisecondi.
       - name: Verify the S12 seeds and parse-time depth
         run: |
-          python3 -m unittest scripts.test_genera_semi_s12
-          python3 scripts/genera_semi_s12.py --verifica
-          python3 scripts/check_profondita_fuzz.py wkt_parse
-          python3 scripts/check_profondita_fuzz.py geojson_reader
-          python3 -m unittest scripts.test_check_capability_input_ostile
-          python3 scripts/check_capability_input_ostile.py
-          python3 scripts/check_prove_di_confine.py
-          python3 -m unittest scripts.test_check_metadati_geoparquet
-          python3 scripts/check_metadati_geoparquet.py
-          python3 -m unittest scripts.test_check_schemi_geoparquet
-          python3 scripts/check_schemi_geoparquet.py
-          python3 -m unittest scripts.test_check_categorie_di_perdita
-          python3 scripts/check_categorie_di_perdita.py
-          python3 -m unittest scripts.test_check_protocollo_v2
-          python3 scripts/check_protocollo_v2.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/wkt_parse
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_profondita_fuzz.py/geojson_reader
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_prove_di_confine.py
       # I semi del lotto S11: le forme in cui una collezione dichiara figli
       # ed e' semanticamente vuota, piu' quelle ostili che la discesa nei figli
       # deve rifiutare chiudendo. Derivati dalla specifica, non committati a
       # mano: qui gira la rilettura byte a byte.
-      - name: Verify the GeoPackage S11 seeds
-        run: |
-          python3 -m unittest scripts.test_genera_semi_gpkg
-          python3 scripts/genera_semi_gpkg.py --verifica
       # Il confine di AddressSanitizer nel target FileGDB. La **misura** vuole
       # il binario strumentato e sta in scripts/asan-filegdb.sh; qui gira solo
       # la sua rilettura, che pretende che i numeri raccontino il confine che la
       # prosa descrive -- il nostro codice strumentato, GDAL no.
       - name: Verify the measured AddressSanitizer boundary for FileGDB
         run: |
-          python3 -m unittest scripts.test_check_asan_filegdb
-          python3 scripts/check_asan_filegdb.py
-      - name: Verify exact dependency pins
-        run: |
-          python3 scripts/check_dependency_pins.py
-          python3 -m unittest scripts.test_allineamento_dipendenze
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_asan_filegdb.py
       # I pin di toolchain sono replicati come letterali in sei posti, perche'
       # un Dockerfile non legge un file fuori dal contesto di build e una CI
       # che facesse `source` renderebbe i pin invisibili a chi la legge. Il
       # rischio e' che un aggiornamento ne tocchi cinque su sei: fuzzing su un
       # nightly diverso da quello dell'immagine, o copertura misurata da due
       # versioni diverse dello stesso strumento.
-      - name: Verify toolchain pins do not diverge
-        run: |
-          python3 -m unittest scripts.test_check_toolchain_pins
-          python3 scripts/check_toolchain_pins.py
       # Lo scope della coverage e' "library coverage": la soglia vale sulle
       # librerie, non sull'attrezzaggio. La regex di esclusione e' derivata dal
       # workspace invece che ricopiata, cosi' una crate binaria nuova non entra
       # nel denominatore in silenzio — e nemmeno una libreria ne esce.
-      - name: Verify the declared coverage scope
-        run: |
-          python3 -m unittest scripts.test_check_coverage_exclusions
-          python3 scripts/check_coverage_exclusions.py
       # FZ-0: arrow-ipc e parquet convertono l'input con funzioni infallibili
       # che panicano su cio' che non riconoscono. I driver prevalidano prima di
       # consegnare, ma nulla lega le due chiamate: basta un percorso nuovo che
       # costruisca il reader senza passarci e il difetto rientra.
       - name: Verify no decoder is reached without prevalidation
         run: |
-          python3 -m unittest scripts.test_check_prevalidazione_decoder
-          python3 scripts/check_prevalidazione_decoder.py
-          python3 scripts/check_arrow_external.py --static-only
-          python3 -m unittest scripts.test_check_arrow_external
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_arrow_external.py
       # FZ-0: la quarantena dei fuzz target e' vuota, e deve restare tale. Un
       # target quarantinato non viene eseguito dallo smoke, quindi le sue
       # regressioni nuove non le vede nessuno.
-      - name: Verify the fuzz quarantine is empty
-        run: |
-          python3 -m unittest scripts.test_check_quarantena_fuzz
-          python3 scripts/check_quarantena_fuzz.py
-          python3 -m unittest scripts.test_classifica_finding_fuzz
-          python3 -m unittest scripts.test_fuzz_container
-          python3 -m unittest scripts.test_check_riuso_evidenze
-          python3 scripts/check_riuso_evidenze.py
-      - name: Verify soak measurement regressions
-        run: python3 -m unittest scripts.test_soak_misurato
       # I due gate dei fork condividono `fork_comune`, che calcola l'impronta
       # sul solo insieme versionato e rifiuta a parte gli artefatti estranei.
       # Le due difese sono indipendenti, e la sonda e' cio' che impedisce a una
@@ -348,14 +257,13 @@ jobs:
       # essa.
       - name: Verify governed GDAL fork
         run: |
-          python3 -m unittest scripts.test_fork_comune
-          python3 scripts/check_gdal_fork.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_gdal_fork.py
       - name: Verify governed DXF fork
-        run: python3 scripts/check_dxf_fork.py
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'rust/Verify governed DXF fork'
       - name: Verify governed shapefile and parquet forks
         run: |
-          python3 scripts/check_shapefile_fork.py
-          python3 scripts/check_parquet_fork.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_shapefile_fork.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_parquet_fork.py
       # Le licenze che i fork ridistribuiscono, sui byte: dichiarate,
       # versionate, con l'impronta registrata. L'audit riporta il resto e
       # fallisce solo su queste: il fork di gdal ha ridistribuito codice MIT
@@ -364,7 +272,6 @@ jobs:
       # la verifica dell'impronta, che non ne ha bisogno.
       - name: Le licenze dei fork
         run: |
-          python3 -m unittest scripts.test_audit_fork_licenze
           python3 scripts/audit-fork.py --scarico "$RUNNER_TEMP/crate-upstream"
       # Gli avvisi di licenza crate per crate: ogni crate di terzi linkato nel
       # binario, nei due profili, porta il proprio (il file del pacchetto, o un
@@ -373,29 +280,19 @@ jobs:
       # quello del target Linux; il job Windows ripete la verifica sul suo.
       - name: Gli avvisi di licenza dei crate
         run: |
-          python3 -m unittest scripts.test_avvisi_crate scripts.test_licenze scripts.test_wheel_nativa
-          python3 scripts/avvisi_crate.py
+          python3 scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo Windows'
       # Il gate gira gia' in CI, ma **dentro** `check_release_contract.py`,
       # come prova dell'invariante `errori.static-non-promuovibile`: qui serve
       # la sua sonda, che e' l'unica cosa che verifica il gate invece del
       # codice. Lanciarlo una seconda volta ripeterebbe una misura senza
       # renderla piu' vera.
-      - name: Verify the no-leak gate itself
-        run: python3 -m unittest scripts.test_check_niente_leak
       - name: Verify locked workspace and fuzz dependency graphs
         run: |
           cargo metadata --locked --format-version 1 > /dev/null
           cargo metadata --manifest-path fuzz/Cargo.toml --locked --format-version 1 > /dev/null
-      - name: Verify reviewed semantic fallbacks
-        run: |
-          python3 -m unittest scripts.test_check_assurance_fallbacks
-          bash scripts/check_assurance_fallbacks.sh
-          bash scripts/test_s9_checkpoint.sh
       # Il modello budget legacy e' stato rimosso in S4.e. Il compilatore
       # impedisce di usare i tipi che non esistono, ma non impedisce a un
       # commit futuro di reintrodurli insieme ai propri usi.
-      - name: Verify the legacy budget model has not returned
-        run: python3 scripts/check_no_legacy_budget.py
       # S5 ha portato le quote configurate fino all'inferenza dei driver
       # tabellari. Il censimento tiene distinti i default legittimi dai
       # residui, e impedisce che ne compaia uno nuovo senza classificarlo.
@@ -406,23 +303,9 @@ jobs:
       # governa. Non conta quanti usi legacy restano nel workspace, conta
       # **dove**: un crate dichiarato migrato non puo' tornare indietro, e un
       # totale fermo non dimostra che niente si e' mosso.
-      - name: Census legacy error constructors, per crate
-        run: |
-          python3 -m unittest scripts.test_check_quartetto_sito
-          python3 scripts/check_quartetto_sito.py
-          python3 -m unittest scripts.test_check_assurance_n1
-          python3 scripts/check_assurance_n1.py --integrita
-          python3 -m unittest scripts.test_check_errori_redatti
-          python3 scripts/check_errori_redatti.py
-      - name: Census WkbLimits::default() on production paths
-        run: |
-          python3 -m unittest scripts.test_check_wkb_limits_defaults
-          python3 scripts/check_wkb_limits_defaults.py
       # INV-13 dichiara il permit non separabile dal bundle. Fra crate
       # distinti Rust non lo impone: il confine e' convenzionale e va
       # verificato, non solo dichiarato.
-      - name: Verify the InputPermit workspace boundary
-        run: python3 scripts/check_permit_boundary.py
       # Il perimetro comprende i binari, non solo le librerie: `plenora-io-tools`
       # viene distribuito, e fino a questo commit il suo `main.rs` era l'unico
       # codice consegnato che poteva usare `unwrap`, `expect` o `panic!` senza
@@ -466,7 +349,6 @@ jobs:
       - name: Audit locked dependencies
         run: |
           set -euo pipefail
-          python3 -m unittest scripts.test_audit_ignores
           python3 scripts/audit_ignores.py --esegui
       - name: Inventario dei test dai target Rust compilati
         if: ${{ !cancelled() }}
@@ -548,7 +430,7 @@ jobs:
       # non eseguiti: lo script li stampa a ogni run, così il debito resta
       # visibile invece di trasformare il gate in un rosso permanente.
       - name: Replay every versioned seed under AddressSanitizer
-        run: python3 scripts/fuzz_release.py --execute
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'fuzz/Replay every versioned seed under AddressSanitizer'
       - name: Periodic exploration; promote every finding to versioned seeds
         if: github.event_name == 'schedule'
         run: PLENORA_VERBALE_CAMPAGNA=target/fuzz-exploration.json bash scripts/fuzz-smoke.sh
@@ -604,7 +486,7 @@ jobs:
           $env:PLENORA_CROSS_FS_TEST_ROOT = $crossRoot
           cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
       - name: Gli avvisi di licenza dei crate, sul grafo Windows
-        run: python scripts/avvisi_crate.py
+        run: python scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo Windows'
       - run: cargo test --workspace --all-targets --locked
       # L'SDK Python con l'extra `pyarrow`, su Windows. La matrice Python gira
       # su Linux; su Windows l'adattatore Arrow era provato solo dallo smoke
@@ -675,7 +557,7 @@ jobs:
             --expect-available ${{ matrix.filegdb_write_available }} \
             "$catalog_file"
       - name: Verify compiled GDAL symbol compatibility
-        run: python3 scripts/check_gdal_symbols.py
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'gdal-linux-matrix/Verify compiled GDAL symbol compatibility'
       - name: Test timezone fallback on every GDAL version
         run: cargo test -p driver-filegdb --features gdal-backend --locked absent_schema_timezone
       - name: Test FileGDB against distribution GDAL
@@ -746,7 +628,7 @@ jobs:
       # misura, e una regex troppo larga che togliesse una libreria dal
       # denominatore verrebbe vista allo stesso modo.
       - name: Verify the coverage report respects the declared scope
-        run: python3 scripts/check_coverage_exclusions.py --lcov lcov.info
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'coverage/Verify the coverage report respects the declared scope'
       - name: Enforce library coverage threshold
         run: >-
           cargo llvm-cov report --summary-only
@@ -895,7 +777,7 @@ jobs:
       - name: Verify the adoption manifest
         run: |
           python3 -m unittest scripts.test_check_manifesto_adozione
-          python3 scripts/check_manifesto_adozione.py --contracts .plenora-contracts --redatto
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_manifesto_adozione.py
 
       # Le prove Rust validano i documenti del prodotto con schemi del
       # repository comune, letti da copie in `contracts/copie-dal-pin/`: il
@@ -905,7 +787,7 @@ jobs:
       - name: Le copie dei contratti sono i byte del pin
         run: |
           python3 -m unittest scripts.test_check_copie_dal_pin
-          python3 scripts/check_copie_dal_pin.py --contracts .plenora-contracts
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_copie_dal_pin.py
 
       # Qui la domanda e' «il codice di questo commit rispetta i contratti?», e
       # si interroga il binario appena costruito. L'altra domanda -- «l'artefatto
@@ -942,7 +824,7 @@ jobs:
 
       - name: Conflitti footer e campo, tutte le celle anche dopo un errore
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_footer_field_conflicts.py --cli target/debug/plenora-io
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'profilo-pubblico/Conflitti footer e campo, tutte le celle anche dopo un errore'
       - name: Referto conflitti footer e campo
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -989,7 +871,7 @@ jobs:
       - name: La mappatura, il consumatore e l'archivio
         run: |
           python3 -m unittest scripts.test_check_superficie_rust
-          python3 scripts/check_superficie_rust.py
+          python3 scripts/qualifica.py --solo-verifica --gate guardia/scripts/check_superficie_rust.py
 
   python-sdk:
     runs-on: ubuntu-latest
@@ -1003,7 +885,7 @@ jobs:
       # provasse un Python che `requires-python` esclude, il pacchetto si
       # costruirebbe e non si installerebbe: meglio dirlo qui.
       - name: La versione in prova rientra in requires-python
-        run: python3 scripts/check_requires_python.py --runtime
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'python-sdk/La versione in prova rientra in requires-python'
 
       - name: Costruisci wheel e sdist
         run: python3 scripts/costruisci-pacchetto-python.py --uscita dist
@@ -1038,7 +920,7 @@ jobs:
         run: python3 scripts/qualifica.py --solo-verifica --gruppo sdk
 
       - name: I modelli non divergono dal protocollo
-        run: python3 scripts/check_sdk_python.py
+        run: python3 scripts/qualifica.py --solo-verifica --gate 'python-sdk/I modelli non divergono dal protocollo'
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, Node 24
         with:

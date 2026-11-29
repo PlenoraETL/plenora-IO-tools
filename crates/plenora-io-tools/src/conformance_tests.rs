@@ -2308,6 +2308,7 @@ fn limit_stops_before_malformed_text_and_xml_tails() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // Audit del confine comune e di tutti i driver.
 fn internal_layer_constructors_reference_the_unique_missing_layer_situation() {
     use syn::visit::Visit;
     #[derive(Default)]
@@ -2317,10 +2318,14 @@ fn internal_layer_constructors_reference_the_unique_missing_layer_situation() {
     }
     impl<'ast> Visit<'ast> for Audit {
         fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-            if matches!(
-                node.sig.ident.to_string().as_str(),
-                "open_layer_reader" | "write_to_layer"
-            ) {
+            assert_ne!(
+                node.sig.ident, "open_layer_reader",
+                "drivers must use the verified boundary"
+            );
+            if node.sig.ident == "open_verified_reader" {
+                self.constructors += 1;
+            }
+            if node.sig.ident == "write_to_layer" {
                 self.has_situation = false;
                 syn::visit::visit_block(self, &node.block);
                 assert!(
@@ -2336,24 +2341,75 @@ fn internal_layer_constructors_reference_the_unique_missing_layer_situation() {
                 .segments
                 .iter()
                 .any(|part| part.ident == "MissingLayer");
-            if let Some(name) = path.segments.last().map(|part| part.ident.to_string()) {
-                if matches!(name.as_str(), "prepare_layer" | "prepare_projected_layer") {
-                    let source = include_str!("../../plenora-io-core/src/driver.rs");
-                    let source = syn::parse_file(source).unwrap();
-                    let helper = source
-                        .items
-                        .iter()
-                        .find_map(|item| match item {
-                            syn::Item::Fn(function) if function.sig.ident == name => Some(function),
-                            _ => None,
-                        })
-                        .expect("shared reader preparation must exist");
-                    syn::visit::visit_block(self, &helper.block);
-                }
-            }
             syn::visit::visit_path(self, path);
         }
     }
+    struct Calls(Vec<String>);
+    impl<'ast> Visit<'ast> for Calls {
+        fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(p) = node.func.as_ref() {
+                self.0
+                    .push(p.path.segments.last().unwrap().ident.to_string());
+            }
+            syn::visit::visit_expr_call(self, node);
+        }
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            self.0.push(node.method.to_string());
+            syn::visit::visit_expr_method_call(self, node);
+        }
+    }
+    let core = syn::parse_file(include_str!("../../plenora-io-core/src/driver.rs")).unwrap();
+    let boundary = core
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Trait(t) if t.ident == "OpenDatasetHandle" => {
+                t.items.iter().find_map(|item| match item {
+                    syn::TraitItem::Fn(f) if f.sig.ident == "open_layer_reader" => {
+                        f.default.as_ref()
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut calls = Calls(Vec::new());
+    calls.visit_block(boundary);
+    assert!(
+        calls.0.iter().position(|n| n == "verify_layer").unwrap()
+            < calls
+                .0
+                .iter()
+                .position(|n| n == "open_verified_reader")
+                .unwrap()
+    );
+    let adapters = syn::parse_file(include_str!(
+        "../../plenora-io-core/src/driver/reader_adapters.rs"
+    ))
+    .unwrap();
+    let mut guard = Audit::default();
+    let mut preparation_called = false;
+    for item in &adapters.items {
+        if let syn::Item::Fn(f) = item {
+            if f.sig.ident == "prepare_layer_index" {
+                guard.visit_block(&f.block);
+            }
+            if f.sig.ident == "verify_layer" {
+                let mut calls = Calls(Vec::new());
+                calls.visit_block(&f.block);
+                preparation_called = calls.0.iter().any(|name| name == "prepare_layer_index");
+            }
+        }
+    }
+    assert!(
+        preparation_called,
+        "verification must reach the MissingLayer guard"
+    );
+    assert!(
+        guard.has_situation,
+        "verified preparation must reject MissingLayer"
+    );
     for driver in drivers() {
         let id = driver.descriptor().id();
         let source = std::fs::read_to_string(
