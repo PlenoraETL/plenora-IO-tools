@@ -74,7 +74,11 @@ def esegui(registro: dict) -> int:
     verifica_yanked({"warnings": {}}, registro)
     fallito = False
     for lock in ("Cargo.lock", "fuzz/Cargo.lock"):
-        base = ["cargo", "audit", "--file", lock, *ignorati]
+        # Database degli advisory in una cartella propria: cargo-deny popola
+        # ~/.cargo/advisory-db nel proprio formato e cargo-audit rifiuta di
+        # inizializzare una cartella non vuota (rilascio 11.0.0, 29/11).
+        db = str(ROOT / "target" / "advisory-db-audit")
+        base = ["cargo", "audit", "--file", lock, "--db", db, *ignorati]
         # Mantiene anche i warning sullo strumento stesso e ogni advisory.
         advisory = subprocess.run(
             [*base, "--deny", "warnings", "--no-yanked"], cwd=ROOT, check=False
