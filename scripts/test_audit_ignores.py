@@ -96,9 +96,12 @@ class SondeAudit(unittest.TestCase):
             risultato = gate.esegui({**self.registro, "accettate": [COMPLETA]})
         for i, lock in enumerate(("Cargo.lock", "fuzz/Cargo.lock")):
             a, b = [c.args[0] for c in run.call_args_list[i * 2:i * 2 + 2]]
-            self.assertEqual(a, ["cargo", "audit", "--file", lock,
+            # Database degli advisory in cartella propria, separata da quella di
+            # cargo-deny (rilascio 11.0.0).
+            db = str(gate.ROOT / "target" / "advisory-db-audit")
+            self.assertEqual(a, ["cargo", "audit", "--file", lock, "--db", db,
                                 "--ignore", COMPLETA["id"], "--deny", "warnings", "--no-yanked"])
-            self.assertEqual(b, ["cargo", "audit", "--file", lock,
+            self.assertEqual(b, ["cargo", "audit", "--file", lock, "--db", db,
                                 "--ignore", COMPLETA["id"], "--json"])
         return risultato
 
