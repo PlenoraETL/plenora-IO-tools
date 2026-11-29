@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 try:  # importable as `scripts.check_filegdb_catalog` and as a plain script
     from scripts.catalog_contract import validate_catalog_producer
@@ -30,7 +30,7 @@ CLI_PROTOCOL = ROOT / "release" / "cli-protocol-v2.json"
 
 def load_protocol(path: Path = CLI_PROTOCOL) -> dict[str, Any]:
     """Load the frozen v1 CLI protocol manifest the evidence is judged against."""
-    document = strict_json.loads(path.read_text(encoding="utf-8"))
+    document = gate_support.loads(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         raise ValueError(f"{path}: root JSON is not an object")
     return document
@@ -93,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else sys.stdin.read()
         )
         document = (
-            strict_json.loads(source)
+            gate_support.loads(source)
             if arguments.catalog is not None
             else json.loads(source)
         )

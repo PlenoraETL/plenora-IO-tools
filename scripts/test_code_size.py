@@ -8,9 +8,9 @@ costruiscono i file di cui si conosce la risposta.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import pathlib
 import sys
@@ -109,13 +109,13 @@ class IlPerimetro(unittest.TestCase):
 class IlBudget(unittest.TestCase):
     def test_il_tetto_porta_la_sua_ragione(self) -> None:
         """Un numero senza ragione si alza senza pensarci."""
-        registro = strict_json.loads(gate.BUDGET.read_text(encoding="utf-8"))
+        registro = gate_support.loads(gate.BUDGET.read_text(encoding="utf-8"))
         self.assertGreater(registro["tetto"]["righe_di_prodotto"], 0)
         self.assertGreater(len(registro["tetto"]["perche_questo_numero"]), 120)
 
 
     def test_il_prodotto_sta_nel_tetto(self) -> None:
-        registro = strict_json.loads(gate.BUDGET.read_text(encoding="utf-8"))
+        registro = gate_support.loads(gate.BUDGET.read_text(encoding="utf-8"))
         self.assertLessEqual(
             gate.misura()["prodotto"], registro["tetto"]["righe_di_prodotto"]
         )

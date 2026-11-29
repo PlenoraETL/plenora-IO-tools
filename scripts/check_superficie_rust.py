@@ -48,9 +48,9 @@ import tempfile
 import tomllib
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAPPATURA = ROOT / "contracts" / "superficie-rust.json"
@@ -174,7 +174,7 @@ def compila_dall_archivio(lavoro: pathlib.Path) -> list[str]:
         check=True,
         capture_output=True,
     )
-    manifesto = strict_json.loads((uscita / "MANIFEST-sorgente.json").read_text(encoding="utf-8"))
+    manifesto = gate_support.loads((uscita / "MANIFEST-sorgente.json").read_text(encoding="utf-8"))
     tar = uscita / manifesto["artefatto"]
 
     estratto = lavoro / "estratto"
@@ -350,7 +350,7 @@ def main() -> int:
     )
     opzioni = parser.parse_args()
 
-    mappatura = strict_json.loads(MAPPATURA.read_text(encoding="utf-8"))
+    mappatura = gate_support.loads(MAPPATURA.read_text(encoding="utf-8"))
     problemi = coerenza(mappatura)
 
     if not opzioni.solo_coerenza:

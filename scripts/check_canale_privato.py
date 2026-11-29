@@ -45,9 +45,9 @@ import re
 import sys
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "sdk" / "python" / "pyproject.toml"
@@ -131,7 +131,7 @@ def problemi() -> list[str]:
                 "essere usato, e questo non ha un uso legittimo qui."
             )
 
-    matrice = strict_json.loads(MATRICE.read_text(encoding="utf-8"))
+    matrice = gate_support.loads(MATRICE.read_text(encoding="utf-8"))
     pubblicazione = matrice.get("pubblicazione", {})
     canale = pubblicazione.get("canale_del_pacchetto_python", {})
     if not canale.get("riservato"):

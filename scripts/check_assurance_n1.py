@@ -64,13 +64,13 @@ import pathlib
 import sys
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import perimetro_dei_sorgenti as perimetro  # noqa: E402
+import gate_support as perimetro  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REGISTRO = ROOT / "assurance" / "registries" / "assurance-n1-copertura-negativa.json"
@@ -109,7 +109,7 @@ def carica() -> list[dict]:
     if not REGISTRO.exists():
         print(f"{REGISTRO}: registro assente.", file=sys.stderr)
         raise SystemExit(2)
-    return strict_json.loads(REGISTRO.read_text(encoding="utf-8"))["gruppi"]
+    return gate_support.loads(REGISTRO.read_text(encoding="utf-8"))["gruppi"]
 
 
 def integrita(gruppi: list[dict]) -> list[str]:
@@ -164,12 +164,7 @@ def _verifica_prova(nome: str, voce: dict, percorso: str | None) -> list[str]:
         if not percorso or not (ROOT / percorso).exists():
             errori.append(f"{nome}: `prova` dichiarata ma il file non e' leggibile")
             return errori
-        # **Pre-controllo economico.** Che il simbolo esista non prova che sia
-        # un test attivo ed eseguito: potrebbe essere un helper, essere
-        # `#[ignore]`, o stare sotto un `cfg` inattivo. La verifica vera e'
-        # `check_assurance_n1_prove.py`, che esegue il harness e legge gli
-        # esiti. Questo controllo resta perche' gira senza cargo e coglie
-        # subito il caso piu' comune: una prova che sopravvive al proprio test.
+        # Integrita della decisione dichiarata; l esecuzione dei test resta a Cargo.
         for voce_prova in prova:
             # Una prova puo' vivere altrove, e per i test d'integrazione **deve**:
             # il ramo sta in `src/`, il test in `tests/`, e pretendere che
@@ -271,6 +266,18 @@ def debito(gruppi: list[dict]) -> list[dict]:
     return [v for v in gruppi if v.get("disposizione") in DISPOSIZIONI_APERTE]
 
 
+def eccezioni_arrow(radice=ROOT):
+    """Conserva le tre decisioni umane; non attesta il comportamento Arrow."""
+    documento = gate_support.loads((radice / 'assurance/registries/limiti-arrow-c.json').read_text(encoding='utf-8'))
+    errori = []
+    for nome, voce in [('capsule', documento), ('helper_rust', documento.get('helper_rust', {})),
+                       ('enumerazione_rust', documento.get('enumerazione_rust', {}))]:
+        for campo in ('regola', 'ambito', 'hazard', 'condizione_di_rientro'):
+            if not isinstance(voce, dict) or not voce.get(campo):
+                errori.append(f'limiti-arrow-c/{nome}: {campo} assente')
+    return errori
+
+
 def main() -> int:
     argomenti = argparse.ArgumentParser(description=__doc__)
     modo = argomenti.add_mutually_exclusive_group(required=True)
@@ -281,7 +288,7 @@ def main() -> int:
     gruppi = carica()
 
     if opzioni.integrita:
-        errori = integrita(gruppi)
+        errori = integrita(gruppi) + eccezioni_arrow()
         for messaggio in errori:
             print(messaggio, file=sys.stderr)
         if errori:
@@ -296,7 +303,7 @@ def main() -> int:
         return 0
 
     # --release
-    errori = integrita(gruppi)
+    errori = integrita(gruppi) + eccezioni_arrow()
     if errori:
         print("il registro non e' integro: --release non e' interpretabile.", file=sys.stderr)
         for messaggio in errori:

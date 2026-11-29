@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import re
+try:
+    from .gate_support import spoglia
+except ImportError:
+    from gate_support import spoglia
 import sys
 
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 
-import perimetro_dei_sorgenti as perimetro  # noqa: E402
+import gate_support as perimetro  # noqa: E402
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,65 +34,6 @@ def sorgenti(radice: Path) -> list[Path]:
     return trovati
 
 
-def spoglia(sorgente: str) -> str:
-    """Rimuove commenti e stringhe, sostituendoli con spazi.
-
-    Un commento che spiega **perche'** un tipo e' stato rimosso ne nomina il
-    nome, ed e' esattamente cio' che questo file fa in ogni sua riga. Senza lo
-    spoglio, un gate del genere vieterebbe di documentare la propria ragione.
-    """
-    fuori: list[str] = []
-    i = 0
-    n = len(sorgente)
-    while i < n:
-        c = sorgente[i]
-        due = sorgente[i : i + 2]
-        if due == "//":
-            j = sorgente.find("\n", i)
-            j = n if j == -1 else j
-            fuori.append(" " * (j - i))
-            i = j
-        elif due == "/*":
-            profondita = 1
-            j = i + 2
-            while j < n and profondita:
-                if sorgente[j : j + 2] == "/*":
-                    profondita += 1
-                    j += 2
-                elif sorgente[j : j + 2] == "*/":
-                    profondita -= 1
-                    j += 2
-                else:
-                    j += 1
-            fuori.append("".join(" " if ch != "\n" else "\n" for ch in sorgente[i:j]))
-            i = j
-        elif c == "r" and sorgente[i + 1 : i + 2] in ('"', "#"):
-            m = re.match(r'r(#*)"', sorgente[i:])
-            if not m:
-                fuori.append(c)
-                i += 1
-                continue
-            chiusura = '"' + m.group(1)
-            j = sorgente.find(chiusura, i + m.end())
-            j = n if j == -1 else j + len(chiusura)
-            fuori.append("".join(" " if ch != "\n" else "\n" for ch in sorgente[i:j]))
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n:
-                if sorgente[j] == "\\":
-                    j += 2
-                    continue
-                if sorgente[j] == '"':
-                    j += 1
-                    break
-                j += 1
-            fuori.append("".join(" " if ch != "\n" else "\n" for ch in sorgente[i:j]))
-            i = j
-        else:
-            fuori.append(c)
-            i += 1
-    return "".join(fuori)
 
 
 def righe_di_test(testo: str) -> set[int]:
@@ -137,7 +82,7 @@ def verifica(radice: Path) -> tuple[list[str], dict[str, int]]:
         # Un file **intero** di prove conta come test, riga per riga: da quando
         # i moduli `#[cfg(test)]` sono usciti dai file di prodotto, cercare
         # l'attributo dentro il file direbbe che ottantuno occorrenze di prova
-        # sono produzione. La classificazione la da' `perimetro_dei_sorgenti`.
+        # sono produzione. La classificazione la da' `gate_support`.
         if perimetro.e_codice_di_prova(sorgente):
             in_test = set(range(1, testo.count(chr(10)) + 2))
         else:

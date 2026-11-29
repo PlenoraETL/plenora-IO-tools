@@ -4,19 +4,21 @@
 
 ### Processo
 
-- Lotto gate: controlli ammessi solo per regressioni oltre la suite Rust/SDK,
-  decisioni umane o fatti esterni; nessuna modifica a prodotto e test Rust.
-- Rimosso `check_requires_python.py`: alias senza logica propria; la policy
-  resta in `check_python_version.py`, senza una seconda esecuzione nel piano.
-- Rimosso `check_assurance_fallbacks.sh`: wrapper senza verifiche proprie;
-  i chiamanti usano direttamente `check_assurance_fallbacks.py`.
-- Fuso `check_prove_fonte_unica.py`: inventario in `gate_inventory.py`,
-  esecuzione di tutti i controlli e self-test nel solo runner `qualifica.py`.
-- Fusi `check_prove_di_confine.py` e `check_sonde_deterministiche.py` in
-  `check_assurance_n1_prove.py`: i test Rust provano gia i comportamenti;
-  resta la verifica aggiuntiva di identita, configurazioni e prove ignorate,
-  con un solo caricamento dei registri e una misura per terna.
-  Le controprove Python delle fusioni restano collegate alla discovery.
+- Seconda passata dei gate: per ogni proprieta serve una modifica concreta di
+  una riga che lasci verdi Rust/SDK e faccia fallire il controllo, salvo fatti
+  esterni, decisioni umane e artefatti nelle classi deliberate dal titolare.
+- Rimossi per assenza di una riga aggiuntiva: `check-conversioni.py`, `check-windows-filegdb-benchmark.ps1`, `check_arrow_external.py`, `check_assurance_n1_prove.py`, `check_buste_v2.py`, `check_capability_input_ostile.py`, `check_categorie_di_perdita.py`, `check_coverage_threshold.py`, `check_docset.py`, `check_errori_redatti.py`, `check_footer_field_conflicts.py`, `check_metadati_geoparquet.py`, `check_prevalidazione_decoder.py`, `check_protocollo_v2.py`, `check_quarantena_fuzz.py`, `check_riuso_evidenze.py`, `check_sdk_python.py`, `check_tempo_remoto.py`, `check_test_layout.py`.
+- Rimossi inventario dei gate, qualifica cross-component locale, checkpoint S9,
+  ricevute e interprete duplicato della CI, confronti delle campagne e vettori
+  funzionali duplicati; eliminati self-test, registri e fixture senza consumatori.
+- Ridotti identita pubblica, budget legacy, lint, pin delle dipendenze e schemi
+  GeoParquet alle singole proprieta dimostrate o escluse; niente verifiche
+  aggiuntive delle condizioni gia rifiutate dal compilatore.
+- Fusi i supporti JSON/perimetro/lessico/doctest in `gate_support.py`; discovery
+  nel piano comune. Conservati costruzione degli artefatti, licenze, pin,
+  deny/audit, eccezioni, rinvii motivati e tetto del codice.
+- Prodotto e test Rust/SDK invariati; le mutazioni sperimentali sono ripristinate
+  byte per byte e controllate con SHA-256 e stato Git. Nessun commit automatico.
 
 ## 11.0.0 - non rilasciata
 

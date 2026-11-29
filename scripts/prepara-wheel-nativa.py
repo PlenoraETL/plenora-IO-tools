@@ -41,13 +41,13 @@ import zipfile
 import avvisi_crate
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import strict_json
+    import gate_support
 
 RADICE = pathlib.Path(__file__).resolve().parent.parent
 CRATE = RADICE / "crates" / "plenora-io-py"
@@ -114,7 +114,7 @@ def verifica_licenze(archivio: zipfile.ZipFile) -> list[str]:
     if elenco not in nomi:
         return errori + ["manca l'elenco degli avvisi dei crate"]
     try:
-        dichiarati = strict_json.loads(archivio.read(elenco))["pacchetti"]
+        dichiarati = gate_support.loads(archivio.read(elenco))["pacchetti"]
         dichiarazione = {
             (c["nome"], c["versione"]): c["avvisi"] for c in dichiarati
         }

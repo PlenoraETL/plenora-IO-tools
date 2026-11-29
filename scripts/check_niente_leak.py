@@ -48,7 +48,7 @@ sarebbe una deroga **piu' ampia** di una allowlist, e un `Box::leak` in un
 qualunque altro esempio della documentazione — cioe' nella prima cosa che un
 consumatore copia — resterebbe invisibile.
 
-Che cosa sia un doctest lo decide `check_errori_redatti.doctest_che_devono_compilare`,
+Che cosa sia un doctest lo decide `gate_support.doctest_che_devono_compilare`,
 riusata qui: due definizioni diverse divergerebbero, e divergerebbero in
 silenzio.
 
@@ -64,7 +64,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from check_errori_redatti import (  # noqa: E402
+from gate_support import (  # noqa: E402
     doctest_che_devono_compilare,
     funzione_che_racchiude,
     intervalli_di_funzione,

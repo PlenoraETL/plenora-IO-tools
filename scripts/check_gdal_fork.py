@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -35,7 +35,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--aggiorna', action='store_true')
     args = parser.parse_args()
-    lock = strict_json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    lock = gate_support.loads(LOCK_PATH.read_text(encoding="utf-8"))
     expected_keys = {
         "schema_version",
         "package",
@@ -110,14 +110,14 @@ def main() -> None:
     if problemi:
         fail("; ".join(problemi))
 
-    vcs = strict_json.loads((vendor / ".cargo_vcs_info.json").read_text(encoding="utf-8"))
+    vcs = gate_support.loads((vendor / ".cargo_vcs_info.json").read_text(encoding="utf-8"))
     if vcs.get("git", {}).get("sha1") != lock["upstream_revision"]:
         fail("revisione upstream nel pacchetto incoerente col lock")
 
     # Registro di provenienza **strutturato**. Era un Markdown letto come
     # database: un gate non deve dipendere dalla prosa, che nessuno puo'
     # validare e che si riscrive senza accorgersene.
-    registro = strict_json.loads(
+    registro = gate_support.loads(
         (ROOT / "assurance" / "registries" / "vendor-gdal-fork.json").read_text(
             encoding="utf-8"
         )

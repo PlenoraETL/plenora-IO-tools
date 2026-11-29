@@ -9,9 +9,9 @@ nasconderebbe un finding nuovo dietro uno noto.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import contextlib
 import io
@@ -86,7 +86,7 @@ CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 
 
 def registro() -> dict:
-    return strict_json.loads(REGISTRO_STORICO.read_text(encoding="utf-8"))
+    return gate_support.loads(REGISTRO_STORICO.read_text(encoding="utf-8"))
 
 
 class SondeDellaFirma(unittest.TestCase):
@@ -194,7 +194,7 @@ class SondeDellaFirma(unittest.TestCase):
 
 class SondeDelRegistro(unittest.TestCase):
     def test_il_registro_vero_e_ben_formato(self) -> None:
-        vero = strict_json.loads(REGISTRO_VERO.read_text(encoding="utf-8"))
+        vero = gate_support.loads(REGISTRO_VERO.read_text(encoding="utf-8"))
         self.assertEqual(gate.registro_ben_formato(vero), [])
 
     def test_il_registro_storico_e_ben_formato(self) -> None:
@@ -205,7 +205,7 @@ class SondeDelRegistro(unittest.TestCase):
         """Un crash nel fork vendorizzato e' codice di questo repository: si
         corregge, non si registra. Nessuna voce puo' nominare un modulo che il
         lock del fuzz risolve per percorso."""
-        vero = strict_json.loads(REGISTRO_VERO.read_text(encoding="utf-8"))
+        vero = gate_support.loads(REGISTRO_VERO.read_text(encoding="utf-8"))
         per_percorso = {
             nome
             for nome, coppie in _VOCI_DEL_LOCK_VERE(gate.LOCK_DEL_FUZZ).items()
@@ -339,7 +339,7 @@ class SondeDellaConservazione(unittest.TestCase):
 
     def test_il_referto_dice_che_e_compatibile_non_identico(self) -> None:
         _, cartella = self._corsa(self.CON_ARTEFATTO)
-        referto = strict_json.loads(
+        referto = gate_support.loads(
             next(cartella.glob("*.json")).read_text(encoding="utf-8")
         )
         self.assertEqual(referto["classificazione"], "noto")
@@ -362,7 +362,7 @@ class SondeDellaConservazione(unittest.TestCase):
         # corsa quando due girano vicine. Senza la riga della corsa, il referto
         # dichiara di non avere l'input invece di indovinarlo.
         _, cartella = self._corsa(CRASH)
-        referto = strict_json.loads(
+        referto = gate_support.loads(
             next(cartella.glob("*.json")).read_text(encoding="utf-8")
         )
         self.assertIsNone(referto["input_conservato"])
@@ -507,7 +507,7 @@ class SondeDelVerbaleFuoriDallAlbero(unittest.TestCase):
             fuori = pathlib.Path(temporanea) / "corsa" / "fuzz-smoke-ultima.json"
             self._scrivi(fuori)
             self.assertTrue(fuori.is_file(), "il verbale non e' stato scritto fuori")
-            documento = strict_json.loads(fuori.read_text(encoding="utf-8"))
+            documento = gate_support.loads(fuori.read_text(encoding="utf-8"))
             self.assertEqual(documento["hanno_finito"], ["shp_reader"])
 
     def test_l_albero_resta_invariato(self) -> None:
@@ -590,19 +590,6 @@ class SondeDelVerbaleFuoriDallAlbero(unittest.TestCase):
         self.assertTrue(any("non e' completa" in m for m in motivi), motivi)
         self.assertTrue(any("geoparquet_reader" in m for m in motivi), motivi)
 
-    def test_il_checkpoint_consuma_il_verbale_della_corsa(self) -> None:
-        """Il legame fra lo script e questa regola, perche' non si sciolga.
-
-        Il passo deve leggere il file della corsa e pretendere la revisione
-        misurata: senza l'uno o l'altro, un verbale gia' versionato passerebbe
-        al posto suo.
-        """
-        script = (gate.ROOT / "scripts" / "s9-checkpoint.sh").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn(f"export {gate.VARIABILE_VERBALE}=", script)
-        self.assertIn('--receipt "${PLENORA_VERBALE_CAMPAGNA}"', script)
-        self.assertIn('--revision "${REVISIONE}"', script)
 
 
 #: L'uscita di libFuzzer sull'input di 3966 byte, **com'e'**: intestazione e
@@ -1078,7 +1065,7 @@ class SondeDelleVociNelVerbale(unittest.TestCase):
                     ]
                 )
             self.assertEqual(codice, 0)
-            verbale = strict_json.loads(destinazione.read_text(encoding="utf-8"))
+            verbale = gate_support.loads(destinazione.read_text(encoding="utf-8"))
         self.assertEqual(
             verbale["voci_dei_fermati"],
             {"geoparquet_reader": "parquet-footer-lista-thrift-oom"},
@@ -1181,7 +1168,7 @@ class SondaDellIntegrazioneDelloSmoke(unittest.TestCase):
         (radice / "scripts").mkdir()
         (radice / "assurance" / "registries").mkdir(parents=True)
         (radice / "fuzz").mkdir()
-        for nome in ("fuzz-smoke.sh", "classifica_finding_fuzz.py", "strict_json.py"):
+        for nome in ("fuzz-smoke.sh", "classifica_finding_fuzz.py", "gate_support.py"):
             shutil.copy(gate.ROOT / "scripts" / nome, radice / "scripts" / nome)
         shutil.copy(REGISTRO_STORICO, radice / "assurance" / "registries" / REGISTRO_VERO.name)
         shutil.copy(LOCK_STORICO, radice / "fuzz" / "Cargo.lock")
@@ -1235,7 +1222,7 @@ class SondaDellIntegrazioneDelloSmoke(unittest.TestCase):
         return esito, radice, temporanea
 
     def _verbale(self, radice: pathlib.Path) -> dict:
-        return strict_json.loads(
+        return gate_support.loads(
             (radice / "assurance" / "evidence" / "fuzz-smoke-ultima.json").read_text(
                 encoding="utf-8"
             )

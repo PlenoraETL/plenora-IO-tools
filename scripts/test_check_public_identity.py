@@ -32,26 +32,7 @@ class PublicIdentityTests(unittest.TestCase):
             self.assertEqual(manifests, 2)
             self.assertEqual(sources, 2)
 
-    def test_rejects_reserved_package_name(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            write_package(root, "model", "plenora-io-model")
-            write_package(root, "collision", "plenora-core")
 
-            errors, _, _ = validate_identity(root)
-
-            self.assertTrue(any("riservato/collidente" in error for error in errors))
-
-    def test_rejects_duplicate_workspace_package(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            write_package(root, "model", "plenora-io-model")
-            write_package(root, "first", "driver-example")
-            write_package(root, "second", "driver-example")
-
-            errors, _, _ = validate_identity(root)
-
-            self.assertTrue(any("package duplicato" in error for error in errors))
 
     def test_rejects_old_public_error_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

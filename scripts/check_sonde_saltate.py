@@ -9,9 +9,9 @@ import pathlib
 import sys
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 POLITICA = ROOT / "assurance/registries/sonde-saltate-policy.json"
@@ -57,8 +57,8 @@ def main(argv=None):
     parser.add_argument('--misurato', required=True, type=pathlib.Path)
     args = parser.parse_args(argv)
     try:
-        result = genera(strict_json.loads(POLITICA.read_text(encoding='utf-8')),
-                        strict_json.loads(args.misurato.read_text(encoding='utf-8')))
+        result = genera(gate_support.loads(POLITICA.read_text(encoding='utf-8')),
+                        gate_support.loads(args.misurato.read_text(encoding='utf-8')))
     except (ValueError, KeyError, TypeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

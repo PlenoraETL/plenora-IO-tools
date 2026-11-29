@@ -6,8 +6,7 @@
   "hazard": "Arrow C Data/Stream espone puntatori e lunghezze logiche, non capacita fisiche dei buffer. Bitmap e buffer realmente troppo corti, lifetime o puntatori invalidi non sono verificabili dopo import: il produttore garantisce queste proprieta secondo il contratto Arrow. La full validation importata non dimostra la sicurezza di produttori C ostili. Un wrapper che nasconde l originale e espone soltanto capsule rientra in questo limite.",
   "condizione_di_rientro": "Produttore che espone gli originali PyArrow prima di esportarli, oppure un protocollo con capacita dei buffer e lifetime verificabili; prove negative prima dell import. Nessun rifiuto generalizzato delle capsule in questa correttiva.",
   "prove": [
-    "sdk/python/tests/test_arrow_60_1.py::CapsuleArrow",
-    "scripts/check_arrow_external.py"
+    "sdk/python/tests/test_arrow_60_1.py::CapsuleArrow"
   ],
   "helper_rust": {
     "decisione": "Coordinatore, 2026-11-10: firme conservate nella correttiva",
@@ -15,9 +14,7 @@
     "ambito": "Chiamate Rust dirette ai due helper non fallibili. SDK, binding e runtime usano gli ingressi protetti.",
     "hazard": "Un chiamante Rust diretto che viola la precondizione puo leggere o trasformare array malformati, ottenere stime errate o provocare un panico. Non viene promessa validazione autonoma da questi helper.",
     "condizione_di_rientro": "Prossima major con firme fallibili e validazione strutturale obbligatoria al confine, evitando scansioni complete per cella.",
-    "prove": [
-      "scripts/check_arrow_external.py"
-    ]
+    "prove": []
   },
   "enumerazione_rust": {
     "regola": "Catalogo degli item pubblici derivato a ogni esecuzione dai sorgenti Cargo offline delle dipendenze arrow* e parquet risolte con --locked. Nessun elenco manuale di tipi. Enumerazione conservativa di funzioni pub, metodi pub, metodi dei trait e delle impl di trait. Alias Arrow nelle firme pubbliche, alias pubblici, tipi associati Arrow di impl/trait e bound Arrow generici/impl Trait (anche dopo altri bound e in where) sono rifiutati. Macro di tipo rifiutate; macro di item e re-export restano soggetti a revisione del codice, senza inventario di token.",
@@ -47,5 +44,6 @@
       "scripts/vettori_primary_geometry.py"
     ],
     "copertura": "Piano Rust grezzo/costruttore, metadati per campo, writer file/stream, footer indipendente, valori/null, piu batch, C array e C stream; backend GDAL nativo da verificare su Linux."
-  }
+  },
+  "verificatore_della_decisione": "scripts/check_assurance_n1.py --integrita"
 }

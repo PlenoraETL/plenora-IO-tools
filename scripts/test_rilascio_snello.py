@@ -26,7 +26,6 @@ class Rilascio(unittest.TestCase):
         self.assertEqual(jobs['costruzione']['with']['revisione'], '${{ needs.identita.outputs.revisione }}')
         self.assertEqual(jobs['python-abi3-runtime']['needs'], 'python-wheel-abi3')
         self.assertNotIn('environment', jobs['pubblicazione'])
-        self.assertFalse((ROOT / '.github/workflows/release-qualification.yml').exists())
 
     def test_weekly_exploration_also_runs_when_called_from_tag(self):
         workflow = self.workflow('notturno.yml')

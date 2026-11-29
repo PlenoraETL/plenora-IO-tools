@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import json
 import pathlib
@@ -69,7 +69,7 @@ class LeCopie(unittest.TestCase):
         contratti = gate.RADICE / ".plenora-contracts"
         if not contratti.is_dir():
             self.skipTest("il checkout fissato esiste solo nel job profilo-pubblico")
-        pin = strict_json.loads(gate.PIN.read_text(encoding="utf-8"))["contracts_source"]["revision"]
+        pin = gate_support.loads(gate.PIN.read_text(encoding="utf-8"))["contracts_source"]["revision"]
         self.assertEqual(gate.verifica(gate.COPIE, contratti, pin), [])
 
 

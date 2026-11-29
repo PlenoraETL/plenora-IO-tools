@@ -95,8 +95,6 @@ cargo llvm-cov --workspace --all-targets --all-features --locked --no-report
 
 ALBERO = {
     ".github/workflows/notturno.yml": WORKFLOW,
-    "scripts/s9-checkpoint.sh": MISURA_NELLO_SCRIPT,
-    "scripts/campagne_copertura.sh": MISURA_NELLO_SCRIPT,
     "Dockerfile.dev": "FROM rust:1.92-slim-bookworm\n",
     "crates/libro/Cargo.toml": '[package]\nname = "libro"\n',
     "crates/libro/src/lib.rs": SORGENTE_CON_FEATURE,
@@ -424,42 +422,8 @@ class SondeDelCodiceDietroUnaFeature(unittest.TestCase):
         errori = verifica_workflow(self.radice)
         self.assertTrue(any("--all-features" in m for m in errori), errori)
 
-    def test_un_solo_misuratore_senza_la_misura_e_rosso(self) -> None:
-        """La verifica era **globale**: con tre misuratori, cancellare la misura
-        da uno solo lasciava gli altri due a tenerla verde."""
-        for relativo in ("scripts/s9-checkpoint.sh", "scripts/campagne_copertura.sh"):
-            with self.subTest(relativo):
-                percorso = self.radice / relativo
-                originale = percorso.read_text(encoding="utf-8")
-                percorso.write_text(
-                    originale.replace("cargo llvm-cov --workspace", "echo salto"),
-                    encoding="utf-8",
-                )
-                errori = verifica_workflow(self.radice)
-                percorso.write_text(originale, encoding="utf-8")
-                self.assertTrue(
-                    any(relativo in m and "nessuna invocazione" in m for m in errori),
-                    errori,
-                )
 
-    def test_un_solo_misuratore_senza_le_feature_e_rosso(self) -> None:
-        percorso = self.radice / "scripts/campagne_copertura.sh"
-        percorso.write_text(
-            MISURA_NELLO_SCRIPT.replace(" --all-features", ""), encoding="utf-8"
-        )
-        errori = verifica_workflow(self.radice)
-        self.assertTrue(
-            any("campagne_copertura.sh" in m and "--all-features" in m for m in errori),
-            errori,
-        )
 
-    def test_un_misuratore_assente_e_rosso(self) -> None:
-        """Finche' e' fra i misuratori, la sua misura fa parte della promessa."""
-        (self.radice / "scripts/s9-checkpoint.sh").unlink()
-        errori = verifica_workflow(self.radice)
-        self.assertTrue(
-            any("s9-checkpoint.sh" in m and "assente" in m for m in errori), errori
-        )
 
     def test_senza_nessuna_invocazione_di_misura_e_rosso(self) -> None:
         percorso = self.radice / ".github/workflows/notturno.yml"

@@ -9,9 +9,9 @@ la rende invisibile in CI.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import json
 import unittest
@@ -33,7 +33,7 @@ COMPLETA = {
 
 class SondeFlag(unittest.TestCase):
     def test_il_registro_reale_produce_i_flag(self) -> None:
-        registro = strict_json.loads(gate.REGISTRO.read_text(encoding="utf-8"))
+        registro = gate_support.loads(gate.REGISTRO.read_text(encoding="utf-8"))
         prodotti = gate.flag(registro)
         self.assertEqual(len(prodotti) % 2, 0, "i flag vanno a coppie")
         self.assertEqual(set(prodotti[::2]), {"--ignore"})

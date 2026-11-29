@@ -352,14 +352,11 @@ driver binario ha altre difese, e riassumerle in un booleano solo lo renderebbe
 inutile.
 
 Oggi la dichiarano `csv`, `xls` e `geojson`.
-`scripts/check_capability_input_ostile.py` non le crede: confronta la
-dichiarazione con gli entry point che il driver attraversa davvero, nei due
-versi — un `true` senza il parser è rosso, e un parser senza il `true` pure,
-perché una garanzia che non è dichiarata è una garanzia che nessuno può usare.
+Le prove Rust e SDK verificano la capability pubblicata dal prodotto.
 
 Il campo entra nel catalogo come additivo opzionale, che la regola del
 protocollo consente **con un record d'impatto**: il record è in
-`release/cli-protocol-v2.json`, e il gate del contratto lo pretende.
+`release/cli-protocol-v2.json`, e le suite ne verificano il comportamento.
 
 #### L'unica incompatibilità osservabile di S12
 
@@ -392,144 +389,14 @@ raggiungono `error.details` sul wire. I dettagli delle perdite usano indici stru
 
 ## Verifica
 
-### CI locale prima della consegna (sviluppatori e agenti)
+### Verifica locale prima della consegna
 
-Prima di consegnare una modifica si esegue
-`python scripts/qualifica.py --rigenera`, poi `--solo-verifica`, e si allega
-il verbale `target/qualifica/<corsa>/verbale.json` con i log pertinenti.
-I gate non eseguiti sono `da CI/VM`, con comando e motivazione; il tetto non
-viene modificato. La CI usa lo stesso comando diviso nei gruppi statici,
-Rust e SDK. La procedura di rilascio e' in [RELEASE.md](RELEASE.md).
-
-`ci_locale.py --esegui --profilo pr` resta il lettore generico del piano
-Actions, con ricevuta `target/ci-locale/<corsa>/ricevuta.json`.
-**Dichiarare verde solo ciò che la ricevuta dice PASS.** FAIL, NON ESEGUITO e
-SALTATO hanno motivazioni distinte e non attestano la parità con la CI.
-
-`python scripts/ci_locale.py --piano` stampa il piano JSON senza eseguire i
-passi. Il piano deriva da `.github/workflows`, espande le matrici statiche,
-le chiamate riusabili locali e le action composite. Conserva filtri PR,
-condizioni, ambiente, shell, directory, servizi e dichiarazioni delle
-toolchain. I filtri dei percorsi sono conservati ma non riducono la verifica
-locale: senza il contesto della PR si considera l'intero piano.
-Il gruppo statico di `qualifica.py` comprende inventario, controlli e discovery di `scripts/test_ci_locale.py`; ogni comando passa dallo stesso runner.
-
-`--job windows` (ripetibile, oppure identificatore completo dal piano) limita
-l'esecuzione, conservando gli altri passi nella ricevuta come NON ESEGUITI.
-`--timeout` limita ciascun processo. Exit 1 indica almeno un FAIL; exit 2
-indica una verifica incompleta o un errore del piano. Exit 0 richiede tutti
-i passi PASS. L'esecuzione resta sequenziale e imposta `CARGO_BUILD_JOBS=4`
-e `CARGO_INCREMENTAL=0`, registrando anche l'ambiente dichiarato dal workflow.
-
-Il [contratto comune schema 2](#ci-locale-contratto-comune-della-famiglia-schema-2)
-definisce opzioni, checkout e ricevute.
-La tabella `ACTION_MAP` traduce checkout e verifiche di setup
-Python/Rust; non scarica action o toolchain. La cache non viene
-attestata. Ogni altra action è NON ESEGUIBILE con motivo. I job per un altro
-sistema operativo e le shell mancanti sono NON ESEGUITI, senza sostituire pwsh
-con Windows PowerShell. Le condizioni/espressioni ignote, i trasferimenti
-di artefatti e le dipendenze `needs` non riprodotte sono NON ESEGUITI.
-Le versioni richieste vengono verificate: poter leggere il piano con un
-Python precedente a 3.14 non qualifica quel runtime.
-
-Servizi/container dichiarati e comandi live sono NON ESEGUITI per default.
-`--servizi-live` abilita i comandi live, ma non inventa il provisioning dei
-servizi Actions. Pubblicazioni e workflow di release restano vietati anche
-con questa opzione. Nessuna ricevuta locale dimostra la configurazione dei
-required checks del server: dai file si osservano i job e `continue-on-error`.
-
-### Due livelli
-
-| | Quando | Che cosa esegue |
-|---|---|---|
-| **livello 1** | durante una tranche | tutti i passi del checkpoint **tranne** fuzz e copertura |
-| **livello 2** | a chiusura di una tranche | tutto |
-
-```
-S9_LIVELLO=1 bash scripts/s9-checkpoint.sh    # livello 1
-bash scripts/s9-checkpoint.sh                 # livello 2
-```
-
-Il livello 1 **non è un elenco a parte**: è lo stesso script con i passi pesanti
-omessi. Aggiungere un passo al livello 2 lo aggiunge al livello 1 per omissione,
-che è il verso giusto dell'errore — si può dimenticare di alleggerire un passo,
-non di includerlo.
-
-Una batteria composta a mano diverge dal checkpoint, e diverge in silenzio.
-
-#### I nove passi pesanti
-
-L'elenco è **chiuso**: `fuzz_replay`, `fuzz_smoke`, `coverage_pulizia`,
-`coverage_misura`, `coverage_export`, `coverage_report_non_vuoto`,
-`check_coverage_exclusions`, `coverage_soglia_dal_report`,
-`coverage_soglia_controprova`.
-
-Un decimo nome è un errore di programmazione dello script e rossa in entrambe le
-modalità: marcare pesante un gate lo farebbe sparire dal livello 1 in silenzio.
-
-*Omesso* non è *saltato*: un passo saltato doveva girare e conta fra i falliti;
-un passo omesso non doveva girare, ma resta **stampato**. Un esito che non
-elenca ciò che non ha misurato è il difetto che la modalità esiste per chiudere.
-
-#### Integrità della misura
-
-Due passi, e sono distinti perché misurano cose diverse:
-
-| | |
-|---|---|
-| `revisione_invariata` | `git rev-parse HEAD` **riletto** a fine corsa e confrontato con quello iniziale |
-| `albero_invariato` | impronta sha256 dell'albero, confrontata in testa e in coda |
-
-L'impronta combina `git diff --cached` e `git diff`, entrambi con `--binary
---no-ext-diff --no-textconv`, e per ogni file non tracciato e non ignorato il
-percorso più l'hash del contenuto, delimitati. Porta un prefisso versionato:
-impronte di versioni diverse **non sono confrontabili**, e ciò che conta è il
-confronto inizio/fine della stessa corsa.
-
-Un conteggio di file sporchi non basterebbe: un passo che modifichi un file già
-`M` lo lascia identico.
-
-L'impronta **fallisce** invece di restituire il vuoto se un comando git non
-acquisisce. Acquisire prima e hashare dopo è la differenza fra «albero pulito» e
-«git rotto», che altrimenti darebbero lo stesso valore.
-
-Al livello 2 l'albero deve essere pulito in partenza; al livello 1 può essere
-sporco, ma deve restare sporco **allo stesso modo**.
-
-#### Il risultato sta su disco
-
-L'esito viveva solo sullo stdout. Una corsa è già stata scartata per intero
-perché il container girava con `--rm`: il verdetto era stato osservato, le
-misure no, e non si combinano il verdetto di una corsa e i numeri di un'altra.
-
-Ogni corsa scrive ora `risultato.json` — livello, esito, revisione e impronta
-iniziali e finali, passi, verdi, omessi e i nomi dei passi rossi — accanto agli
-artefatti, oppure dove punta `S9_CHECKPOINT_RISULTATO`. La scrittura è
-**atomica**: il file viene prodotto a parte nella stessa directory e poi
-rinominato, quindi chi legge vede la versione precedente o quella nuova, mai
-metà della nuova.
-
-Il file compare all'avvio con esito `in_corso`, e viene sostituito alla fine. È
-la differenza fra «non è mai partita» e «è morta a metà», che nessun altro
-artefatto distingue. Se il risultato non è scrivibile la corsa **fallisce**
-invece di proseguire: un esito che vive solo sullo stdout è ciò che il file
-esiste per evitare.
-
-Ogni uscita terminale lo sostituisce, non solo quelle che misurano:
-`albero_sporco`, `impronta_iniziale_non_calcolabile`, `non_superato`,
-`livello_1_verificato`, `superato`. Un rifiuto in partenza ha una causa nota, e
-lasciare `in_corso` lo farebbe leggere come una corsa morta a metà.
-
-Il file porta anche l'**elenco dei passi** — identità, esito e log di ciascuno —
-e non solo i contatori. I contatori dicono quanti; l'elenco dice quali, ed è ciò
-che permette di riconciliare gli artefatti con i passi invece di crederli sulla
-parola.
-
-`exit` **non compare fuori da `concludi`**, e la regola è verificata invece che
-ricordata: una sonda rimuove il corpo di quella funzione dal testo dello script
-e pretende che in ciò che resta non ce ne sia nessuna. Una seconda sonda le
-inietta un'uscita vietata su un file costruito apposta, perché una regola che
-non può fallire non verifica niente.
+Eseguire `python scripts/qualifica.py --solo-verifica` e conservare il verbale
+in `target/qualifica/<corsa>/verbale.json`. I rinvii ambientali hanno comando
+e motivo; non sono esiti verdi. `--rigenera` e un'operazione separata per gli
+aggiornamenti deliberati dei pin e delle impronte, non una precondizione della
+verifica. I gruppi `rust`, `sdk` e `statici` selezionano parti dello stesso piano.
+Il tetto del codice non viene modificato. Per il rilascio vedere [RELEASE](RELEASE.md).
 
 ### Fedelta' delle celle XLSX
 
@@ -758,19 +625,11 @@ La precedenza delle guardie è un invariante **interno** di ASSURANCE-N1: serve 
 mantenere vera l'irraggiungibilità. Non è una promessa di compatibilità
 pubblica, e se cambiasse il test rossa per dire che il gruppo va riaperto.
 
-#### Una prova è un test eseguito
+#### Esecuzione delle prove
 
-Un simbolo che esiste può essere un helper senza `#[test]`, un test `#[ignore]`,
-un test sotto un `cfg` inattivo o un omonimo. Nessuno dei quattro copre un ramo.
-
-`scripts/check_assurance_n1_prove.py` **esegue** il harness per ogni coppia
-`(crate, configurazione)` distinta — deduplicata — e pretende che ogni identità
-dichiarata compaia una volta sola e con esito `ok`. La configurazione fa parte
-dell'identità: `--all-features` abilita `gdal-backend`, e il ramo stub di
-`driver-filegdb` esiste solo senza.
-
-Due modalità, e il verde dell'una non è il verde dell'altra: `--integrita` dice
-che il registro è coerente, `--release` è rossa finché il debito non è a zero.
+I test Rust si eseguono con Cargo nel piano comune, nelle configurazioni
+previste. Il registro N1 conserva le decisioni sulle eccezioni e sul debito;
+non costituisce un secondo runner nominale dei test.
 
 ### Il vecchio gate di readiness della patch 1.0.1
 
@@ -902,17 +761,6 @@ funzionerebbe sulla macchina di chi lo ha costruito e altrove no.
 `GDAL_DRIVER_PATH` è fissata ai plugin spediti, vuota se non se ne spedisce
 alcuno.
 
-### Lo strumento dell'inventario Arrow
-
-`scripts/arrow-api` è un piccolo crate di sviluppo, fuori dal workspace e mai
-distribuito, che con `syn` enumera gli item pubblici dell'API Rust per la prova
-degli ingressi Arrow (`scripts/check_arrow_external.py`). Non aggiunge crate
-alla catena di fornitura: `syn =2.0.119` e `quote =1.0.47` sono già nel grafo
-del workspace come dipendenze delle proc-macro, e il crate le fissa alle stesse
-versioni esatte, con un lock proprio. La motivazione è la prova per
-costruzione: un'analisi testuale delle firme non risolve alias, tipi associati
-e vincoli generici, il parser di Rust sì.
-
 ### Le baseline non sono alias
 
 `windows-2022`, non `windows-latest`: un alias
@@ -971,11 +819,9 @@ I file strutturati conservati esprimono politiche, pin o evidenze:
 | `assurance/registries/dependency-exceptions.json` | advisory accettati, con condizione di chiusura | `audit_ignores.py`, CI |
 | `assurance/registries/vendor-{dxf,gdal}-fork.json` | provenienza dei fork | `check_{dxf,gdal}_fork.py` |
 | `assurance/registries/assurance-n1-copertura-negativa.json` | rami negativi | `check_assurance_n1*.py` |
-| `assurance/registries/sonde-deterministiche.json` | i rami che dipendevano dallo scheduling, e la sonda che li esercita | `check_assurance_n1_prove.py` |
 | `assurance/campagne-copertura.json` | il verbale della dimostrazione di riproducibilità della copertura | nessuno: è un fatto passato, non una fonte |
 | `assurance/registries/distribuzione-matrice.json` | piattaforme, profili, layout e contratto del runtime GDAL | nessuno ancora: il gate nasce con il primo artefatto |
-| `release/cli-protocol-v2.json` | le sei buste della CLI | `check_protocollo_v2.py`, CI |
-| `release/system-rc-gate.json` | qualifica cross-component | esterno |
+| `release/cli-protocol-v2.json` | le sei buste della CLI | suite Rust/SDK, CI |
 | `assurance/evidence/checkpoint-<sha>.json` | campagne già eseguite | documenti storici |
 
 Il contratto di rilascio monolitico è ritirato nella 11.0.0. La release
@@ -1182,12 +1028,7 @@ helper non fallibili con precondizione di validazione, registrata in
 array e controllano l'indice. Nei cicli i writer costruiscono una sola
 `ValidatedArray` per colonna e riusano lo snapshot per tutte le celle.
 
-`scripts/check_arrow_external.py` verifica direttamente il routing verso le
-guardie Arrow, la validazione completa e il limite del prefisso IPC.
-L'estrattore syn verifica il divieto di alias e bound Arrow pubblici senza
-confrontarlo con un inventario salvato. Le prove Rust e SDK installate
-esercitano i confini effettivi; nessuna classificazione versionata sostituisce
-la validazione dei dati.
+Le prove Rust e SDK installate esercitano i confini Arrow effettivi.
 
 ### Riconciliazione Arrow del piano Rust (correzione 2)
 
@@ -1241,11 +1082,8 @@ GeoPackage conserva anche testo fuori calendario e rifiuta le coercizioni
 numeriche secondo l'affinita'. Excel conserva la validazione millisecondi
 1900/1904 esistente, compreso il rifiuto del giorno fittizio 1900-02-29.
 
-`check_prevalidazione_decoder.py` esegue anche `check_tempo_remoto.py`:
-la guardia riusa la classificazione prodotto/prove e vieta i costruttori
-panicking e gli unwrap calendariali nel perimetro dichiarato. E' una regola
-statica conservativa, non un'analisi di taint. Le sonde negative stanno in
-`test_check_tempo_remoto.py`. Nuovi converter XML DXF devono propagare Result.
+Le prove Rust verificano le conversioni temporali e i relativi rifiuti.
+I converter XML DXF propagano Result.
 Le nuove fixture si rigenerano con i test `tempo_remoto` e l'opt-in locale
 `TEMPO_GENERATE_SEEDS=1`; i test ordinari non scrivono nel repository.
 
@@ -1256,156 +1094,12 @@ test sotto `driver-shp/src` invalidano anche la profondita' Shapefile.
 Queste misure vanno ripetute sul codice definitivo, senza riallinearne a mano
 le impronte. Il fuzz breve locale a mutazione non le sostituisce.
 
-## CI locale: contratto comune della famiglia, schema 2
-
-Implementazione di riferimento: `scripts/ci_locale.py` in IO. Database deve
-adottare questo contratto prima di dichiararsi compatibile; questa modifica
-non modifica il repository database. Il confronto dei due strumenti ha
-conservato l'espansione IO di matrici, composite, workflow riusabili ed
-espressioni, e adottato la distinzione database tra processo non avviabile
-e processo avviato che fallisce. Non si duplicano i comandi dei workflow.
-
-### Avvio e opzioni
-
-Da root, con Python disponibile:
-
-```sh
-python -m pip install -r requirements-ci-locale.txt
-python scripts/ci_locale.py --piano --profilo pr
-python scripts/ci_locale.py --esegui --profilo pr
-python scripts/ci_locale.py --esegui --profilo pr --offline
-```
-
-`requirements-ci-locale.txt` fissa `PyYAML==6.0.3`. Se il modulo manca,
-l'avvio termina con codice 2 e istruzione di installazione, senza traceback.
-Il piano può essere letto con una versione Python diversa da quella richiesta
-dai job; la versione richiesta è una precondizione dell'esecuzione.
-
-Opzioni identiche per ogni libreria:
-
-| Opzione | Contratto |
-| --- | --- |
-| `--piano` / `--esegui` | Mutuamente esclusive, una obbligatoria |
-| `--profilo pr` | Default e unico profilo attuale; sovrainsieme dei workflow pull_request |
-| `--job KEY` | Ripetibile; chiave o ID completo della cella; sconosciuto: errore 2 anche nel piano |
-| `--offline` | Esplicito; assente significa online |
-| `--servizi-live` | Opt-in ai comandi live; non provisiona services/container Actions |
-| `--timeout N` | Secondi per passo, default 1800 |
-
-Il piano conserva tutti i passi anche se non selezionati, con disponibilità
-`ESEGUIBILE` / `NON ESEGUIBILE` e motivo. Non esegue i gate e non scrive
-ricevute. Può interrogare Git e rustup per verificare precondizioni locali.
-
-### Rete e precondizioni
-
-Online imposta `PIP_NO_INDEX=0`, `CARGO_NET_OFFLINE=false`; offline imposta
-`PIP_NO_INDEX=1`, `CARGO_NET_OFFLINE=true`. Entrambe impongono
-`CARGO_BUILD_JOBS=4`, `CARGO_INCREMENTAL=0` e disabilitano il controllo
-versione pip. Questi valori prevalgono su host e workflow.
-
-Offline i download riconosciuti e pip senza `--no-index --find-links` a una
-wheelhouse locale esistente non partono: `NON ESEGUITO`, motivo con `offline`.
-Una wheelhouse esplicita è responsabilità dell'ambiente (deve contenere tutte
-le dipendenze); un errore del comando eseguito resta FAIL.
-I comandi Cargo che risolvono dipendenze sono conservativamente NON ESEGUITI:
-la mera presenza della cache non ne certifica la completezza per tutte le
-feature, target e workspace. Anche una cache completa può quindi produrre
-NON ESEGUITO; non si promette esecuzione massima offline. `cargo fmt` non è
-escluso per questa ragione. Non si riclassificano errori Cargo leggendo i log.
-Il riconoscimento include il contenuto degli script locali direttamente
-richiamati; non è un sandbox di rete per programmi arbitrari o import transitivi.
-
-La tabella `PRECONDITIONS` è l'unico punto dichiarativo per adattamenti locali,
-oltre ai requisiti già dichiarati nei workflow:
-
-| Precondizione | Verifica prima del passo |
-| --- | --- |
-| Piattaforma / shell | OS dichiarato, shell mappata e presente nel PATH |
-| Python / Rust | Versione Python; toolchain e componenti rustup installati |
-| Storia completa | Checkout fetch-depth 0: clone non shallow |
-| Oracolo storico IO | BASELINE_REVISION letta dal comparatore, commit/tag risolvibile, file --old e --new presenti |
-| Servizi / container | Opt-in esplicito; provisioning Actions non mappato |
-| GDAL, Docker, pwsh, cargo, git | Eseguibile richiesto presente nel PATH |
-| Provisioning sistema | sudo/apt-get/brew/choco riservati alla CI, non eseguiti localmente |
-
-Le altre librerie estendono gli adattamenti dichiarativi per i propri requisiti,
-senza cambiare opzioni o schema. Una precondizione assente produce sempre
-NON ESEGUITO con motivo, mai FAIL. La revisione storica è quella del sorgente,
-non un tag arbitrario inventato dal runner. I checkout aggiuntivi seguono il contratto seguente.
-
-### Esiti e ricevuta
-
-Esiti dei passi: `PASS` (processo eseguito, codice zero), `FAIL` (processo
-eseguito con codice non zero o timeout), `NON ESEGUITO` (precondizione,
-selezione, mapping o contesto mancante), `SALTATO` (riservato per compatibilità;
-non usato per piattaforme o strumenti mancanti). Condizioni false sono
-NON ESEGUITO con `condition_false=true` e non bloccano i passi successivi.
-Un errore di avvio è NON ESEGUITO. `continue-on-error` non nasconde un FAIL.
-Un log che dichiara prove saltate impedisce PASS anche con codice zero.
-
-Ricevuta UTF-8 JSON in `target/ci-locale/<timestamp-UTC>-<id>/ricevuta.json`,
-aggiornata dopo ogni passo. Campi comuni obbligatori:
-
-| Livello | Campi |
-| --- | --- |
-| Root | schema (2), network_mode (online/offline), services_opt_in, sha, dirty, started_at, host, python, selected_jobs, profile, sources, overrides, jobs, steps, counts |
-| Root a fine esecuzione | finished_at, final_sha, final_dirty, exit_code |
-| jobs[] | id, matrix, needs, reason, status (a job concluso) |
-| steps[] | job, source, raw, name, run, uses, with, shell, working_directory, env, if, continue_on_error, toolchain, status, reason, services, container, duration_seconds, exit_code, command, environment, log, condition_false |
-
-`sources` associa percorsi dei workflow/action ai loro SHA-256; `overrides`
-registra la policy effettiva. `exit_code` e `log` del passo sono null se non
-eseguito; `command` diventa argv per i passi avviati. Sono ammessi campi
-aggiuntivi (children, mapping, parent_conditions, resolved_run).
-`counts` conta gli esiti presenti; chiavi assenti valgono zero.
-Exit del runner: 1 se almeno un FAIL; altrimenti 2 per copertura incompleta
-o piano vuoto; 0 solo con tutti i job PASS. Il piano valido esce con 0.
-
-### Adozione database e verifiche
-
-Database deve sostituire POLICY_ENV sempre offline con la policy parametrica,
-adottare il file requisiti e il bootstrap, le precondizioni e i nomi della
-ricevuta sopra (`steps/status/exit_code`, non `results/outcome/returncode`).
-Non dichiarare compatibili ricevute schema 1 dei due repository.
-
-```sh
-python -m unittest scripts.test_ci_locale
-```
-
-I test verificano dipendenza assente, rete, precondizioni, errori di avvio,
-timeout e controprova di un processo realmente rosso anche offline.
-Il confronto indipendente piano/workflow e le sue mutazioni restano nei test
-scoperti dal piano comune di `qualifica.py --solo-verifica`.
-
-### Checkout aggiuntivi
-
-`actions/checkout` con `path` richiede un ref esplicito e una destinazione
-interna diversa dalla radice. Le espressioni (inclusi i pin letti dai file e
-scritti in `GITHUB_OUTPUT`) sono risolte al momento del passo.
-Per `repository: OWNER/REPO`, la variabile `CI_LOCALE_SORGENTE_<NOME>` indica
-una sorgente Git locale: NOME e il nome REPO in maiuscolo, con ogni carattere
-non alfanumerico sostituito da `_`. Esempio:
-`CI_LOCALE_SORGENTE_PLENORA_CONTRACTS=C:/pg/contracts-icd`.
-Senza variabile, online usa `https://github.com/OWNER/REPO.git`; offline il
-passo resta NON ESEGUITO con il nome della variabile mancante. Senza repository,
-la sorgente e il worktree corrente (anche offline). Nessuna sorgente viene modificata.
-Il clone isolato acquisisce il ref esplicito, lo risolve a commit e verifica
-HEAD dopo checkout detached; un pin SHA completo deve coincidere con lo SHA
-risolto. Ref inesistente, SHA diverso o comando Git fallito producono FAIL.
-Il log della ricevuta contiene repository, source, ref, path, expected_sha e
-obtained_sha. Una destinazione esistente si riusa solo se e un clone pulito
-della stessa sorgente; non si cancellano o resettano modifiche locali.
-Submodules e LFS restano NON ESEGUITI quando richiesti.
-Il piano non clona e non accede alla rete. Lo schema ricevute resta 2.
-
-
 ### CI snella (11.0.0)
 
 La verifica su push/PR ha tre job: `qualifica` esegue
 `python scripts/qualifica.py --solo-verifica` su Ubuntu, `windows` prova il
 workspace e le integrazioni Windows, `gdal` verifica Ubuntu 22.04/GDAL 3.4.
-Il comando unico include sonde statiche e native, contratti al pin, vettori
-Arrow e primary geometry, superficie Rust esterna e smoke/riproducibilita SDK.
+Il comando unico include sonde statiche e native, contratti al pin, superficie Rust esterna e smoke/riproducibilita SDK.
 I log dei gate rossi sono visibili anche nella console; i verbali sono artefatti.
 
 Fuzz, coverage (soglia 80%), audit/deny, dependency-policy e matrice GDAL completa
@@ -1417,25 +1111,31 @@ errore termina il job. La CI non trasforma i rinvii locali in evidenze verdi.
 
 ## Criterio dei controlli (11.1.0)
 
-Un controllo in `scripts/` resta se prende una regressione che `cargo test
---workspace` e i test SDK non prendono, custodisce una decisione umana (pin,
-rinvio motivato, eccezione o tetto), oppure verifica un fatto esterno
-(contratti al pin, licenze, supply-chain). I supporti e le loro controprove
-restano in quanto necessari a queste verifiche o alla costruzione degli artefatti.
+Per ogni proprieta verificata da uno script si scrive una modifica di una riga
+in `crates/`, `sdk/python/src` o nei workflow che lasci verdi i test Rust e SDK
+e faccia fallire il controllo. Senza una riga concreta la proprieta si rimuove,
+insieme ai supporti senza altri consumatori. Il semplice richiamo da un piano
+o da un altro gate non e una giustificazione.
 
-`piano_gate.py` espande un piano piatto: suite, self-test e controlli hanno
-ciascuno un esito nel verbale di `qualifica.py`, unico runner per log, timeout,
-errori di avvio e discovery vuota. `gate_inventory.py` carica e verifica
-l'inventario una sola volta; non esegue altri controlli. Non esiste un secondo
-runner nascosto nel gruppo statico.
+Sono escluse dalla regola soltanto le verifiche di fatti esterni (licenze,
+pin dei contratti e del fork GDAL, deny/audit, provenienza dei fork, digest
+delle fixture indipendenti), decisioni umane (rinvii fuzz/ASan motivati,
+eccezioni dichiarate e tetto del codice) e costruzione/verifica degli artefatti
+(wheel, binari, SBOM e firma).
 
-`check_assurance_n1_prove.py` riunisce N1, sonde deterministiche e confini:
-legge una volta ciascun registro e misura una sola volta ogni terna
-crate/configurazione/bersaglio. Conserva il rifiuto di prove assenti, ignorate,
-duplicate e di harness falliti. Il piano PR seleziona `--confine-deterministiche`;
-N1 conserva il perimetro del checkpoint diagnostico, senza aggiungere una
-seconda esecuzione della suite tools alla PR. La suite prova il comportamento; qui resta
-la verifica che le prove dichiarate siano effettivamente presenti ed eseguite.
-I wrapper `check_requires_python.py` e `check_assurance_fallbacks.sh` sono
-ritirati: si invocano direttamente `check_python_version.py` e
-`check_assurance_fallbacks.py`.
+`piano_gate.py` contiene comandi e discovery dei self-test; `qualifica.py`
+esegue il piano e registra tutti gli esiti. Non esiste piu un inventario che
+certifichi la raggiungibilita degli altri gate. Il supporto comune
+`gate_support.py` raccoglie JSON rigoroso, perimetro Rust, lessico e doctest;
+`strict_json.py` resta un adattatore per gli import dei test SDK invariati;
+i supporti degli artefatti e dei fork conservano i loro consumatori diretti.
+
+La seconda raccolta e il resoconto locale sono `target/gate-2-raccolta.txt`
+e `target/gate-2-resoconto.txt`. Le prove di mutazione sono seriali: copia dei
+byte, test del crate e SDK, controllo negativo, ripristino, SHA-256 identico
+e stato Git pulito. Non modificano prodotto o test Rust/SDK nella correzione.
+
+Il checkpoint S9, le ricevute di riuso e il secondo interprete della CI sono
+ritirati. Le misure fuzz/ASan e le verifiche degli artefatti restano nei workflow
+dedicati. I test Rust, SDK e i loro dati restano la fonte delle prove funzionali;
+non si rieseguono per nome attraverso registri di attestazione.

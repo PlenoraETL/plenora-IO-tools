@@ -35,13 +35,13 @@ import re
 import sys
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import perimetro_dei_sorgenti as perimetro  # noqa: E402
+import gate_support as perimetro  # noqa: E402
 
 RADICE = pathlib.Path(__file__).resolve().parent.parent
 BUDGET = RADICE / "assurance" / "registries" / "code-size-budget.json"
@@ -100,7 +100,7 @@ def sorgenti() -> list[pathlib.Path]:
     righe fra `#[cfg(test)] mod` e la sua graffa. Da quando stanno in un file
     loro quel criterio direbbe che il prodotto e' cresciuto di trentaseimila
     righe in un commit che non ne ha scritta una: la classificazione la da'
-    `perimetro_dei_sorgenti`, che legge i `mod` e sa che cosa sta sotto
+    `gate_support`, che legge i `mod` e sa che cosa sta sotto
     `#[cfg(test)]`.
     """
     trovati: list[pathlib.Path] = []
@@ -130,7 +130,7 @@ def misura() -> dict[str, int]:
 
 def main() -> int:
     corrente = misura()
-    registro = strict_json.loads(BUDGET.read_text(encoding="utf-8"))
+    registro = gate_support.loads(BUDGET.read_text(encoding="utf-8"))
 
     tetto = registro["tetto"]["righe_di_prodotto"]
     errori = []

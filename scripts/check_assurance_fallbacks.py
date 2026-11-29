@@ -2,9 +2,9 @@
 from pathlib import Path
 import re
 try:
-    from .check_errori_redatti import spoglia
+    from .gate_support import spoglia
 except ImportError:
-    from check_errori_redatti import spoglia
+    from gate_support import spoglia
 
 ROOT = Path(__file__).resolve().parents[1]
 CHIAMATA = re.compile(r"\bunwrap_or(?:_else|_default)?\s*\(")

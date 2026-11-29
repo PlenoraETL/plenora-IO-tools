@@ -108,10 +108,6 @@ def main(argv=None):
             start = time.monotonic()
             print('Eseguo ' + gate['gate'], flush=True)
             command = gate['argv']
-            if os.environ.get('GITHUB_ACTIONS') == 'true' and gate['gate'] in ('fmt', 'clippy', 'workspace'):
-                name = 'test_default' if gate['gate'] == 'workspace' else gate['gate']
-                command = [sys.executable, 'scripts/ci_receipt.py', '--record',
-                           'target/ci-receipts/' + name + '.json', '--name', name, '--', *command]
             result = run_all([command], directory / f'{index:03d}', ROOT,
                              timeout=args.timeout, env={**environment, **gate['ambiente']})[0]
             code = result['exit']

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import pathlib
 import sys
@@ -104,7 +104,7 @@ class LaVersione(unittest.TestCase):
 class IlRepositoryReale(unittest.TestCase):
     def test_deny_toml_e_il_registro_coincidono(self) -> None:
         politica_reale = tomllib.loads(gate.POLITICA.read_text(encoding="utf-8"))
-        registro_reale = strict_json.loads(gate.REGISTRO.read_text(encoding="utf-8"))
+        registro_reale = gate_support.loads(gate.REGISTRO.read_text(encoding="utf-8"))
         self.assertEqual(gate.coerenza(politica_reale, registro_reale), [])
 
     def test_il_pin_esiste(self) -> None:

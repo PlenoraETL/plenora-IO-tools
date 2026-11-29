@@ -12,13 +12,13 @@ import tarfile
 import zipfile
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import strict_json
+    import gate_support
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import distribuzione  # noqa: E402
@@ -74,7 +74,7 @@ def revisione_del_manifesto(
     except (KeyError, OSError, tarfile.TarError, zipfile.BadZipFile) as errore:
         return None, f"MANIFEST.json non leggibile dentro l'archivio: {errore}"
     try:
-        manifesto = strict_json.loads(crudo.decode("utf-8"))
+        manifesto = gate_support.loads(crudo.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as errore:
         return None, f"MANIFEST.json non e' JSON leggibile: {errore}"
     if "revisione" not in manifesto:
@@ -121,8 +121,8 @@ def verifica_python(
 
     attesi.update({"MANIFEST.json", "provenance.json", "sbom.json", "licenze.json"})
     try:
-        manifesto = strict_json.loads(manifesto_percorso.read_text(encoding="utf-8"))
-        provenance = strict_json.loads(provenance_percorso.read_text(encoding="utf-8"))
+        manifesto = gate_support.loads(manifesto_percorso.read_text(encoding="utf-8"))
+        provenance = gate_support.loads(provenance_percorso.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return [f"python: documento non leggibile: {exc}"], attesi
 
@@ -205,7 +205,7 @@ def verifica_sorgente(directory: pathlib.Path, revisione: str) -> tuple[list[str
     """Ricalcola la provenance del costruttore sorgente sui byte scaricati."""
     attesi = {"MANIFEST-sorgente.json"}
     try:
-        manifesto = strict_json.loads((directory / "MANIFEST-sorgente.json").read_text(encoding="utf-8"))
+        manifesto = gate_support.loads((directory / "MANIFEST-sorgente.json").read_text(encoding="utf-8"))
         # La versione viene dal checkout, non da un nome scelto dal documento.
         versione = re.search(r'^version\s*=\s*"([^"]+)"', (RADICE / "Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
         nome = f"plenora-io-{versione}-src.tar.gz"
@@ -231,7 +231,7 @@ def verifica(
     canale: str,
     revisione: str,
 ) -> list[str]:
-    matrice = strict_json.loads(MATRICE.read_text(encoding="utf-8"))
+    matrice = gate_support.loads(MATRICE.read_text(encoding="utf-8"))
     piattaforme = [p["id"] for p in matrice["piattaforme"]]
     profili = [p["id"] for p in matrice["profili"]]
     errori: list[str] = []
@@ -264,7 +264,7 @@ def verifica(
                 )
 
             try:
-                prova = strict_json.loads(provenance.read_text(encoding="utf-8"))
+                prova = gate_support.loads(provenance.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, json.JSONDecodeError) as exc:
                 errori.append(f"{prefisso}: provenance non leggibile: {exc}")
                 continue

@@ -34,9 +34,9 @@ import sys
 import tomllib
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 POLITICA = ROOT / "deny.toml"
@@ -159,7 +159,7 @@ def main() -> int:
     opzioni = argomenti.parse_args()
 
     politica = tomllib.loads(POLITICA.read_text(encoding="utf-8"))
-    registro = strict_json.loads(REGISTRO.read_text(encoding="utf-8"))
+    registro = gate_support.loads(REGISTRO.read_text(encoding="utf-8"))
     errori = coerenza(politica, registro)
     for lockfile in (ROOT / "Cargo.lock", ROOT / "fuzz" / "Cargo.lock"):
         lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))

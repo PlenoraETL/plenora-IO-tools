@@ -12,9 +12,9 @@ provenienza di un pacchetto ridistribuito sarebbe stata falsata da un residuo.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import shutil
 import subprocess
@@ -205,7 +205,7 @@ class SondeRisoluzione(unittest.TestCase):
             destinazione.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(calcolo.ROOT / relativo, destinazione)
         self.lock = {
-            nome: strict_json.loads(
+            nome: gate_support.loads(
                 (calcolo.ROOT / "scripts" / f"{nome}-fork-lock.json").read_text(
                     encoding="utf-8"
                 )

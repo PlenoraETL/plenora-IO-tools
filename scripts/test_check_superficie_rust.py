@@ -21,13 +21,13 @@ from unittest import mock
 
 _QUI_SCRIPTS = str(pathlib.Path(__file__).resolve().parent)
 if _QUI_SCRIPTS not in sys.path:
-    # i gate caricati via spec importano strict_json dalla directory degli script
+    # i gate caricati via spec importano gate_support dalla directory degli script
     sys.path.insert(0, _QUI_SCRIPTS)
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 _SPEC = importlib.util.spec_from_file_location(
     "check_superficie_rust",
@@ -94,7 +94,7 @@ class SondeGrafo(unittest.TestCase):
         radice = pathlib.Path(__file__).resolve().parents[1]
         dai_lock = {}
         for nome in ("gdal", "shapefile", "dxf", "parquet"):
-            lock = strict_json.loads(
+            lock = gate_support.loads(
                 (radice / "scripts" / f"{nome}-fork-lock.json").read_text(encoding="utf-8")
             )
             dai_lock[lock["fork_package"]] = lock["package"]

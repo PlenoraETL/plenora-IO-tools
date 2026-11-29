@@ -9,9 +9,9 @@ fissano i quattro casi su un fork finto, senza rete e senza toccare `vendor/`.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import hashlib
 import importlib.util
@@ -96,8 +96,8 @@ class IRegistriVeri(unittest.TestCase):
 
         radice = QUI.parent
         for nome in audit.FORK:
-            lock = strict_json.loads((radice / "scripts" / f"{nome}-fork-lock.json").read_text(encoding="utf-8"))
-            registro = strict_json.loads(
+            lock = gate_support.loads((radice / "scripts" / f"{nome}-fork-lock.json").read_text(encoding="utf-8"))
+            registro = gate_support.loads(
                 (radice / "assurance" / "registries" / f"vendor-{nome}-fork.json").read_text(
                     encoding="utf-8"
                 )

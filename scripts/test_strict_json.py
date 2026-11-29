@@ -5,15 +5,15 @@ import json
 import unittest
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 
 class StrictJsonTests(unittest.TestCase):
     def assert_duplicate(self, text):
-        for read in (lambda: strict_json.loads(text),
-                     lambda: strict_json.load(io.StringIO(text))):
+        for read in (lambda: gate_support.loads(text),
+                     lambda: gate_support.load(io.StringIO(text))):
             with self.subTest(read=read):
                 with self.assertRaises(json.JSONDecodeError) as caught:
                     read()
@@ -34,9 +34,9 @@ class StrictJsonTests(unittest.TestCase):
     def test_valid_document(self):
         text = '{"oggetti": [{"a": 1}, {"a": 2}], "vuoto": {}, "ok": true}'
         expected = {"oggetti": [{"a": 1}, {"a": 2}], "vuoto": {}, "ok": True}
-        self.assertEqual(strict_json.loads(text), expected)
-        self.assertEqual(strict_json.loads(text.encode("utf-8")), expected)
-        self.assertEqual(strict_json.load(io.StringIO(text)), expected)
+        self.assertEqual(gate_support.loads(text), expected)
+        self.assertEqual(gate_support.loads(text.encode("utf-8")), expected)
+        self.assertEqual(gate_support.load(io.StringIO(text)), expected)
 
 
 if __name__ == "__main__":

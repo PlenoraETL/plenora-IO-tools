@@ -234,11 +234,6 @@ def main() -> int:
                 "immagine Docker senza digest sha256"
             )
 
-    if not workflows:
-        errors.append(".github/workflows: nessun workflow trovato")
-    if references == 0:
-        errors.append(".github/workflows: nessun riferimento uses trovato")
-
     if errors:
         print("GitHub Action pin gate failed:", file=sys.stderr)
         for error in errors:

@@ -49,7 +49,7 @@ documenti nei registri `assurance/registries/profondita-fuzz-*.json`; le campagn
 eseguite restano in `assurance/evidence/` e `assurance/campagne-copertura.json`.
 Non sono un'autorizzazione né un obbligo di rimisura sul tag. `prove-release.json`
 resta la policy dei semi e del corpus consumata dal replay settimanale.
-Il checkpoint manuale S9 resta uno strumento diagnostico; non è un gate di release.
+Il checkpoint manuale S9 e ritirato; il comando locale e `python scripts/qualifica.py --solo-verifica`.
 
 ## Uso degli artefatti
 
@@ -115,10 +115,11 @@ Per uso e migrazione vedere [INSTALL](INSTALL.md) e [PRODUCT](PRODUCT.md).
 
 ## Verifica dei gate dalla 11.1.0
 
-La release usa lo stesso piano piatto di `scripts/qualifica.py --solo-verifica`
-della CI. Inventario e self-test passano dal runner comune; le prove nominate
-N1, deterministiche e di confine condividono una misura per configurazione.
-I controlli esterni, i pin e i rinvii motivati restano obbligatori nei loro
-ambienti. Un rinvio locale non vale come prova verde al tag.
-La scelta di mantenere un controllo segue il criterio in ENGINEERING: valore
-aggiuntivo rispetto alla suite, decisione umana o fatto esterno.
+La release usa `scripts/qualifica.py --solo-verifica`, come la CI. Le suite
+Rust/SDK non cambiano; gli artefatti distribuiti conservano verifica di digest,
+licenze, SBOM, firme, ABI e prove sui pacchetti installati.
+
+Ogni proprieta aggiuntiva deve avere la riga che fa rosso descritta in
+ENGINEERING, oppure appartenere alle classi escluse. I registri dei test e i
+runner del checkpoint S9 sono ritirati. I rinvii ambientali sono espliciti e
+non valgono come prove verdi al tag; la decisione di rilascio resta del titolare.

@@ -15,9 +15,9 @@ confrontato da qualcosa che diventa rosso quando divergono.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import json
 import pathlib
@@ -42,7 +42,7 @@ RADICI_RS = RADICE / "crates" / "plenora-io-core" / "src" / "radici.rs"
 
 
 def carica(percorso: pathlib.Path) -> dict:
-    return strict_json.loads(percorso.read_text(encoding="utf-8"))
+    return gate_support.loads(percorso.read_text(encoding="utf-8"))
 
 
 class SondeMatrice(unittest.TestCase):
@@ -159,7 +159,7 @@ class SondeMatrice(unittest.TestCase):
         testo = (RADICE / "Cargo.lock").read_text(encoding="utf-8")
         # Il fork entra nel grafo con il nome che il suo lock dichiara: dalla
         # 4.2.0 un nome proprio (`fork_package`), prima quello upstream.
-        fork = strict_json.loads(
+        fork = gate_support.loads(
             (RADICE / "scripts" / "gdal-fork-lock.json").read_text(encoding="utf-8")
         )
         nome_gdal = fork.get("fork_package", fork["package"])
@@ -581,7 +581,7 @@ class SondeMatrice(unittest.TestCase):
         # Il profilo base e' un artefatto **nativo**, e la sua classe pretende
         # la chiusura come l'altro: e' la classe a decidere, non il profilo.
 
-        matrice = strict_json.loads(gate.MATRICE.read_text(encoding="utf-8"))
+        matrice = gate_support.loads(gate.MATRICE.read_text(encoding="utf-8"))
         self.assertIn(
             "runtime", gate.attese_per("base", "nativo", gate.classi(matrice))
         )

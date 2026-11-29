@@ -13,7 +13,7 @@ from unittest import mock
 
 _QUI_SCRIPTS = str(pathlib.Path(__file__).resolve().parent)
 if _QUI_SCRIPTS not in sys.path:
-    # i gate caricati via spec importano strict_json dalla directory degli script
+    # i gate caricati via spec importano gate_support dalla directory degli script
     sys.path.insert(0, _QUI_SCRIPTS)
 
 QUI = pathlib.Path(__file__).resolve().parent

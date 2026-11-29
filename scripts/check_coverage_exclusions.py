@@ -83,7 +83,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import perimetro_dei_sorgenti as perimetro  # noqa: E402
+import gate_support as perimetro  # noqa: E402
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +103,7 @@ CRATES = "crates"
 # darebbe numeri che non si confrontano con le evidenze del checkpoint, e la
 # differenza sembrerebbe della corsa invece che del perimetro.
 WORKFLOW = ".github/workflows/notturno.yml"
-SORVEGLIATI = (WORKFLOW, "Dockerfile.dev", "scripts/campagne_copertura.sh")
+SORVEGLIATI = (WORKFLOW, "Dockerfile.dev")
 
 # Soglia di riga dichiarata per lo scope "library coverage". E' un valore, non
 # un minimo: il gate rifiuta anche chi la alza, perche' una soglia che si
@@ -128,7 +128,7 @@ FLAG_TUTTE_LE_FEATURE = "--all-features"
 
 # I file dove la **misura** viene invocata. Il report ha i suoi sorvegliati;
 # questi sono i posti in cui si decide che cosa viene compilato.
-MISURATORI = (WORKFLOW, "scripts/s9-checkpoint.sh", "scripts/campagne_copertura.sh")
+MISURATORI = (WORKFLOW,)
 
 
 def crate_non_libreria(radice: Path) -> tuple[str, ...]:
@@ -471,7 +471,7 @@ def ancore_feature_gated(
             # `cfg(test)` quando vivevano dentro i file di prodotto. La
             # differenza e' solo dove sta il testo, e cercare `#[cfg(test)]`
             # dentro il file non lo vede piu': la risposta la da'
-            # `perimetro_dei_sorgenti`, che legge i `mod`.
+            # `gate_support`, che legge i `mod`.
             if perimetro.e_codice_di_prova(percorso):
                 continue
             righe = percorso.read_text(encoding="utf-8").splitlines()

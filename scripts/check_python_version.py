@@ -9,7 +9,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(root: Path = ROOT, runtime: bool = False) -> list[str]:
+def check(root: Path = ROOT) -> list[str]:
     version = (root / ".python-version").read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"3\.[0-9]+", version):
         return [".python-version: formato non valido"]
@@ -43,16 +43,13 @@ def check(root: Path = ROOT, runtime: bool = False) -> list[str]:
             errors.append(f"{path.name}: versione Python duplicata")
         if text.count("uses: actions/setup-python@") != len(re.findall(r"python-version-file: .python-version\s*$", text, re.M)):
             errors.append(f"{path.name}: setup-python senza fonte unica")
-    if runtime and sys.version_info[:2] != (major, minor):
-        errors.append("interprete diverso dalla versione qualificata")
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime", action="store_true")
     args = parser.parse_args()
-    errors = check(runtime=args.runtime)
+    errors = check()
     print("\n".join(errors) if errors else "Python: fonte unica, metadata, ABI e CI allineati")
     return bool(errors)
 

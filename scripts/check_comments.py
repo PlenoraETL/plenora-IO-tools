@@ -54,7 +54,7 @@ E **non** sono vietati, con la ragione:
 documento in cui la decisione **si scrive**; questo file, che la definisce; e
 le sue sonde, che costruiscono apposta i commenti da respingere. Tutti e tre
 devono poter nominare cio' che vietano, ed e' la stessa ragione per cui
-`check_errori_redatti.py` si spoglia prima di contarsi.
+`gate_support.py` si spoglia prima di contarsi.
 """
 
 from __future__ import annotations

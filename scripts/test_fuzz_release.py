@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from unittest import mock
 from scripts import fuzz_release as gate
-from scripts import ci_receipt
 
 
 class Replay(unittest.TestCase):
@@ -112,17 +111,3 @@ class Replay(unittest.TestCase):
         bad = copy.deepcopy(self.receipt)
         bad['hanno_finito'] = []
         self.assertTrue(gate.verify(bad, self.expected))
-
-
-
-class CIReceipt(unittest.TestCase):
-    def test_same_sha_is_not_enough(self):
-        identity = {'sha': 'a' * 40, 'command': ['cargo', 'test'], 'gdal': 'one'}
-        receipt = {'identity': identity, 'status': 'PASS', 'exit': 0,
-                   'log': 'ok', 'log_sha256': ci_receipt.sha(b'ok'), 'origin': 'run-1'}
-        self.assertEqual(ci_receipt.validate(receipt, identity), [])
-        for field, value in [('gdal', 'two'), ('command', ['cargo', 'check']), ('sha', 'b' * 40)]:
-            expected = dict(identity, **{field: value})
-            self.assertTrue(ci_receipt.validate(receipt, expected))
-        for field, value in [('exit', 1), ('status', 'NON ESEGUITO'), ('log', 'altered'), ('origin', '')]:
-            self.assertTrue(ci_receipt.validate(dict(receipt, **{field: value}), identity))

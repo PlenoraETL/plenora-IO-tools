@@ -41,9 +41,9 @@ import re
 import sys
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 RADICE = pathlib.Path(__file__).resolve().parents[1]
 REGISTRO = RADICE / "assurance" / "registries" / "avvisi-crate.json"
@@ -66,7 +66,7 @@ def _dipendenze_rust():
 
 
 def registro() -> dict:
-    return strict_json.loads(REGISTRO.read_text(encoding="utf-8"))
+    return gate_support.loads(REGISTRO.read_text(encoding="utf-8"))
 
 
 def file_del_pacchetto(cartella: pathlib.Path, license_file: str) -> list[pathlib.Path]:

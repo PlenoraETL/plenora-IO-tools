@@ -59,9 +59,6 @@ jobs:
         name: qualifica
         path: |-
           target/qualifica/
-          target/prove-fonte-unica/
-          target/ci-receipts/
-          target/c3-footer-conflicts/
           target/qualifica-pacchetti/
   windows:
     runs-on: windows-latest

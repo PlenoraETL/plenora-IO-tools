@@ -22,9 +22,9 @@ valgono e' piu' largo.
 from __future__ import annotations
 
 try:
-    from . import strict_json
+    from . import gate_support
 except ImportError:
-    import strict_json
+    import gate_support
 
 import contextlib
 import io
@@ -816,7 +816,7 @@ class SondeQualificaDellaProfondita(unittest.TestCase):
             if rinvio is None:
                 continue
             with self.subTest(bersaglio=nome):
-                misura = strict_json.loads(
+                misura = gate_support.loads(
                     (gate.ROOT / registro["artefatto"]).read_text(encoding="utf-8")
                 )
                 motivi = gate.rimisurazione_ben_dichiarata(
@@ -881,7 +881,7 @@ class SondeDelRinvioSuUnRegistroCostruito(unittest.TestCase):
     def setUp(self) -> None:
         bersaglio = gate.BERSAGLI[self.BERSAGLIO]
         registro = gate.leggi_registro(bersaglio)
-        misura = strict_json.loads(
+        misura = gate_support.loads(
             (gate.ROOT / registro["artefatto"]).read_text(encoding="utf-8")
         )
         # Il rinvio dev'essere **ben dichiarato**, o il gate lo rifiuterebbe per
