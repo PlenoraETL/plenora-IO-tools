@@ -328,7 +328,9 @@ def verifica_redatto(redatto: dict, contracts: pathlib.Path) -> list[str]:
     finto = {
         "schema_version": 4,
         "component": redatto["component"],
-        "contracts_source": redatto["contracts_source"],
+        "contracts_source": {k: v for k, v in gate_support.loads(
+            SORGENTE_DEL_PIN.read_text("utf-8")
+        )["contracts_source"].items() if k in ("repository", "revision")},
         "profile": redatto["profile"],
         # Un artefatto segnaposto **non** viene inventato: la forma degli
         # artefatti la verifica la qualifica, sui file veri. Qui si guarda cio'

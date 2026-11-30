@@ -137,8 +137,6 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 const LIMIT_MUST_BE_POSITIVE: &str = "i limiti di pipeline devono essere maggiori di zero";
 const CELL_BYTES_ABOVE_MEMORY: &str = "max_wkb_cell_bytes supera memory_bytes: abbassare --max-wkb-cell-bytes o aumentare --memory-bytes";
 const CELL_BYTES_NOT_REPRESENTABLE: &str = "max_wkb_cell_bytes non rappresentabile in u64";
-const WKB_DEPTH_ABOVE_CONTRACT: &str =
-    "max_wkb_depth oltre i 32 livelli di annidamento del contratto (GEO-011)";
 const DEADLINE_BEYOND_INSTANT: &str = "deadline della pipeline oltre Instant";
 const LEASE_MUST_BE_POSITIVE: &str = "una lease deve essere maggiore di zero";
 const COMMIT_NOT_VALID: &str = "consumo non valido per la lease";
@@ -610,8 +608,7 @@ impl PipelineLimits {
     ///
     /// Restituisce `invalid_configuration/CLI_USAGE` se una quota e' nulla,
     /// se `max_wkb_cell_bytes` non e' rappresentabile in `u64` o se supera
-    /// il budget di memoria, o se `max_wkb_depth` supera la profondita' del
-    /// contratto ([`crate::limits::PROFONDITA_WKB_CONTRATTO`]).
+    /// il budget di memoria. La profondita' WKB si verifica nel codec.
     pub fn validate(&self) -> Result<()> {
         // Dominio portabile delle durate: non dipende dall'epoch del clock Windows.
         if i64::try_from(self.duration_ms).is_err() {
@@ -629,12 +626,6 @@ impl PipelineLimits {
             .map_err(|_| configuration_error(CELL_BYTES_NOT_REPRESENTABLE))?;
         if cell_bytes > self.memory_bytes {
             return Err(configuration_error(CELL_BYTES_ABOVE_MEMORY));
-        }
-        // GEO-011: oltre 32 livelli un valore e' malformato, qualunque sia la
-        // quota. Il parser non li supera comunque; una quota piu' larga si
-        // rifiuta qui invece di restare un flag senza effetto.
-        if self.max_wkb_depth > crate::limits::PROFONDITA_WKB_CONTRATTO {
-            return Err(configuration_error(WKB_DEPTH_ABOVE_CONTRACT));
         }
         Ok(())
     }

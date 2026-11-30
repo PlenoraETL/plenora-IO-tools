@@ -13,9 +13,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 GRUPPI = {
-    'rust': {'workspace', 'workspace-all-features', 'doctest', 'fmt', 'clippy', 'clippy-safety', 'build-cli'},
-    'statici': {'fixture-generators'},
-    'sdk': {'sdk-python'},
+    'rust': {'contracts-checkout', 'workspace', 'workspace-all-features', 'doctest', 'fmt', 'clippy', 'clippy-safety', 'build-cli'},
+    'statici': {'contracts-checkout', 'fixture-generators'},
+    'sdk': {'contracts-checkout', 'sdk-python'},
 }
 
 # Comandi statici: nessuna build, rete, registrazione o misura sostituita da
@@ -92,10 +92,6 @@ EXTRA = [('guardia/scripts/check_profondita_fuzz.py/shp_reader',
   ['PY', 'scripts/check_manifesto_adozione.py', '--contracts', '.plenora-contracts', '--redatto'],
   None,
   None),
- ('guardia/scripts/check_copie_dal_pin.py',
-  ['PY', 'scripts/check_copie_dal_pin.py', '--contracts', '.plenora-contracts'],
-  None,
-  None),
  ('guardia/scripts/check_superficie_rust.py',
   ['PY', 'scripts/check_superficie_rust.py'],
   None,
@@ -134,6 +130,7 @@ AMBIENTI_CI = (
     '.github/workflows/ci.yml:qualifica[0]',
     '.github/workflows/ci.yml:windows[0]',
     '.github/workflows/ci.yml:gdal[0]',
+    '.github/workflows/ci.yml:equivalenza[0]',
     '.github/workflows/notturno.yml:fuzz[0]',
     '.github/workflows/notturno.yml:coverage[0]',
     '.github/workflows/notturno.yml:dependency-policy[0]',
@@ -204,6 +201,7 @@ def piano(rigenera=False):
             add('rigenera/' + script, [py, 'scripts/' + script, *args])
         add('rigenera/rinvii-LF', [py, 'scripts/check_profondita_fuzz.py', '--aggiorna-rinvii'],
             deferred='Richiede clone LF in WSL/CI/VM' if sys.platform == 'win32' else None)
+    add('contracts-checkout', [py, 'scripts/contracts_checkout.py'])
     add('workspace', ['cargo', 'test', '--workspace', '--all-targets', '--locked'])
     add('workspace-all-features', ['cargo', 'test', '--workspace', '--all-targets', '--all-features', '--locked', '--no-fail-fast'])
     add('doctest', ['cargo', 'test', '--workspace', '--doc', '--locked'])

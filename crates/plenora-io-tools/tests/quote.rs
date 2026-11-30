@@ -34,22 +34,32 @@ fn every_cli_quota_rejects_zero_negative_text_and_overflow() {
 
 #[test]
 fn inconsistent_memory_explains_which_quota_to_lower() {
-    for extra in [
-        vec!["--memory-bytes", "33554432"],
-        vec!["--max-wkb-depth", "33"],
-    ] {
-        let mut args = vec!["read", "missing.csv"];
-        args.extend(extra);
-        let (_, doc) = run(&args).unwrap_err();
-        assert_eq!(doc["error"]["category"], "invalid_configuration");
-        assert_eq!(doc["error"]["code"], "CLI_USAGE");
-        if args.contains(&"--memory-bytes") {
-            assert!(doc["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("abbassare --max-wkb-cell-bytes"));
-        }
-    }
+    let (_, doc) = run(&["read", "missing.csv", "--memory-bytes", "33554432"]).unwrap_err();
+    assert_eq!(doc["error"]["category"], "invalid_configuration");
+    assert_eq!(doc["error"]["code"], "CLI_USAGE");
+    assert!(doc["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("abbassare --max-wkb-cell-bytes"));
+}
+
+#[test]
+fn una_quota_di_profondita_larga_consente_la_lettura_valida() {
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("data.csv");
+    std::fs::write(&input, "id,geometry\n1,POINT (12 45)\n").unwrap();
+    let result = run(&[
+        "read",
+        input.to_str().unwrap(),
+        "--in-opt",
+        "wkt_column=geometry",
+        "--assume-crs",
+        "OGC:CRS84",
+        "--max-wkb-depth",
+        "33",
+    ])
+    .unwrap();
+    assert_eq!(result["rows_read"], 1);
 }
 
 #[test]

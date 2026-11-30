@@ -36,21 +36,6 @@ jobs:
       run: cargo fetch --locked
     - name: Dipendenze Python della qualifica
       run: python3 -m pip install pyarrow==25.0.1 jsonschema==4.26.0 openpyxl==3.1.5 PyYAML==6.0.3
-    - name: Leggi il pin dei contratti
-      id: contracts-pin
-      run: |
-        python3 - <<'PYTHON'
-        import json, os
-        from pathlib import Path
-        pin = json.loads(Path('contracts/adoption-source.json').read_text())['contracts_source']['revision']
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write('revision=' + pin + '\n')
-        PYTHON
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        repository: PlenoraETL/plenora-contracts
-        ref: ${{ steps.contracts-pin.outputs.revision }}
-        path: .plenora-contracts
     - name: Qualifica completa, runner unico per suite e controlli
       run: python scripts/qualifica.py --solo-verifica
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -60,6 +45,25 @@ jobs:
         path: |-
           target/qualifica/
           target/qualifica-pacchetti/
+    - name: Runtime GDAL fissato per il confronto fra piattaforme
+      run: |
+        prefix="$RUNNER_TEMP/equivalenza-gdal"
+        python scripts/install-linux-gdal.py --prefisso "$prefix" --lavoro "$RUNNER_TEMP/equivalenza-gdal-cache"
+        echo "GDAL_HOME=$prefix" >> "$GITHUB_ENV"
+        echo "GDAL_VERSION=$(python -c 'import json; print(json.load(open("scripts/linux-gdal-lock.json"))["gdal_version"])')" >> "$GITHUB_ENV"
+        echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
+        echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+        echo "$prefix/bin" >> "$GITHUB_PATH"
+    - name: Equivalenza delle tre superfici
+      env:
+        PLENORA_EQUIVALENZA_OUT: target/equivalenza/linux.json
+      run: cargo test -p plenora-io-tools --features gdal-backend --test equivalenza_superfici matrice_cli_sdk_rust --locked
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: equivalenza-linux
+        path: target/equivalenza/linux.json
+        if-no-files-found: error
   windows:
     runs-on: windows-latest
     steps:
@@ -96,20 +100,44 @@ jobs:
     - name: Gli avvisi di licenza dei crate, sul grafo Windows
       run: python scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo
         Windows'
-    - run: cargo test --workspace --all-targets --locked
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version-file: .python-version
+    - run: python -m pip install --only-binary=":all:" pyarrow==25.0.1
+    - run: python scripts/contracts_checkout.py
+    - run: cargo test --workspace --all-targets --locked
     - name: SDK Python con pyarrow su Windows
       shell: pwsh
       run: |
-        python -m pip install --only-binary=":all:" pyarrow==25.0.1
         $env:PYTHONPATH = "sdk/python/src"
         $env:PLENORA_IO_BIN = (Resolve-Path target/debug/plenora-io.exe).Path
         # Con pyarrow ogni punto dell'inventario dei confini deve avere una
         # prova eseguita: un punto provato solo da test saltati e' rosso.
         $env:PLENORA_INVENTARIO_STRETTO = "1"
         python -m unittest discover -s sdk/python/tests -p "test_*.py"
+    - name: Equivalenza delle tre superfici
+      env:
+        PLENORA_EQUIVALENZA_OUT: target/equivalenza/windows.json
+      run: cargo test -p plenora-io-tools --features gdal-backend --test equivalenza_superfici matrice_cli_sdk_rust --locked
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: equivalenza-windows
+        path: target/equivalenza/windows.json
+        if-no-files-found: error
+  equivalenza:
+    needs: [qualifica, windows]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        pattern: equivalenza-*
+        path: target/equivalenza
+        merge-multiple: true
+    - name: Confronta Linux e Windows
+      run: python scripts/confronta_equivalenza.py target/equivalenza/linux.json target/equivalenza/windows.json
   gdal:
     runs-on: ubuntu-22.04
     steps:

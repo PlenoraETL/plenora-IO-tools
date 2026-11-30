@@ -134,7 +134,9 @@ def main() -> int:
     manifesto = {
         "schema_version": 4,
         "component": redatto["component"],
-        "contracts_source": redatto["contracts_source"],
+        "contracts_source": {k: v for k, v in gate_support.loads(
+            (Path(__file__).resolve().parents[1] / "contracts/adoption-source.json").read_text("utf-8")
+        )["contracts_source"].items() if k in ("repository", "revision")},
         "profile": redatto["profile"],
         "artifacts": [artefatto(uno, versione) for uno in opzioni.artefatto],
         "contracts": redatto["contracts"],

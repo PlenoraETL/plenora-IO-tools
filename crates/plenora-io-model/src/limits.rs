@@ -12,7 +12,7 @@
 /// Non e' una quota: e' parte della **buona forma**. Il parser la applica
 /// qualunque sia [`WkbLimits::max_depth`], che puo' solo stringerla; una
 /// configurazione piu' larga non fa passare un valore che il contratto
-/// rifiuta, e `PipelineLimits::validate` la rifiuta prima.
+/// rifiuta.
 pub const PROFONDITA_WKB_CONTRATTO: usize = 32;
 
 #[derive(Clone, Copy, Debug)]

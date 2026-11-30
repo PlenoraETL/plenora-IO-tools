@@ -302,3 +302,7 @@ singoli `layers[].status`: controllare anche quelli.
 - [SDK Python](sdk/python/README.md): installazione, modelli, sorgenti e gestione errori.
 - [Documentazione in docs/](docs/): altri riferimenti del progetto.
 - [Schema del protocollo CLI](release/cli-protocol-v2.json): campi dei risultati.
+
+I test dei contratti leggono il checkout del pin. Prepararlo con
+`python scripts/contracts_checkout.py`; `scripts/qualifica.py --solo-verifica`
+lo prepara automaticamente. La cache `.plenora-contracts/` non e' versionata.

@@ -94,7 +94,7 @@ def main(argv=None):
         if missing:
             parser.error('gate sconosciuti: ' + ', '.join(sorted(missing)))
         gates = [dict(g, motivo=None) if g['gate'].startswith(('fuzz/', 'coverage/', 'gdal-linux-matrix/')) else g
-                 for g in gates if g['gate'] in args.gate]
+                 for g in gates if g['gate'] in args.gate or g['gate'] == 'contracts-checkout']
     if args.gruppo != 'completo':
         if args.rigenera:
             parser.error('--rigenera richiede il gruppo completo')

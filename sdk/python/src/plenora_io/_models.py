@@ -652,9 +652,9 @@ class CrsResolution:
     _OBBLIGATORI = ("status",)
     _OPZIONALI = ("id", "kind", "axis_order", "definition", "definition_format")
     #: Fra gli opzionali, quelli che quando ci sono possono valere `null`: il
-    #: protocollo li dichiara cosi' (una definizione puo' mancare a un CRS
-    #: risolto per identificatore).
-    _ANNULLABILI = ("definition", "definition_format")
+    #: protocollo li dichiara cosi': un CRS puo' essere risolto dalla sola
+    #: definizione, senza un identificatore di autorita'.
+    _ANNULLABILI = ("id", "axis_order", "definition", "definition_format")
 
     @classmethod
     def from_json(cls, documento: dict[str, Any]) -> "CrsResolution":

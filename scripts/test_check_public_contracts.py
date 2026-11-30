@@ -34,12 +34,8 @@ import check_public_contracts as gate  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-# I due posti in cui un checkout dei contratti vive: `.plenora-contracts` in CI,
-# dove lo mette il job, e `.s9-checkpoint/contratti` in locale, dove lo mette chi
-# lavora. Cercarne uno solo avrebbe fatto **saltare** in silenzio la meta' delle
-# sonde nell'altro ambiente -- e una suite che salta e' una suite che non
-# protegge, che e' peggio di una rossa perche' non si vede.
-CANDIDATI = (pathlib.Path(os.environ["PLENORA_CONTRACTS"]),) if os.environ.get("PLENORA_CONTRACTS") else (ROOT / ".plenora-contracts", ROOT / ".s9-checkpoint" / "contratti")
+# Un solo checkout, preparato da contracts_checkout.py.
+CANDIDATI = (ROOT / ".plenora-contracts",)
 
 
 def contratti() -> pathlib.Path | None:

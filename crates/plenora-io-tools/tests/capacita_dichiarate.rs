@@ -76,19 +76,20 @@ fn operazione(documento: &Value, id: &str) -> Value {
 /// comune lo ammette nelle voci delle operazioni, `capabilities-v2` no --
 /// `additionalProperties: false` sul payload -- e il documento della 4.0.0 e
 /// della 4.1.0 lo portava in `io.read` e in `io.write`, invalido contro lo
-/// schema che dichiarava. Lo schema e' la copia byte per byte del checkout
-/// fissato (`contracts/copie-dal-pin/`, verificata nel job `profilo-pubblico`).
+/// schema che dichiarava. Lo schema viene dal checkout del pin.
 #[test]
 fn il_documento_valida_contro_lo_schema_del_contratto() {
     let percorso = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("contracts")
-        .join("copie-dal-pin")
+        .join(".plenora-contracts")
+        .join("schemas")
         .join("capabilities-v2.schema.json");
-    let schema: Value =
-        leggi_schema(&std::fs::read_to_string(&percorso).expect("la copia dello schema c'e'"))
-            .expect("lo schema e' JSON");
+    let schema: Value = leggi_schema(
+        &std::fs::read_to_string(&percorso)
+            .expect("checkout assente: eseguire python scripts/contracts_checkout.py"),
+    )
+    .expect("lo schema e' JSON");
     let validatore = jsonschema::validator_for(&schema).expect("lo schema compila");
     let documento = capacita();
     let errori: Vec<String> = validatore

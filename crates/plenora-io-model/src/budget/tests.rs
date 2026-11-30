@@ -182,18 +182,33 @@ fn pipeline_limits_default_has_no_zero_field() {
     assert_ne!(limits.decompression_ratio(), 0);
 }
 
-/// GEO-011: una quota di annidamento oltre i 32 livelli del contratto si
-/// rifiuta, invece di restare un flag che il parser ignora.
+/// Una quota larga non richiede un rifiuto di configurazione: il codec verifica GEO-011.
 #[test]
-fn max_wkb_depth_oltre_il_contratto_si_rifiuta() {
-    let al_contratto = PipelineLimits::default().with_max_wkb_depth(32);
-    assert!(al_contratto.validate().is_ok());
-    for oltre in [33_usize, 64, usize::MAX] {
-        let errore = PipelineLimits::default()
-            .with_max_wkb_depth(oltre)
-            .validate()
-            .expect_err("oltre il contratto");
-        assert!(errore.message.contains("GEO-011"), "{}", errore.message);
+fn quota_di_profondita_larga_non_elude_la_verifica_wkb() {
+    for maximum in [32_usize, 33, 64, usize::MAX] {
+        let limits = PipelineLimits::default().with_max_wkb_depth(maximum);
+        limits.validate().expect("configurazione valida");
+        for depth in [32, 33] {
+            let mut bytes = Vec::new();
+            for _ in 0..depth {
+                bytes.push(1);
+                bytes.extend_from_slice(&7_u32.to_le_bytes());
+                bytes.extend_from_slice(&1_u32.to_le_bytes());
+            }
+            bytes.push(1);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            bytes.extend_from_slice(&12_f64.to_le_bytes());
+            bytes.extend_from_slice(&45_f64.to_le_bytes());
+            let wkb = limits.wkb_limits();
+            assert_eq!(
+                crate::wkb_lossless::inspect_wkb(&bytes, &wkb).is_ok(),
+                depth == 32
+            );
+            assert_eq!(
+                crate::wkb_lossless::decode_wkb(&bytes, &wkb).is_ok(),
+                depth == 32
+            );
+        }
     }
 }
 

@@ -71,6 +71,20 @@ def catalogo_sano(**modifiche):
     return documento
 
 
+class CrsDaDefinizione(unittest.TestCase):
+    def test_risolto_senza_identificatore_di_autorita(self):
+        document = {
+            "status": "resolved", "id": None, "axis_order": None,
+            "definition": 'LOCAL_CS["locale",UNIT["metre",1]]',
+            "definition_format": "wkt1",
+        }
+        resolution = CrsResolution.from_json(document)
+        self.assertIsNone(resolution.id)
+        self.assertEqual(resolution.definition, document["definition"])
+        with self.assertRaises(ProtocolError):
+            CrsResolution.from_json({**document, "id": 7})
+
+
 class LaBustaDiBootstrap(unittest.TestCase):
     def test_i_due_campi(self) -> None:
         versione = Version.from_json(

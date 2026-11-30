@@ -4,10 +4,6 @@
   "perche_due_file": "perche' due cose diverse cambiano in due momenti diversi. Che cosa dichiariamo di rispettare, e dove non lo rispettiamo, si decide scrivendolo e si rilegge in revisione. L'identita' degli artefatti si misura **dopo** il congelamento, sui byte che si spediscono, e non deve poter essere scritta a mano: un digest battuto a tastiera e' un numero, non una prova.",
   "component": "plenora-io-tools",
   "profile": "plenora-io-tools-profile-v3",
-  "contracts_source": {
-    "repository": "https://github.com/PlenoraETL/plenora-contracts.git",
-    "revision": "38d68b402389855edbcecb7ce57c31e91282cb4e"
-  },
   "contracts": [
     {
       "id": "plenora-public-surfaces-v1",
@@ -394,5 +390,26 @@
       "target/c5-matrix-completeness.json"
     ],
     "nota_10_0_0": "Comparatore fra release ritirato; le misure storiche qui riportate non attestano la versione corrente."
+  },
+  "superfici": {
+    "rust": {
+      "stato": "adottata",
+      "canale": "archivio sorgente del workspace, identificato da versione e digest",
+      "nota": "`publish = false` riguarda crates.io, non l'esistenza di una superficie pubblica. Il manifesto di adozione chiede di identificare l'artefatto crate per versione e digest, non di trovarlo su un registro: un archivio sorgente versionato soddisfa quella richiesta. La pubblicazione su crates.io non e' richiesta."
+    },
+    "cli": {
+      "stato": "adottata",
+      "canale": "i quattro archivi nativi della distribuzione"
+    },
+    "python_sdk": {
+      "stato": "nel profilo (conditional da 7f82263), spedita e verificata, non rivendicata",
+      "canale": "wheel e sdist della distribuzione",
+      "nota": "aggiornata insieme al CLI e verificata dalla wheel **installata**, fuori dall'albero sorgente. Non reclama `plenora-python-sdk-v1`."
+    },
+    "runtime": {
+      "stato": "adottata",
+      "canale": "il modulo `plenora_io_tools::runtime` dell'archivio sorgente, lo stesso artefatto della superficie Rust",
+      "nota": "Destinazione Runtime Binding 2.0 con deviazione RT-024 dichiarata; wire 1, discovery capabilities@1, catalog/read/write@2 e inspect/layers/convert@1. Negoziazione e limiti del trasporto competono all'host."
+    }
   }
 }

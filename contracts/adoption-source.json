@@ -1,52 +1,8 @@
 {
-  "schema_version": 1,
-  "component": "plenora-io-tools",
   "contracts_source": {
     "repository": "https://github.com/PlenoraETL/plenora-contracts.git",
-    "revision": "38d68b402389855edbcecb7ce57c31e91282cb4e"
+    "revision": "38d68b402389855edbcecb7ce57c31e91282cb4e",
+    "tree_sha256": "b9720631472c58c9a1f966504bd9e2453fd7325414407f590798a1181515d7ff"
   },
-  "profile": "plenora-io-tools-profile-v3",
-  "perche_questa_revisione": "8.0.0 non pubblicata: decisione 0023, Arrow Primary Geometry 1.0 su tutte le superfici Arrow. Wire resta 1. Qualifica della release e matrice interop da rimisurare.",
-  "contracts": [
-    "plenora-public-surfaces-v1",
-    "plenora-public-catalog-v2",
-    "plenora-capabilities-v2",
-    "plenora-error-v1",
-    "plenora-public-security-v1",
-    "plenora-arrow-interchange-v1",
-    "plenora-row-diagnostics-v1",
-    "plenora-cli-v2",
-    "plenora-surface-bindings-v1",
-    "plenora-composition-v1",
-    "plenora-runtime-binding-v2",
-    "plenora-arrow-vocabulary-v1",
-    "plenora-arrow-geometry-semantics-v1",
-    "plenora-arrow-primary-geometry-v1"
-  ],
-  "not_applicable": {
-    "plenora-python-sdk-v1": "garanzia indebolita, dichiarata come tale. A 7f82263 il catalogo io-tools-v3 dichiara `python_sdk` conditional e il profilo governa con PYTHON-SDK-1.0 l'SDK pubblicato: poiche' IO spedisce la wheel, la superficie si applica. Questa adozione non la rivendica ancora (manca la wheel con `api_modes` nel manifesto, e `plenora.surface_side_effects` con `python_sdk: local` per io.read, IO-PY-001), e lo schema del manifesto v4 non ha uno stato fra `conforming` e `not_applicable`. Lo SDK resta verificato come artefatto nostro, dalla wheel installata. Rientro: rivendicare il contratto con l'artefatto wheel e le deviazioni di IO-PY-001."
-  },
-  "superfici": {
-    "rust": {
-      "stato": "adottata",
-      "canale": "archivio sorgente del workspace, identificato da versione e digest",
-      "nota": "`publish = false` riguarda crates.io, non l'esistenza di una superficie pubblica. Il manifesto di adozione chiede di identificare l'artefatto crate per versione e digest, non di trovarlo su un registro: un archivio sorgente versionato soddisfa quella richiesta. La pubblicazione su crates.io non e' richiesta."
-    },
-    "cli": {
-      "stato": "adottata",
-      "canale": "i quattro archivi nativi della distribuzione"
-    },
-    "python_sdk": {
-      "stato": "nel profilo (conditional da 7f82263), spedita e verificata, non rivendicata",
-      "canale": "wheel e sdist della distribuzione",
-      "nota": "aggiornata insieme al CLI e verificata dalla wheel **installata**, fuori dall'albero sorgente. Non reclama `plenora-python-sdk-v1`."
-    },
-    "runtime": {
-      "stato": "adottata",
-      "canale": "il modulo `plenora_io_tools::runtime` dell'archivio sorgente, lo stesso artefatto della superficie Rust",
-      "nota": "Destinazione Runtime Binding 2.0 con deviazione RT-024 dichiarata; wire 1, discovery capabilities@1, catalog/read/write@2 e inspect/layers/convert@1. Negoziazione e limiti del trasporto competono all'host."
-    }
-  },
-  "catalog": "catalogs/io-tools-v3.json",
-  "profile_source": "profiles/io-tools-v3.md"
+  "perche_questa_revisione": "8.0.0 non pubblicata: decisione 0023, Arrow Primary Geometry 1.0 su tutte le superfici Arrow. Wire resta 1. Qualifica della release e matrice interop da rimisurare."
 }

@@ -62,6 +62,11 @@ fn dalla_cli(argomenti: &[String]) -> Result<Value, Value> {
     let busta: Value = serde_json::from_str(&stdout)
         // Motivo fallback: Fa fallire la prova con il campione e la causa, senza nascondere l'errore.
         .unwrap_or_else(|e| panic!("{argomenti:?}: stdout e' JSON: {e} -- {stdout}"));
+    assert_eq!(
+        uscita.status.success(),
+        busta["status"] == "ok",
+        "exit code e busta discordi"
+    );
     if busta["status"] == "ok" {
         Ok(busta["result"].clone())
     } else {
@@ -819,4 +824,239 @@ fn un_percorso_non_unicode_non_diventa_un_altro_percorso() {
         0,
         "nessun file pubblicato sotto un altro nome"
     );
+}
+
+/// Fixture fisse, tre ingressi pubblici e contenuto canonico esportabile in CI.
+#[test]
+#[allow(clippy::too_many_lines)] // Matrice unica delle stesse operazioni sulle tre superfici.
+fn matrice_cli_sdk_rust() {
+    use plenora_io_model::budget::PipelineLimits;
+    use serde_json::json;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Motivo fallback: usa Python di sistema se non viene indicato l interprete della matrice.
+    let python = std::env::var("PLENORA_ENUM_PYTHON").unwrap_or_else(|_| "python".to_owned());
+    let temp = tempfile::tempdir().expect("tempdir");
+    let points = temp.path().join("points.geojson");
+    std::fs::write(&points, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"id":1,"label":"uno"},"geometry":{"type":"Point","coordinates":[12.0,45.0]}},{"type":"Feature","properties":{"id":2,"label":"due"},"geometry":{"type":"Point","coordinates":[13.0,46.0]}}]}"#).expect("fixture geometrica fissa");
+    let plain = temp.path().join("plain.csv");
+    std::fs::write(&plain, "id,label\n1,uno\n2,due\n").expect("fixture tabellare fissa");
+    let missing = temp.path().join("missing.csv");
+    std::fs::write(&missing, "id,geometry\n1,POINT (12 45)\n").expect("fixture senza CRS");
+    let geometric = temp.path().join("geometric.arrow");
+    let tabular = temp.path().join("tabular.arrow");
+    for (source, output) in [(&points, &geometric), (&plain, &tabular)] {
+        operazioni::read(Richiesta::sulla_sorgente(source).con_destinazione(output))
+            .expect("fixture Arrow");
+    }
+    for source in [&geometric, &tabular] {
+        let fixture_status = Command::new(&python)
+            .arg(root.join("scripts/equivalenza_superfici.py"))
+            .arg("--fixture-canonica")
+            .arg(source)
+            .env("PYTHONUTF8", "1")
+            .status()
+            .expect("fixture con tipi espliciti");
+        assert!(fixture_status.success());
+    }
+    let mut evidence = Vec::new();
+    let formats = [
+        ("ipc", "canonico.arrow", "arrow"),
+        ("csv", "canonico.csv", "csv"),
+        ("dxf", "canonico.dxf", "dxf"),
+        ("geojson", "canonico.geojson", "geojson"),
+        ("geoparquet", "canonico.parquet", "parquet"),
+        ("gpkg", "canonico.gpkg", "gpkg"),
+        ("kml", "canonico.kml", "kml"),
+        ("shp", "canonico_punti.shp", "shp.d"),
+        ("xls", "canonico.xlsx", "xlsx"),
+        ("filegdb", "canonico.gdb", "gdb"),
+    ];
+    let mut cases = Vec::new();
+    for (format, source, extension) in formats {
+        cases.push((
+            format!("read-{format}-fixture"),
+            "read",
+            fixture(source),
+            format,
+            extension,
+            if matches!(format, "csv" | "xls" | "dxf" | "shp") {
+                Some("EPSG:3003")
+            } else {
+                None
+            },
+            false,
+        ));
+        for geometry in [true, false] {
+            let source = if geometry {
+                geometric.clone()
+            } else {
+                tabular.clone()
+            };
+            cases.push((
+                format!("write-{format}-geometry-{geometry}"),
+                "write",
+                source,
+                format,
+                extension,
+                None,
+                false,
+            ));
+        }
+    }
+    cases.extend([
+        (
+            "error-crs".into(),
+            "read",
+            missing,
+            "csv",
+            "arrow",
+            None,
+            false,
+        ),
+        (
+            "error-format".into(),
+            "write",
+            fixture("canonico.arrow"),
+            "ignoto",
+            "dat",
+            None,
+            false,
+        ),
+        (
+            "error-limit".into(),
+            "read",
+            fixture("canonico.geojson"),
+            "geojson",
+            "arrow",
+            None,
+            true,
+        ),
+    ]);
+    let mut cases: std::collections::VecDeque<_> = cases.into();
+    let mut index = 0;
+    while let Some((name, operation, source, format, extension, crs, limited)) = cases.pop_front() {
+        index += 1;
+        let dir = temp.path().join(index.to_string());
+        std::fs::create_dir(&dir).expect("directory del caso");
+        let outputs: Vec<_> = ["rust", "cli", "sdk"]
+            .iter()
+            .map(|surface| {
+                let directory = dir.join(surface);
+                std::fs::create_dir(&directory).expect("directory superficie");
+                directory.join(format!(
+                    "data.{}",
+                    if operation == "read" {
+                        "arrow"
+                    } else {
+                        extension
+                    }
+                ))
+            })
+            .collect();
+        let mut request = Richiesta::sulla_sorgente(&source).con_destinazione(&outputs[0]);
+        let mut args = vec![operation.to_owned(), source.display().to_string()];
+        if operation == "read" {
+            args.extend(["--output".into(), outputs[1].display().to_string()]);
+        } else {
+            request = request.con_formato_destinazione(format);
+            args.extend([
+                outputs[1].display().to_string(),
+                "--to".into(),
+                format.into(),
+            ]);
+        }
+        if operation == "read" && matches!(format, "gpkg" | "filegdb") {
+            request = request.con_layer(0);
+            args.extend(["--layer".into(), "0".into()]);
+        }
+        if operation == "read"
+            && matches!(format, "csv" | "xls")
+            && !name.ends_with("geometry-false")
+        {
+            request = request.con_opzione_di_lettura("wkt_column", "geometry");
+            args.extend(["--in-opt".into(), "wkt_column=geometry".into()]);
+        }
+        if let Some(crs) = crs {
+            request = request.con_crs_assunto(crs);
+            args.extend(["--assume-crs".into(), crs.into()]);
+        }
+        if limited {
+            request = request.con_tetti(PipelineLimits::default().with_max_rows(1));
+            args.extend(["--max-rows".into(), "1".into()]);
+        }
+        let rust = if operation == "read" {
+            operazioni::read(request)
+        } else {
+            operazioni::write(request)
+        };
+        let cli = dalla_cli(&args);
+        assert_eq!(rust.is_ok(), cli.is_ok(), "{name}");
+        let expected_success = !name.starts_with("error-")
+            && (format != "filegdb" || driver_filegdb::runtime_available())
+            && !(operation == "write"
+                && name.ends_with("geometry-false")
+                && matches!(format, "dxf" | "geojson" | "kml" | "shp" | "filegdb"));
+        assert_eq!(rust.is_ok(), expected_success, "{name}: {rust:?}");
+        if name.starts_with("error-") {
+            assert!(rust.is_err(), "{name} deve rifiutare l'ingresso");
+        }
+        if operation == "write" && rust.is_ok() {
+            cases.push_back((
+                name.replace("write-", "read-back-"),
+                "read",
+                outputs[0].clone(),
+                format,
+                extension,
+                if matches!(format, "csv" | "xls") && name.ends_with("geometry-true") {
+                    Some("OGC:CRS84")
+                } else {
+                    None
+                },
+                false,
+            ));
+        }
+        if let Some(expected) = match name.as_str() {
+            "error-crs" => Some("CRS_REQUIRED"),
+            "error-format" => Some("CLI_USAGE"),
+            "error-limit" => Some("LIMIT_EXCEEDED"),
+            _ => None,
+        } {
+            assert_eq!(
+                rust.as_ref().expect_err("errore atteso")["error"]["code"],
+                expected
+            );
+        }
+        // Motivo fallback: conserva il documento di errore come esito da confrontare.
+        let document = |result: Result<Value, Value>| result.unwrap_or_else(|error| error);
+        let path = dir.join("request.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "case": name, "operation": operation, "source": source, "format": format,
+                "crs": crs, "max_rows": if limited { Some(1) } else { None },
+                "outputs": outputs, "documents": [document(rust), document(cli)], "binary": BINARIO,
+            }))
+            .expect("JSON"),
+        )
+        .expect("request");
+        let output = Command::new(&python)
+            .arg(root.join("scripts/equivalenza_superfici.py"))
+            .arg(path)
+            .env("PYTHONUTF8", "1")
+            .output()
+            .expect("Python SDK");
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let canonical: Value = serde_json::from_slice(&output.stdout).expect("esito canonico");
+        evidence.push(canonical);
+    }
+    if let Some(path) = std::env::var_os("PLENORA_EQUIVALENZA_OUT") {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("directory artefatto")).expect("directory");
+        std::fs::write(path, serde_json::to_vec_pretty(&evidence).expect("JSON"))
+            .expect("artefatto canonico");
+    }
 }

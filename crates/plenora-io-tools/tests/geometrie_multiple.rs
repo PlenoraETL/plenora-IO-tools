@@ -164,7 +164,7 @@ fn assert_driver_routes(name: &str, source: &str) {
 fn enumeration_guards_driver_and_surface_routes() {
     use plenora_io_core::geometry_cardinality::DRIVERS;
     let adoption: serde_json::Value =
-        serde_json::from_str(include_str!("../../../contracts/adoption-source.json")).unwrap();
+        serde_json::from_str(include_str!("../../../contracts/adozione-4.0.0.json")).unwrap();
     let expected_surfaces: std::collections::BTreeSet<_> = ["rust", "cli", "python_sdk", "runtime"]
         .into_iter()
         .collect();

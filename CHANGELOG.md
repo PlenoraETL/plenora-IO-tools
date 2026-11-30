@@ -1,5 +1,45 @@
 # Changelog
 
+## 11.2.0 - non rilasciata
+
+- Confronto CLI/SDK Python/API Rust su fixture fisse, errori e dati Arrow canonici;
+  artefatti Linux/Windows confrontati nel job finale della CI.
+- Lo SDK accetta un CRS risolto dalla definizione con identificatore nullo,
+  come CLI, Rust e lo schema del protocollo; coperta la rilettura FileGDB.
+- Rimossa la guardia di configurazione `max_wkb_depth > 32`: la verifica WKB
+  conserva il limite GEO-011, provato in ispezione e decodifica anche con quota larga.
+
+- I test leggono i contratti dal checkout del pin, verificato con impronta SHA-256.
+- Rimossi i seguenti file copiati e i gate di confronto copia/pin:
+  - `contracts/copie-dal-pin/capabilities-v2.schema.json`
+  - `contracts/copie-dal-pin/error-v1.schema.json`
+  - `contracts/copie-dal-pin/io-read-cancelled-error.json`
+  - `contracts/copie-dal-pin/io-read-request.json`
+  - `contracts/copie-dal-pin/io-read-success.json`
+  - `contracts/copie-dal-pin/io-tools-v1.json`
+  - `contracts/copie-dal-pin/io-tools-v3.json`
+  - `contracts/copie-dal-pin/io-tools-v3.md`
+  - `contracts/copie-dal-pin/provenienza.json`
+  - `contracts/copie-dal-pin/public-catalog-v2.schema.json`
+  - `contracts/copie-dal-pin/runtime-v1.json`
+  - `contracts/copie-dal-pin/runtime-vector-v1.schema.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-binding-version-leading-zero.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-binding-version-number.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-binding-version-unsupported.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-deadline-expired.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-deadline-negative-zero.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-deadline-offset.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-message-id-braces.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-message-id-missing.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-operation-version-leading-zero.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-operation-version-missing.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-operation-version-number.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/io-read-operation-version-unknown.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/provenienza.json`
+  - `crates/plenora-io-tools/tests/fixtures/sonde-runtime-proposte/runtime-probe-v1.schema.json`
+  - `scripts/check_copie_dal_pin.py`
+  - `scripts/test_check_copie_dal_pin.py`
+
 ## 11.1.0 - 2026-11-30
 
 - Correzione del supporto ai dataset senza colonna geometrica: Parquet/GeoParquet
