@@ -307,6 +307,16 @@ pub fn validate_write(
         ));
     }
 
+    plan.layers
+        .iter()
+        .try_fold(max_columns, |remaining, layer| {
+            remaining
+                .checked_sub(layer.contract.schema.fields().len())
+                .ok_or_else(|| {
+                    plenora_io_model::quota::Quota::Columns
+                        .exceeded(plenora_io_model::ErrorPhase::Validate)
+                })
+        })?;
     let mut layer_names = BTreeSet::new();
     for (indice_layer, layer) in plan.layers.iter().enumerate() {
         if layer.name.is_empty() || !layer_names.insert(layer.name.clone()) {
@@ -322,11 +332,6 @@ pub fn validate_write(
                 ),
             ));
         }
-        if layer.contract.schema.fields().len() > max_columns {
-            return Err(plenora_io_model::quota::Quota::Columns
-                .exceeded(plenora_io_model::ErrorPhase::Validate));
-        }
-
         plenora_io_model::primary::validate_contract(&layer.contract)?;
         if driver == "ipc" && layer.contract.geometry.is_none() {
             plenora_io_model::vocabolario::verifica_schema(

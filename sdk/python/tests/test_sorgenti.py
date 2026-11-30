@@ -77,11 +77,10 @@ class GliArgomenti(unittest.TestCase):
                 costruzione()
             self.assertEqual(preso.exception.category, "invalid_configuration")
 
-    def test_i_campi_dei_limiti_sono_la_tabella_del_core(self) -> None:
+    def test_i_default_dei_limiti_sono_delegati_al_core(self) -> None:
         self.assertEqual(
             LimitiArchivio().argv(),
-            ["--archive-max-entries", "10000", "--archive-max-bytes", str(512 << 20),
-             "--archive-max-ratio", "100"],
+            [],
         )
 
     def test_elenca_archivio_e_un_comando_locale(self) -> None:

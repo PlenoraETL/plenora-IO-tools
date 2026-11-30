@@ -160,6 +160,26 @@ fn enforces_contract_column_limit() {
 }
 
 #[test]
+fn colonne_cumulative_verificate_prima_di_creare_il_writer() {
+    let descriptor = descriptor(CrsWriteSupport::None);
+    let mut caps = descriptor.write_capabilities().unwrap();
+    caps.multi_layer = true;
+    let descriptor = descriptor.con_write_capabilities(Some(caps));
+    let mut p = plan(vec![Field::new("a", DataType::Int64, false)], None);
+    let mut second = plan(vec![Field::new("a", DataType::Int64, false)], None)
+        .layers
+        .remove(0);
+    second.name = "secondo".to_owned();
+    p.layers.push(second);
+    assert!(validate_write(&descriptor, &p, 2, &senza_opzioni()).is_ok());
+    assert!(matches!(
+        validate_write(&descriptor, &p, 1, &senza_opzioni()),
+        Err(error) if error.code == plenora_io_model::IoErrorCode::LimitExceeded
+            && error.phase == plenora_io_model::ErrorPhase::Validate
+    ));
+}
+
+#[test]
 fn attribute_none_rejects_every_non_geometry_field() {
     let descriptor = descriptor(CrsWriteSupport::None);
     let mut capabilities = descriptor.write_capabilities().unwrap();

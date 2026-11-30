@@ -41,6 +41,8 @@ pedantic = "deny"
 nursery = "deny"
 
 [dependencies]
+driver-ipc = { path = "../driver-ipc" }
+driver-filegdb = { path = "../driver-filegdb" }
 plenora-io-model = { path = "../plenora-io-model", features = ["metrics"] }
 plenora-io-core = { path = "../plenora-io-core" }
 driver-common = { path = "../driver-common" }
@@ -64,3 +66,6 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[features]
+gdal-backend = ["driver-filegdb/gdal-backend"]

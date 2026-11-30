@@ -29,10 +29,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use arrow_array::{Array, BinaryArray, Float64Array, Int64Array, RecordBatch, StringArray};
+use arrow_array::{Array, BinaryArray, Float64Array, Int32Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 
-use driver_common::geometry_field;
 use plenora_io_core::driver::{FormatDriver, ReadOptions, Sink, Source, WriteOptions};
 use plenora_io_core::request::{BatchTarget, ProjectionMode, ReadRequest, ReadScope};
 use plenora_io_core::{WriteLayer, WritePlan};
@@ -40,6 +39,7 @@ use plenora_io_model::contract::{
     DataContract, FieldId, GeometryColumnContract, GeometryType, LayerId,
 };
 use plenora_io_model::crs::{CrsKind, ResolvedCrs};
+use plenora_io_model::geometry::with_geometry_contract_metadata;
 use plenora_io_model::limits::WkbLimits;
 use plenora_io_model::wkb::{decode_wkb, inspect_wkb, to_wkb};
 use plenora_io_model::CancellationToken;
@@ -136,19 +136,29 @@ fn bench_crs(id: &str) -> &'static str {
 }
 
 fn bench_schema(id: &str) -> SchemaRef {
-    Arc::new(Schema::new(vec![
-        geometry_field("geometry", bench_crs(id)),
-        Field::new("id", DataType::Int64, false),
+    if id == "csv-table" {
+        return Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int32, false),
+            Field::new("name", DataType::Utf8, false),
+            Field::new("val", DataType::Float64, false),
+        ]));
+    }
+    plenora_io_model::geometry::with_contract_version(Arc::new(Schema::new(vec![
+        with_geometry_contract_metadata(
+            &driver_common::geometry_field("geometry", bench_crs(id)),
+            &bench_geometry(id),
+        ),
+        Field::new("id", DataType::Int32, false),
         Field::new("name", DataType::Utf8, false),
         Field::new("val", DataType::Float64, false),
-    ]))
+    ])))
 }
 
-fn bench_contract(id: &str) -> DataContract {
+fn bench_geometry(id: &str) -> GeometryColumnContract {
     let crs = if matches!(id, "geojson" | "kml") {
         ResolvedCrs::wgs84()
     } else {
-        ResolvedCrs::new(Some("EPSG:4326".to_owned()), CrsKind::Geographic, None)
+        ResolvedCrs::new(Some(bench_crs(id).to_owned()), CrsKind::Geographic, None)
     };
     let mut geometry = GeometryColumnContract::wkb_xy(FieldId(0), "geometry", crs, true);
     geometry.set_exact_geometry_types(vec![if use_polygon() {
@@ -156,9 +166,13 @@ fn bench_contract(id: &str) -> DataContract {
     } else {
         GeometryType::Point
     }]);
+    geometry
+}
+
+fn bench_contract(id: &str) -> DataContract {
     DataContract {
         schema: bench_schema(id),
-        geometry: Some(geometry),
+        geometry: (id != "csv-table").then(|| bench_geometry(id)),
     }
 }
 
@@ -230,7 +244,11 @@ fn gen_chunk(
     );
     // Indici di riga della fixture (≤ 10M): i cast a i64 e f64 sono esatti.
     #[allow(clippy::cast_possible_wrap)]
-    let ids = Int64Array::from((0..count).map(|j| (start + j) as i64).collect::<Vec<_>>());
+    let ids = Int32Array::from(
+        (0..count)
+            .map(|j| i32::try_from(start + j).unwrap())
+            .collect::<Vec<_>>(),
+    );
     let nm = StringArray::from(
         (0..count)
             .map(|j| names[(start + j) % POOL].as_str())
@@ -242,6 +260,13 @@ fn gen_chunk(
             .map(|j| (start + j) as f64 * 1.5)
             .collect::<Vec<_>>(),
     );
+    if id == "csv-table" {
+        return RecordBatch::try_new(
+            bench_schema(id),
+            vec![Arc::new(ids), Arc::new(nm), Arc::new(vals)],
+        )
+        .unwrap();
+    }
     RecordBatch::try_new(
         bench_schema(id),
         vec![Arc::new(geom), Arc::new(ids), Arc::new(nm), Arc::new(vals)],
@@ -255,7 +280,9 @@ fn driver_by_id(id: &str) -> Box<dyn FormatDriver> {
     match id {
         "geoparquet" => Box::new(driver_geoparquet::GeoParquetDriver),
         "geojson" => Box::new(driver_geojson::GeoJsonDriver),
-        "csv" => Box::new(driver_csv::CsvDriver),
+        "csv" | "csv-table" => Box::new(driver_csv::CsvDriver),
+        "ipc" => Box::new(driver_ipc::IpcDriver),
+        "filegdb" => Box::new(driver_filegdb::FileGdbDriver),
         "gpkg" => Box::new(driver_gpkg::GpkgDriver),
         "kml" => Box::new(driver_kml::KmlDriver),
         "dxf" => Box::new(driver_dxf::DxfDriver),
@@ -269,7 +296,9 @@ fn ext(id: &str) -> &'static str {
     match id {
         "geoparquet" => "parquet",
         "geojson" => "geojson",
-        "csv" => "csv",
+        "csv" | "csv-table" => "csv",
+        "ipc" => "arrow",
+        "filegdb" => "gdb",
         "gpkg" => "gpkg",
         "kml" => "kml",
         "dxf" => "dxf",
@@ -289,8 +318,10 @@ fn fixture_path(id: &str) -> PathBuf {
 }
 
 fn remove_dataset(id: &str, path: &Path) {
-    if id == "shp" {
-        for extension in ["dbf", "prj", "shp", "shx"] {
+    if id == "filegdb" {
+        std::fs::remove_dir_all(path).ok();
+    } else if id == "shp" {
+        for extension in ["dbf", "prj", "shp", "shx", "cpg"] {
             std::fs::remove_file(path.with_extension(extension)).ok();
         }
     } else {
@@ -391,13 +422,13 @@ fn write_geojson_fixture(path: &Path, total: usize) {
             w.write_all(b",").unwrap();
         }
         let geom = if poly {
-            let r = poly_ring(i);
+            let r = poly_ring(i % POOL);
             format!(
                 "{{\"type\":\"Polygon\",\"coordinates\":[[[{},{}],[{},{}],[{},{}],[{},{}],[{},{}]]]}}",
                 r[0][0], r[0][1], r[1][0], r[1][1], r[2][0], r[2][1], r[3][0], r[3][1], r[4][0], r[4][1]
             )
         } else {
-            let (x, y) = coord(i);
+            let (x, y) = coord(i % POOL);
             format!("{{\"type\":\"Point\",\"coordinates\":[{x},{y}]}}")
         };
         // `i` < 10M < 2^53: la conversione a f64 è esatta.
@@ -420,7 +451,7 @@ fn write_csv_fixture(path: &Path, total: usize) {
     let mut w = BufWriter::new(f);
     w.write_all(b"id,name,val,geometry\n").unwrap();
     for i in 0..total {
-        let (x, y) = coord(i);
+        let (x, y) = coord(i % POOL);
         // `i` < 10M < 2^53: la conversione a f64 è esatta.
         #[allow(clippy::cast_precision_loss)]
         let val = i as f64 * 1.5;
@@ -452,15 +483,11 @@ fn read_drain(
     let geom_idx = if has_proj {
         None
     } else {
-        Some(
-            ds.layers()[0]
-                .contract
-                .geometry
-                .as_ref()
-                .and_then(|g| ds.layers()[0].contract.schema.index_of(&g.name).ok())
-                // Motivo fallback: Conteggio assente: nessun elemento contribuisce alla somma.
-                .unwrap_or(0),
-        )
+        ds.layers()[0]
+            .contract
+            .geometry
+            .as_ref()
+            .and_then(|g| ds.layers()[0].contract.schema.index_of(&g.name).ok())
     };
     let mut reader = ds
         .open_layer_reader(&ReadRequest {
@@ -502,7 +529,7 @@ fn file_len(p: &Path) -> u64 {
 
 fn dataset_len(id: &str, path: &Path) -> u64 {
     if id == "shp" {
-        ["dbf", "prj", "shp", "shx"]
+        ["dbf", "prj", "shp", "shx", "cpg"]
             .into_iter()
             .map(|extension| file_len(&path.with_extension(extension)))
             .sum()
@@ -593,7 +620,7 @@ fn run_one(id: &str, op: &str, rows: usize) -> serde_json::Value {
         io_bytes = dataset_len(id, &out);
         remove_dataset(id, &out);
         rows_done = rows;
-        geoms = rows;
+        geoms = if id == "csv-table" { 0 } else { rows };
         batches = nb;
         max_bb = mbb;
         total_bb = mbb;
@@ -680,12 +707,7 @@ fn run_child(exe: &Path, args: &[&str], deadline: Duration) -> serde_json::Value
         }
     }
     let code = out.status.code();
-    let tail: String = String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .last()
-        // Motivo fallback: Testo facoltativo assente: resta vuoto, senza inventare dati.
-        .unwrap_or("")
-        .to_owned();
+    let tail = String::from_utf8_lossy(&out.stderr).into_owned();
     serde_json::json!({
         "status": "failed",
         "reason": format!("exit={:?} (probabile OOM se ucciso da segnale) {}", code, tail),
@@ -900,7 +922,8 @@ fn main() {
         .collect::<Vec<_>>();
     for driver in &drivers {
         match *driver {
-            "geoparquet" | "geojson" | "csv" | "gpkg" | "kml" | "dxf" | "shp" | "xlsx" => {}
+            "geoparquet" | "geojson" | "csv" | "csv-table" | "ipc" | "filegdb" | "gpkg" | "kml"
+            | "dxf" | "shp" | "xlsx" => {}
             other => panic!("PLENORA_BENCH_DRIVERS contiene un driver sconosciuto: {other}"),
         }
     }

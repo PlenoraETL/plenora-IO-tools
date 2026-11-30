@@ -133,6 +133,8 @@ AMBIENTI_CI = (
     '.github/workflows/ci.yml:equivalenza[0]',
     '.github/workflows/notturno.yml:fuzz[0]',
     '.github/workflows/notturno.yml:coverage[0]',
+    '.github/workflows/notturno.yml:bench[0]',
+    '.github/workflows/notturno.yml:mutazione[0]',
     '.github/workflows/notturno.yml:dependency-policy[0]',
     '.github/workflows/notturno.yml:supply-chain[0]',
     '.github/workflows/notturno.yml:gdal-linux-matrix[0]',

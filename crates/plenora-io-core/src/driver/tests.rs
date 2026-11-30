@@ -235,6 +235,41 @@ struct FinishTrackingWriter {
     finished: Arc<AtomicBool>,
 }
 
+#[test]
+fn colonne_del_piano_rifiutate_in_verifica_prima_dei_metadati() {
+    let opts = WriteOptions::from_write_parts(
+        plenora_io_model::budget::PipelineBudget::builder()
+            .limits(PipelineLimits::default().with_max_columns(1))
+            .build()
+            .unwrap()
+            .into_write_parts(),
+    );
+    let plan = crate::WritePlan {
+        layers: vec![crate::WriteLayer {
+            name: "tabella".to_owned(),
+            contract: plenora_io_model::contract::DataContract {
+                schema: Arc::new(Schema::new(vec![
+                    Field::new("a", DataType::Int64, false),
+                    Field::new("b", DataType::Int64, false),
+                ])),
+                geometry: None,
+            },
+        }],
+    };
+    let result = with_write_validation(
+        Box::new(FinishTrackingWriter {
+            finished: Arc::new(AtomicBool::new(false)),
+        }),
+        &DESCRITTORE_DI_PROVA,
+        &plan,
+        &opts,
+    );
+    assert!(
+        matches!(result, Err(error) if error.code == IoErrorCode::LimitExceeded
+        && error.phase == ErrorPhase::Validate)
+    );
+}
+
 impl FormatWriter for FinishTrackingWriter {
     fn write(&mut self, _batch: &RecordBatch) -> Result<()> {
         Ok(())

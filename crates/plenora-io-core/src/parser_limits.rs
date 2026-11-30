@@ -52,11 +52,13 @@ impl EntityLimits {
     /// Profilo esplicito del harness legacy; la produzione usa le `ReadOptions`.
     #[must_use]
     pub const fn predefinite() -> Self {
+        use crate::driver::saturating_usize;
+        use plenora_io_model::quota::Quota;
         Self {
             row_limit: None,
-            colonne: 4_096,
-            righe: 10_000_000,
-            vertici: 50_000_000,
+            colonne: saturating_usize(Quota::Columns.rule().default),
+            righe: saturating_usize(Quota::Rows.rule().default),
+            vertici: saturating_usize(Quota::Vertices.rule().default),
         }
     }
     #[must_use]

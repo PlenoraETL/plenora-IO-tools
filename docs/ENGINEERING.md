@@ -643,10 +643,11 @@ invarianti ancora applicabili sono nel registro del contratto corrente.
 `plenora-bench` misura throughput, picco RSS, allocazioni e codifica/decodifica
 WKB per driver, e registra la misura corrente sotto `target/`.
 
-**Non è un gate di rilascio**, ed è escluso dai gate di CI insieme a
-`plenora-fuzz`: è attrezzaggio, non componente distribuibile. Una regressione
-prestazionale non blocca oggi nulla automaticamente — va confrontata a mano
-su misure esplicitamente identificate.
+Il runner e' attrezzaggio non distribuibile. La suite breve del job `bench` in
+`notturno.yml` applica una soglia automatica di regressione del 15% sulla mediana,
+anche quando il workflow viene richiamato dal rilascio. Comando, fixture e
+confronto degli artefatti sono descritti in "Suite breve IO e mutazione".
+Gli altri benchmark restano strumenti di misura esplorativa.
 
 Il benchmark Windows/FileGDB misura il binario corrente, senza tag o binari
 precedenti. Righe e checksum sono verificati contro la fixture sintetica;
@@ -1139,3 +1140,48 @@ Il checkpoint S9, le ricevute di riuso e il secondo interprete della CI sono
 ritirati. Le misure fuzz/ASan e le verifiche degli artefatti restano nei workflow
 dedicati. I test Rust, SDK e i loro dati restano la fonte delle prove funzionali;
 non si rieseguono per nome attraverso registri di attestazione.
+
+
+## Suite breve IO e mutazione
+
+Con GDAL/OpenFileGDB installato e configurato, dalla radice:
+
+```sh
+python scripts/bench_notturno.py
+python scripts/bench_notturno.py --previous target/bench/previous.json
+```
+
+Il comando compila in release il runner esistente `crates/plenora-bench`, genera
+fixture deterministiche da 10.000 righe (Point XY, id Int32, nome UTF-8, valore
+Float64) per i dieci formati e una tabella CSV senza geometria. Preparazione e
+pool WKB sono fuori dalla misura. Ogni operazione gira in un processo distinto:
+una warmup scartata e sette campioni, con mediana del tempo wall in millisecondi.
+La scrittura include generazione dei batch, chiusura e pulizia dell'output come
+nel runner storico; la lettura attraversa tutti i batch. Non e una misura del
+solo codec. I formati con perdita dichiarata (per esempio DXF) non promettono
+la conservazione di tutti gli attributi. Nessun caso fallito viene escluso.
+
+`target/bench/current.json` conserva campioni e mediane. Soglia: mediana oltre
++15% rispetto al precedente = exit 1, con caso, variazione e motivo nel log.
+Il confronto richiede tutti i 22 casi, otto campioni e 10.000 righe per campione.
+Confrontare build release, versione fixture e host equivalenti, senza altre
+compilazioni in corso. Il runner GitHub condiviso introduce rumore: una misura
+rossa e un'indicazione da ripetere e indagare, non prova della causa.
+
+Il job `bench` di `notturno.yml` recupera l'ultimo artefatto `io-bench-v1` non
+scaduto dello stesso workflow e ramo, anche se il confronto precedente era
+rosso. Al primo avvio dichiara l'assenza della baseline; errori API o dati
+incompatibili non diventano una baseline assente. L'artefatto dura 90 giorni.
+
+Il job `mutazione` usa cargo-mutants 27.1.0 sui crate di prodotto con tutte le
+feature e test del workspace, escludendo bench, fuzz e vendor dalle mutazioni.
+La campagna dura al massimo 300 minuti, con timeout dei test pari a due volte la baseline (minimo
+180 secondi) e due processi. Non e bloccante: conserva `mutants.out/`, inclusi `missed.txt`,
+`outcomes.json`, diff e log anche se interrotta. Un timeout o una baseline fallita
+non dimostra che un mutante sia stato ucciso. I risultati guideranno revisioni
+successive dei test; questa campagna non autorizza cancellazioni automatiche.
+Riferimento dello strumento: https://mutants.rs/workspaces.html.
+
+I default delle quote pipeline sono in `plenora-io-model/src/quota.rs`; quelli
+ZIP in `plenora-io-core/src/archivio.rs::REGOLE`. `LimitiArchivio` Python usa
+`None` per delegare il default al backend, e invia solo gli override espliciti.

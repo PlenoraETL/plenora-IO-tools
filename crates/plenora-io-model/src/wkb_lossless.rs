@@ -837,24 +837,7 @@ fn profondita_effettiva(limits: &WkbLimits) -> usize {
 /// flusso è troncato o strutturalmente non valido, o se restano byte residui
 /// dopo la geometria.
 pub fn inspect_wkb(bytes: &[u8], limits: &WkbLimits) -> Result<WkbInspection> {
-    #[cfg(feature = "metrics")]
-    crate::metrics::inc_decode();
-    if bytes.len() > limits.max_cell_bytes {
-        return Err(crate::quota::Quota::WkbCellBytes.exceeded(crate::ErrorPhase::Read));
-    }
-    let mut reader = Reader {
-        bytes,
-        pos: 0,
-        components_left: limits.max_components,
-        max_depth: profondita_effettiva(limits),
-    };
-    let inspection = inspect_geometry(&mut reader, 0)?;
-    if reader.pos != bytes.len() {
-        return Err(error(&PublicMessage::Curated(
-            "byte residui dopo la geometria WKB",
-        )));
-    }
-    Ok(inspection)
+    verifica_e_leggi(bytes, limits, inspect_geometry)
 }
 
 /// Decodifica WKB ISO o EWKB senza perdere Z, M o SRID.
@@ -864,6 +847,15 @@ pub fn inspect_wkb(bytes: &[u8], limits: &WkbLimits) -> Result<WkbInspection> {
 /// Gli stessi di [`inspect_wkb`]: limiti superati, flusso troncato o non
 /// valido, byte residui dopo la geometria.
 pub fn decode_wkb(bytes: &[u8], limits: &WkbLimits) -> Result<WkbGeometry> {
+    verifica_e_leggi(bytes, limits, read_geometry)
+}
+
+// Guardia comune ai due ingressi: prima dell'AST, senza una seconda scansione.
+fn verifica_e_leggi<T>(
+    bytes: &[u8],
+    limits: &WkbLimits,
+    parse: impl FnOnce(&mut Reader<'_>, usize) -> Result<T>,
+) -> Result<T> {
     #[cfg(feature = "metrics")]
     crate::metrics::inc_decode();
     if bytes.len() > limits.max_cell_bytes {
@@ -875,13 +867,13 @@ pub fn decode_wkb(bytes: &[u8], limits: &WkbLimits) -> Result<WkbGeometry> {
         components_left: limits.max_components,
         max_depth: profondita_effettiva(limits),
     };
-    let geometry = read_geometry(&mut reader, 0)?;
+    let value = parse(&mut reader, 0)?;
     if reader.pos != bytes.len() {
         return Err(error(&PublicMessage::Curated(
             "byte residui dopo la geometria WKB",
         )));
     }
-    Ok(geometry)
+    Ok(value)
 }
 
 fn count_u32(count: usize) -> Result<u32> {

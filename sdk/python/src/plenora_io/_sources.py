@@ -37,27 +37,29 @@ FLAG_DEI_LIMITI: dict[str, str] = {
 class LimitiArchivio:
     """I limiti degli archivi ZIP: `--archive-max-*`, stretti dalle quote.
 
+    None omette il flag: i default sono definiti solo in archivio::REGOLE
+    nel core e applicati dal backend selezionato.
     Lo zero e un valore oltre una quota della pipeline li giudica il core:
     il primo e' `CLI_USAGE`, il secondo e' dichiarato in `archive-list`.
     """
 
-    max_voci: int = 10_000
-    max_byte_decompressi: int = 512 * 1024 * 1024
-    max_rapporto: int = 100
+    max_voci: int | None = None
+    max_byte_decompressi: int | None = None
+    max_rapporto: int | None = None
 
     def __post_init__(self) -> None:
         for campo in fields(LimitiArchivio):
             valore = object.__getattribute__(self, campo.name)
-            object.__setattr__(
-                self, campo.name, arg._int_esatto(valore, f"limiti.{campo.name}"))
+            if valore is not None:
+                object.__setattr__(
+                    self, campo.name, arg._int_esatto(valore, f"limiti.{campo.name}"))
 
     def argv(self) -> list[str]:
         argomenti: list[str] = []
         for campo in fields(LimitiArchivio):
-            argomenti += [
-                FLAG_DEI_LIMITI[campo.name],
-                int.__repr__(object.__getattribute__(self, campo.name)),
-            ]
+            valore = object.__getattribute__(self, campo.name)
+            if valore is not None:
+                argomenti += [FLAG_DEI_LIMITI[campo.name], int.__repr__(valore)]
         return argomenti
 
 

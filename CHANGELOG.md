@@ -2,6 +2,16 @@
 
 ## 11.2.0 - non rilasciata
 
+- Suite IO breve: dieci formati e CSV tabellare, 10.000 righe fisse, lettura e
+  scrittura; nel notturno confronto della mediana con l'ultimo artefatto dello
+  stesso ramo, rosso oltre +15%. Campagna cargo-mutants osservativa con artefatti.
+- Mappa delle promesse pubbliche e dei test in `docs/PROMESSE.md`; nessun test
+  rimosso senza prova di duplicazione di input e proprieta.
+- Verifica cumulativa delle colonne prima della creazione del writer, guardie
+  WKB condivise e default dei parser derivati dalle quote. In Python i campi
+  non specificati di `LimitiArchivio` valgono ora `None`: omettono i flag e
+  delegano i default alla tabella del core; gli override espliciti restano interi.
+
 - Confronto CLI/SDK Python/API Rust su fixture fisse, errori e dati Arrow canonici;
   artefatti Linux/Windows confrontati nel job finale della CI.
 - Lo SDK accetta un CRS risolto dalla definizione con identificatore nullo,

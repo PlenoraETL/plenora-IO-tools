@@ -534,7 +534,7 @@ pub const CANCELLATION_CHECK_INTERVAL: usize = 1024;
 // valore e' gia' provato entro `usize::MAX`, quindi non puo' troncare.
 // `usize::try_from` non e' utilizzabile in un `const fn`.
 #[allow(clippy::cast_possible_truncation)]
-const fn saturating_usize(value: u64) -> usize {
+pub(crate) const fn saturating_usize(value: u64) -> usize {
     if value > usize::MAX as u64 {
         usize::MAX
     } else {
@@ -1016,6 +1016,29 @@ pub fn with_write_validation(
     let limits = opts.write_limits();
     let cancellation = opts.cancellation().clone();
     let budget = opts.budget().clone();
+    // Quote dello schema note prima di materializzare metadati e diagnostica.
+    let columns = plan.layers.iter().try_fold(0_u64, |total, layer| {
+        total
+            .checked_add(
+                u64::try_from(layer.contract.schema.fields().len()).map_err(|_| {
+                    plenora_io_model::quota::Quota::Columns
+                        .exceeded(plenora_io_model::ErrorPhase::Validate)
+                })?,
+            )
+            .ok_or_else(|| {
+                plenora_io_model::quota::Quota::Columns
+                    .exceeded(plenora_io_model::ErrorPhase::Validate)
+            })
+    })?;
+    let columns_lease = if columns > 0 {
+        Some(
+            budget
+                .try_lease(OperationCounter::Columns, columns)
+                .map_err(|error| error.during(ErrorPhase::Validate))?,
+        )
+    } else {
+        None
+    };
     let geometry_support = descriptor
         .write_capabilities()
         .map(|capabilities| capabilities.geometry);
@@ -1024,24 +1047,8 @@ pub fn with_write_validation(
     let fidelity = assess_write_contract(descriptor, plan).with_loss_report(&planned_loss);
     budget.context().ensure_active()?;
     let operation_lease = budget.context().lease_concurrency()?;
-    let columns = plan.layers.iter().try_fold(0_u64, |total, layer| {
-        total
-            .checked_add(
-                u64::try_from(layer.contract.schema.fields().len()).map_err(|_| {
-                    plenora_io_model::quota::Quota::Columns
-                        .exceeded(plenora_io_model::ErrorPhase::Prepare)
-                })?,
-            )
-            .ok_or_else(|| {
-                plenora_io_model::quota::Quota::Columns
-                    .exceeded(plenora_io_model::ErrorPhase::Prepare)
-            })
-    })?;
-    if columns > 0 {
-        budget
-            .try_lease(OperationCounter::Columns, columns)
-            .map_err(|error| error.during(ErrorPhase::Prepare))?
-            .commit(columns)?;
+    if let Some(lease) = columns_lease {
+        lease.commit(columns)?;
     }
     Ok(Box::new(LimitedWriter {
         inner: writer,

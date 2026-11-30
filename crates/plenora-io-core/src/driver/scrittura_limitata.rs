@@ -124,7 +124,9 @@ impl LimitedWriter {
                 &layer_fuori_dal_piano(saturating_u64(layer)),
             ));
         }
-        if batch.num_columns() > self.limits.max_columns {
+        // Con un piano, lo schema e gia verificato e deve coincidere esattamente.
+        // Il wrapper senza piano conosce le colonne solo al primo batch.
+        if self.contracts.is_empty() && batch.num_columns() > self.limits.max_columns {
             return Err(plenora_io_model::quota::Quota::Columns
                 .exceeded(plenora_io_model::ErrorPhase::Write));
         }
