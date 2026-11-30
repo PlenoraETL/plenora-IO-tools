@@ -152,6 +152,8 @@ jobs:
           [ "$tentativo" -lt 3 ] || exit 1
           echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
         done
+    - name: Contratti dal pin (i test li leggono da .plenora-contracts)
+      run: python3 scripts/contracts_checkout.py
     - name: Clean previous workspace coverage artifacts
       run: cargo llvm-cov clean --workspace
     - name: Measure coverage
