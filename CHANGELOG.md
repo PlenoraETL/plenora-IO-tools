@@ -1,6 +1,6 @@
 # Changelog
 
-## 11.2.0 - non rilasciata
+## 11.2.0 - 2026-11-30
 
 - Suite IO breve: dieci formati e CSV tabellare, 10.000 righe fisse, lettura e
   scrittura; nel notturno confronto della mediana con l'ultimo artefatto dello

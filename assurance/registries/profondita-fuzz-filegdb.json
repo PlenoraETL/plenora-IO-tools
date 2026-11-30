@@ -147,7 +147,7 @@
   "rimisurazione_dovuta": {
     "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 11.0.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
     "impronta_della_misura": "4b1d1bb8c5bf4e95ac5779372def90ad84d96c46e5148c10be8117516fa5fb45",
-    "impronta_attesa": "6d034a337037dca9e786de646f3ae120e6358f8c00e27b031743ec441e537cbc",
+    "impronta_attesa": "1492aeb948c06233b49c4c01fe2a7f1fb3a6192ed5dba5e6f574f195816e3d93",
     "non_promette": "La misura della 10.0.0 non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
     "quando": "Al congelamento della 11.0.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
     "comando": "scripts/fuzz-profondita.sh filegdb_reader"
@@ -155,7 +155,7 @@
   "rimisurazione_asan_dovuta": {
     "perche": "L-IO7 e L-IO1: il codice del perimetro e' cambiato dopo la misura della 10.0.0. Decisione del titolare del 21/11/2026 (2b): una sola rimisura al congelamento della 11.0.0, non una per PR. Impronta corrente calcolata dal gate su un clone LF del ramo.",
     "impronta_della_misura": "4b1d1bb8c5bf4e95ac5779372def90ad84d96c46e5148c10be8117516fa5fb45",
-    "impronta_attesa": "6d034a337037dca9e786de646f3ae120e6358f8c00e27b031743ec441e537cbc",
+    "impronta_attesa": "1492aeb948c06233b49c4c01fe2a7f1fb3a6192ed5dba5e6f574f195816e3d93",
     "non_promette": "La misura della 10.0.0 non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
     "quando": "Al congelamento della 11.0.0, prima della qualifica e del rilascio, nell'ambiente Linux/ASan/GDAL.",
     "comando": "bash scripts/asan-filegdb.sh"
