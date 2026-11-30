@@ -1,4 +1,4 @@
-# IO — SDK Python 11.0.0
+# IO — SDK Python 11.1.0
 
 Leggere, ispezionare e scrivere file geometrici e tabellari da Python, usando gli
 stessi driver e risultati strutturati della CLI. Il supporto senza geometria è
@@ -9,11 +9,11 @@ descrive le altre condizioni.
 ## Installazione
 
 Serve **Python 3.14** (`>=3.14,<3.15`). Scaricare la wheel dalla
-[release GitHub 11.0.0](https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v11.0.0).
+[release GitHub 11.1.0](https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v11.1.0).
 La wheel pura si installa dalla directory del download con:
 
 ```powershell
-python -m pip install ./plenora_io-11.0.0-py3-none-any.whl
+python -m pip install ./plenora_io-11.1.0-py3-none-any.whl
 ```
 
 Installare anche il binario CLI della stessa versione e indicarlo con
@@ -77,7 +77,7 @@ with TemporaryDirectory(prefix='io-esempi-', dir='target') as tmp:
 
 ```
 
-Output verificato con Python 3.14.6, wheel pura 11.0.0 e CLI locale 11.0.0:
+Output storico verificato con Python 3.14.6, wheel pura 11.0.0 e CLI locale 11.0.0:
 
 ```text
 CSV: 2

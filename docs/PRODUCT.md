@@ -14,12 +14,12 @@ tetto di codice restano quelli dichiarati qui.
 
 <!-- generato da codice/versione: inizio -->
 
-Versione del prodotto: **11.0.0**.
+Versione del prodotto: **11.1.0**.
 
 | Artefatto Python | Nome |
 | --- | --- |
-| wheel | plenora_io-11.0.0-py3-none-any.whl |
-| sdist | plenora_io-11.0.0.tar.gz |
+| wheel | plenora_io-11.1.0-py3-none-any.whl |
+| sdist | plenora_io-11.1.0.tar.gz |
 
 <!-- generato da codice/versione: fine -->
 

@@ -452,7 +452,7 @@ checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
 
 [[package]]
 name = "driver-common"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "driver-csv"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "driver-dxf"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "driver-filegdb"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "driver-geojson"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "driver-geoparquet"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "driver-gpkg"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "driver-ipc"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "driver-kml"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "driver-shp"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "driver-xls"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1449,7 +1449,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-core"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -1466,7 +1466,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-model"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",

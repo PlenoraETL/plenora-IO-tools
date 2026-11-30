@@ -1,6 +1,6 @@
 # Changelog
 
-## 11.1.0 - non rilasciata
+## 11.1.0 - 2026-11-30
 
 - Correzione del supporto ai dataset senza colonna geometrica: Parquet/GeoParquet
   legge e scrive Parquet puro senza metadati `geo` per tabelle, GeoParquet per
