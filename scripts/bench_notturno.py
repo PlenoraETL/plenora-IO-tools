@@ -1,4 +1,4 @@
-"""Suite fissa del runner plenora-bench: una warmup e sette misure, mediana +15%."""
+"""Suite fissa del runner plenora-bench: una warmup e sette misure, mediana +15% e +1 ms."""
 import argparse
 from decimal import Decimal
 import json
@@ -26,13 +26,20 @@ def medians(document):
     return result
 
 
+PAVIMENTO_MS = Decimal('1')
+
+
 def compare(current, previous):
     failed = False
     for key, value in current.items():
         delta = None if previous is None else value / previous[key] - 1
-        regression = previous is not None and Decimal(str(value)) > Decimal(str(previous[key])) * Decimal('1.15')
+        # Regressione = +15% E almeno +1 ms: sotto il millisecondo il rumore del
+        # runner condiviso supera il 15% anche su codice identico (v11.2.0).
+        regression = previous is not None and (
+            Decimal(str(value)) > Decimal(str(previous[key])) * Decimal('1.15')
+            and Decimal(str(value)) - Decimal(str(previous[key])) > PAVIMENTO_MS)
         failed |= regression
-        comparison = 'prima baseline' if delta is None else f'{delta:+.1%}; soglia +15%'
+        comparison = 'prima baseline' if delta is None else f'{delta:+.1%}; soglia +15% e +{PAVIMENTO_MS} ms'
         print(f'{key}: {value:.2f} ms; {comparison}; {"ROSSO: regressione mediana" if regression else "OK"}')
     return int(failed)
 

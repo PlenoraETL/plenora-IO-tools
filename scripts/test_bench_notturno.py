@@ -34,6 +34,9 @@ class BenchGate(unittest.TestCase):
         with contextlib.redirect_stdout(log):
             self.assertEqual(compare({'csv/read': 115}, {'csv/read': 100}), 0)
             self.assertEqual(compare({'csv/read': 116}, {'csv/read': 100}), 1)
+            # Sotto il pavimento assoluto il +15% e' rumore, non regressione.
+            self.assertEqual(compare({'ipc/read': 1.9}, {'ipc/read': 1.0}), 0)
+            self.assertEqual(compare({'ipc/read': 2.01}, {'ipc/read': 1.0}), 1)
         self.assertIn('csv/read: 116.00 ms; +16.0%', log.getvalue())
         self.assertIn('ROSSO: regressione mediana', log.getvalue())
 
