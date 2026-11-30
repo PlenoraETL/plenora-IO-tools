@@ -122,7 +122,7 @@ jobs:
         set -euo pipefail
         mkdir -p target
         cd .ci/plenora-dependencies
-        echo 'f831d99135c5a6ae1d647fe1b8787d5257911427bf93be4a46abec55f5bf9eae  plenora-dependencies.toml' | sha256sum -c -
+        echo '2fca3ab07ea4d7fab08890fc40269c9129502eee193c1d7e9d46eb2916bfe00b  plenora-dependencies.toml' | sha256sum -c -
         sha256sum -c snapshot.sha256
         python3 controlla_dipendenze.py --repo ../.. --nome "$PLENORA_REPO" --json ../../target/dipendenze-report.json
     - name: Conserva il rapporto della politica comune

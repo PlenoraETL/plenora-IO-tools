@@ -8375,28 +8375,6 @@ upstream = "RACCOLTA.md appendici C/E/F; disponibilita successiva non verificata
 
 [[exceptions]]
 repo = "plenora-IO-tools"
-file = "scripts/arrow-api/Cargo.lock"
-rule = "duplicate"
-crate = "syn"
-version = "2.0.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-parent = "arrow-api-inventory"
-parent_source = "path"
-detail = "linea incompatibile nel perimetro di famiglia"
-key = "ef7896f7d530525d9cc316f8"
-reason = "2.0.119, 3.0.6. Uniformare 3.x→3.0.6; syn 2 resta PyO3/altre macro; pin dev DB/IO."
-owner = "manutentori plenora-IO-tools"
-id = "E-ef7896f7d530525d9cc316f8"
-chain = "arrow-api-inventory -> syn@2.0.119"
-profiles = ["normal", "build", "dev"]
-target = "tutti i target registrati nel lock; attivazione non determinata"
-feature_scope = "lock completo incluse feature opzionali; non autorizza una nuova attivazione"
-review_by = "2027-02-13"
-removal = "Rimuovere quando questo arco/identita non viola piu la baseline; migrare il genitore e riqualificare API, target, licenze e SBOM."
-upstream = "RACCOLTA.md appendici C/E/F; disponibilita successiva non verificata"
-
-[[exceptions]]
-repo = "plenora-IO-tools"
 file = "Cargo.lock"
 rule = "duplicate"
 crate = "syn"
