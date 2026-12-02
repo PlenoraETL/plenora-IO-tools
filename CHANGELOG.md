@@ -11,6 +11,12 @@
   seconda passata; in scrittura la nullability si verifica una volta per
   batch. Tolte le guardie morte dei driver su destinazione esistente e opzioni
   gia' validate. Nessun cambiamento del comportamento osservabile.
+- INPUT: il CSV inferisce tipi degli attributi, geometria WKT e osservazioni
+  sulle coordinate in una sola passata sui record invece di tre (il file si
+  percorre tre volte, non cinque); XLSX legge `workbook.xml`, le relazioni e
+  `styles.xml` una volta per cartella invece che per foglio; il core riconcilia
+  il contratto una volta per lettore e fissa le perdite del driver alla fine,
+  non a ogni batch. La precedenza degli errori e' quella di prima.
 
 ## 11.2.0 - 2026-11-30
 

@@ -59,51 +59,25 @@ use plenora_io_model::contract::{
 use plenora_io_model::crs::CrsResolution;
 use plenora_io_model::proposte::Proposte;
 
-fn native_read_loss(
-    path: &SourceData,
-    delim: u8,
-    headers: &[String],
-    geom: Option<GeomSpec>,
-    opts: &ReadOptions,
-) -> Result<LossReport> {
+/// Il resoconto nativo delle perdite di partenza: la tabella delle colonne
+/// geometriche. Le osservazioni sulle coordinate XY le aggiunge la passata di
+/// inferenza, che percorre gli stessi record.
+fn native_read_loss(headers: &[String], geom: Option<GeomSpec>) -> LossReport {
     let columns: Vec<_> = match geom {
         Some(GeomSpec::Wkt(i)) => vec![i],
         Some(GeomSpec::Xy(x, y)) => vec![x, y],
         None => vec![],
     };
-    let mut loss = loss_table::tabular_geometry_report(
+    // infer_types accepts a scalar type only when every non-null token is
+    // reconstructed exactly (including quoting). A type inferred without a
+    // value change is not a loss; incompatible tokens stay Utf8.
+    loss_table::tabular_geometry_report(
         NativeDriver::Csv,
         headers,
         &columns,
         matches!(geom, Some(GeomSpec::Xy(_, _))),
         0,
-    );
-    if let Some(GeomSpec::Xy(x, y)) = geom {
-        let mut reader = csv_reader(path, delim)?;
-        let mut row = csv::StringRecord::new();
-        while reader.read_record(&mut row).map_err(|_| {
-            err(&PublicMessage::Curated(
-                "CSV non valido: richiesti testo UTF-8 e quoting CSV valido",
-            ))
-        })? {
-            opts.ensure_active()?;
-            for index in [x, y] {
-                if let Some(text) = row.get(index) {
-                    driver_common::observations::coordinate_precision(
-                        &mut loss,
-                        NativeDriver::Csv,
-                        text,
-                        0,
-                        index as u64,
-                    );
-                }
-            }
-        }
-    }
-    // infer_types accepts a scalar type only when every non-null token is
-    // reconstructed exactly (including quoting). A type inferred without a
-    // value change is not a loss; incompatible tokens stay Utf8.
-    Ok(loss)
+    )
 }
 
 use plenora_io_model::geometry::with_geometry_contract_metadata;
@@ -291,9 +265,17 @@ impl FormatDriver for CsvDriver {
 
         let (geom, geom_cols) = colonne_geometriche(&headers, &opts.format_options)?;
 
-        // Pass 1: inferenza tipi (RAM O(ncol), nessuna String per cella).
+        // Una sola passata di inferenza sui record: tipi degli attributi,
+        // dimensioni e tipi della colonna WKT, osservazioni sulle coordinate
+        // XY (RAM O(ncol), nessuna String per cella).
         let quote = QuoteInferenza::from_read_options(&opts);
-        let attrs = infer_types(&path, delim, &headers, &geom_cols, quote)?;
+        let Inferenza {
+            attrs,
+            geometria,
+            loss,
+        } = inferisci(&path, delim, &headers, geom, &geom_cols, quote, &|| {
+            opts.ensure_active()
+        })?;
 
         // Una geometria dichiarata senza CRS non ferma l'apertura: il layer si
         // descrive con lo schema inferito e non si legge, con il codice stabile
@@ -303,7 +285,11 @@ impl FormatDriver for CsvDriver {
         let mut proposte = Proposte::default();
         let geometry_contract = if let Some(geom) = geom {
             let (dimensions, geometry_types) = match geom {
-                GeomSpec::Wkt(wi) => infer_wkt_geometry(&path, delim, wi, quote)?,
+                GeomSpec::Wkt(_) => geometria.ok_or_else(|| {
+                    PlenoraIoError::contratto_redatto(&PublicMessage::Curated(
+                        "inferenza CSV senza la geometria WKT dichiarata",
+                    ))
+                })?,
                 GeomSpec::Xy(_, _) => (CoordinateDimensions::Xy, vec![GeometryType::Point]),
             };
             let crs_dichiarato = if let Some(crs) = opts.assume_crs.clone() {
@@ -365,7 +351,6 @@ impl FormatDriver for CsvDriver {
         for (ci, ct) in &attrs {
             fields.push(Field::new(&headers[*ci], ct.arrow_data_type(), true));
         }
-        let loss = native_read_loss(&path, delim, &headers, geom, &opts)?;
         let schema: SchemaRef = Arc::new(Schema::new(fields));
         let contract = driver_common::schema_assembly::contract(schema, geometry_contract);
         let name = path
@@ -585,6 +570,9 @@ fn oltre_le_righe(_righe: usize) -> PlenoraIoError {
     plenora_io_model::quota::Quota::Rows.exceeded(plenora_io_model::ErrorPhase::Read)
 }
 
+/// Le tre inferenze separate di prima, per le prove che le esercitano una
+/// alla volta: oggi sono la stessa passata.
+#[cfg(test)]
 fn infer_types(
     path: &SourceData,
     delim: u8,
@@ -592,21 +580,108 @@ fn infer_types(
     geom_cols: &HashSet<usize>,
     quote: QuoteInferenza,
 ) -> Result<Vec<(usize, ColType)>> {
+    inferisci(path, delim, headers, None, geom_cols, quote, &|| Ok(())).map(|i| i.attrs)
+}
+
+#[cfg(test)]
+fn infer_wkt_geometry(
+    path: &SourceData,
+    delim: u8,
+    wkt_index: usize,
+    quote: QuoteInferenza,
+) -> Result<(CoordinateDimensions, Vec<GeometryType>)> {
+    let headers: Vec<String> = (0..=wkt_index).map(|i| format!("c{i}")).collect();
+    let geom_cols = HashSet::from([wkt_index]);
+    inferisci(
+        path,
+        delim,
+        &headers,
+        Some(GeomSpec::Wkt(wkt_index)),
+        &geom_cols,
+        quote,
+        &|| Ok(()),
+    )
+    .map(|i| {
+        i.geometria
+            // Motivo fallback: Senza colonna WKT dichiarata non c'e' geometria inferita: dimensioni ignote e nessun tipo.
+            .unwrap_or((CoordinateDimensions::Unknown, Vec::new()))
+    })
+}
+
+/// Cio' che la passata unica di inferenza produce dai record.
+struct Inferenza {
+    /// Tipi degli attributi (RAM O(ncol)).
+    attrs: Vec<(usize, ColType)>,
+    /// Dimensioni e tipi della colonna WKT, se dichiarata.
+    geometria: Option<(CoordinateDimensions, Vec<GeometryType>)>,
+    /// Il resoconto nativo con le osservazioni sulle coordinate XY.
+    loss: LossReport,
+}
+
+/// Una sola passata sui record: tipi degli attributi, geometria WKT e
+/// osservazioni XY insieme (fino alla 11.2.0 erano tre passate sullo stesso
+/// file).
+///
+/// La precedenza degli errori e' quella delle tre passate: un errore degli
+/// attributi (riga non leggibile, colonna assente, quota) esce subito, come
+/// usciva dalla prima passata; il primo errore della colonna WKT si conserva
+/// e si riferisce solo alla fine, se gli attributi non ne hanno dato uno,
+/// come quando la seconda passata partiva dopo la prima. Oltre `row_limit`
+/// le osservazioni XY continuano su tutti i record, come faceva la terza
+/// passata, che il limite non fermava.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Una passata, tre inferenze che condividono i record.
+fn inferisci(
+    path: &SourceData,
+    delim: u8,
+    headers: &[String],
+    geom: Option<GeomSpec>,
+    geom_cols: &HashSet<usize>,
+    quote: QuoteInferenza,
+    attivo: &dyn Fn() -> Result<()>,
+) -> Result<Inferenza> {
     let attr_idx: Vec<usize> = (0..headers.len())
         .filter(|i| !geom_cols.contains(i))
         .collect();
     let mut accs = InferredColumns::seeded(attr_idx.iter().map(|&i| (i, ObservedValueClass::Null)));
+    let mut loss = native_read_loss(headers, geom);
+    let wkt_index = match geom {
+        Some(GeomSpec::Wkt(wi)) => Some(wi),
+        _ => None,
+    };
+    let xy: Option<[usize; 2]> = match geom {
+        Some(GeomSpec::Xy(x, y)) => Some([x, y]),
+        _ => None,
+    };
+    let mut dimensions = BTreeSet::new();
+    let mut geometry_types = BTreeSet::new();
+    let mut errore_wkt: Option<PlenoraIoError> = None;
     let mut rdr = csv_reader(path, delim)?;
     let mut rec = csv::StringRecord::new();
     let mut visitate = 0_usize;
+    let riga_non_valida = |_| {
+        err(&PublicMessage::Curated(
+            "riga CSV non valida: richiesti testo UTF-8 e quoting CSV valido",
+        ))
+    };
+    let osserva_xy = |loss: &mut LossReport, rec: &csv::StringRecord| {
+        if let Some(indici) = xy {
+            for index in indici {
+                if let Some(text) = rec.get(index) {
+                    driver_common::observations::coordinate_precision(
+                        loss,
+                        NativeDriver::Csv,
+                        text,
+                        0,
+                        index as u64,
+                    );
+                }
+            }
+        }
+    };
     while quote
         .row_limit
         .is_none_or(|limit| (visitate as u64) < limit)
-        && rdr.read_record(&mut rec).map_err(|_| {
-            err(&PublicMessage::Curated(
-                "riga CSV non valida: richiesti testo UTF-8 e quoting CSV valido",
-            ))
-        })?
+        && rdr.read_record(&mut rec).map_err(riga_non_valida)?
     {
         // Prima di osservare le celle: un CSV ostile con miliardi di record
         // rende la passata di inferenza illimitata nel tempo anche se ogni
@@ -626,75 +701,60 @@ fn infer_types(
                 classify(cell)
             });
         }
+        if let (Some(wi), None) = (wkt_index, &errore_wkt) {
+            // Il tetto e' quello **configurato** dal chiamante, non il default
+            // del contratto: chi stringe `--max-wkb-cell-bytes` deve vedere il
+            // rifiuto anche qui, dove l'AST wkt verrebbe allocato. La fase la
+            // dichiara questo sito (`Read`: siamo dentro `open`), non il
+            // parser, che e' un analizzatore puro.
+            match required_cell(&rec, wi) {
+                Err(errore) => errore_wkt = Some(errore),
+                Ok(text) if text.is_empty() && !rdr.quoted[wi] => {}
+                Ok(text) => match parse_wkt_bounded(text, &quote.cella_wkt) {
+                    Ok(geometry) => {
+                        dimensions.insert(geometry.dimensions);
+                        geometry_types.insert(geometry.geometry_type());
+                    }
+                    Err(errore) => {
+                        errore_wkt = Some(errore.during(plenora_io_model::ErrorPhase::Read));
+                    }
+                },
+            }
+        }
+        osserva_xy(&mut loss, &rec);
     }
-    Ok(accs.into_columns())
-}
-
-fn infer_wkt_geometry(
-    path: &SourceData,
-    delim: u8,
-    wkt_index: usize,
-    quote: QuoteInferenza,
-) -> Result<(CoordinateDimensions, Vec<GeometryType>)> {
-    let mut reader = csv_reader(path, delim)?;
-    let mut record = csv::StringRecord::new();
-    let mut dimensions = BTreeSet::new();
-    let mut geometry_types = BTreeSet::new();
-    let mut visitate = 0_usize;
-    while quote
-        .row_limit
-        .is_none_or(|limit| (visitate as u64) < limit)
-        && reader.read_record(&mut record).map_err(|_| {
+    if xy.is_some() && quote.row_limit.is_some() {
+        // Oltre il limite di righe restano le sole osservazioni XY.
+        while rdr.read_record(&mut rec).map_err(|_| {
             err(&PublicMessage::Curated(
-                "riga CSV non valida: richiesti testo UTF-8 e quoting CSV valido",
+                "CSV non valido: richiesti testo UTF-8 e quoting CSV valido",
             ))
-        })?
-    {
-        // Il tetto sulle righe si applica **prima** di leggere la cella:
-        // fermarsi dopo averla parsata vorrebbe dire aver gia' allocato cio'
-        // che il limite doveva impedire.
-        visitate = visitate.saturating_add(1);
-        if visitate > quote.righe {
-            return Err(oltre_le_righe(quote.righe));
+        })? {
+            attivo()?;
+            osserva_xy(&mut loss, &rec);
         }
-        let text = required_cell(&record, wkt_index)?;
-        if text.is_empty() && !reader.quoted[wkt_index] {
-            continue;
-        }
-        // Il tetto e' quello **configurato** dal chiamante, non il default
-        // del contratto: chi stringe `--max-wkb-cell-bytes` deve vedere il
-        // rifiuto anche qui, dove l'AST wkt verrebbe allocato. Fino a S5
-        // questa riga usava il default, quindi il flag non arrivava
-        // all'inferenza e una cella oltre la soglia configurata veniva
-        // parsata comunque.
-        // La fase la dichiara **questo** sito, non il parser.
-        //
-        // `parse_wkt_bounded` e' un analizzatore puro: non sa se sta servendo
-        // l'inferenza, il loop di lettura o un writer che ricodifica in uscita.
-        // La fase del suo costruttore (`Validate`) e' percio' un default, non
-        // una determinazione, e lasciarla qui violava ERR-003: questa passata
-        // gira dentro `open`, dove il reader viene allestito, e `validate`
-        // faceva dire alla busta una fase che non e' quella in corso.
-        //
-        // `Prepare` e non `Probe`: e' lo stadio di `reader_busy` e
-        // `projection_unsupported`, che nascono nello stesso `open`. `Probe`
-        // etichetta la scoperta della sorgente, che viene prima.
-        let geometry = parse_wkt_bounded(text, &quote.cella_wkt)
-            .map_err(|errore| errore.during(plenora_io_model::ErrorPhase::Read))?;
-        dimensions.insert(geometry.dimensions);
-        geometry_types.insert(geometry.geometry_type());
     }
-    let dimensions = if dimensions.len() == 1 {
-        dimensions
-            .iter()
-            .next()
-            .copied()
-            // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
-            .unwrap_or(CoordinateDimensions::Unknown)
-    } else {
-        CoordinateDimensions::Unknown
-    };
-    Ok((dimensions, geometry_types.into_iter().collect()))
+    if let Some(errore) = errore_wkt {
+        return Err(errore);
+    }
+    let geometria = wkt_index.map(|_| {
+        let dimensions = if dimensions.len() == 1 {
+            dimensions
+                .iter()
+                .next()
+                .copied()
+                // Motivo fallback: In assenza di una dimensione univoca conserva lo stato sconosciuto.
+                .unwrap_or(CoordinateDimensions::Unknown)
+        } else {
+            CoordinateDimensions::Unknown
+        };
+        (dimensions, geometry_types.into_iter().collect())
+    });
+    Ok(Inferenza {
+        attrs: accs.into_columns(),
+        geometria,
+        loss,
+    })
 }
 
 /// La sorgente e le quote che il parser consulta, in un solo argomento.

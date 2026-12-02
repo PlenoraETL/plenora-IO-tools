@@ -479,8 +479,11 @@ impl VerifiedReader {
             return Ok(None);
         };
         let result = super::next_external_batch(inner.as_mut());
-        self.loss = reader_loss(inner.as_ref());
         if !matches!(result, Ok(Some(_))) {
+            // Le perdite del driver si fissano quando il lettore finisce (o
+            // fallisce), non a ogni batch: finche' il lettore e' vivo
+            // `loss_report` le chiede a lui.
+            self.loss = reader_loss(inner.as_ref());
             self.inner = None;
         }
         result
@@ -525,6 +528,9 @@ impl VerifiedReader {
         if self.scope == ReadScope::AcceptedRows(0) {
             return Ok(());
         }
+        // Il contratto riconciliato una volta per lettore: le colonne
+        // geometria sono le stesse per ogni batch.
+        let geometrie = self.contract.contract.geometries()?;
         let mut violations = ReadViolationAccumulator::new(
             self.physical_row_indices_attestable,
             READ_DIAGNOSTIC_EXAMPLES_LIMIT,
@@ -715,6 +721,7 @@ impl VerifiedReader {
             }
             let (batch_violations, componenti_del_batch) = collect_read_violations(
                 &self.contract,
+                &geometrie,
                 &batch,
                 self.rows_scanned,
                 &budget.context().limits().wkb_limits(),
@@ -985,7 +992,8 @@ fn validate_read_batch(
     physical_row_indices_attestable: bool,
     wkb: &WkbLimits,
 ) -> Result<()> {
-    let (violations, _) = collect_read_violations(contract, batch, row_offset, wkb)?;
+    let geometrie = contract.contract.geometries()?;
+    let (violations, _) = collect_read_violations(contract, &geometrie, batch, row_offset, wkb)?;
     if violations.is_empty() {
         Ok(())
     } else {
@@ -1013,6 +1021,7 @@ type ViolazioniEComponenti = (BTreeMap<u64, (DiagnosticCause, String)>, u64);
 /// comune che ogni driver attraversa.
 fn collect_read_violations(
     contract: &LayerContract,
+    geometrie: &[plenora_io_model::contract::GeometryColumnContract],
     batch: &RecordBatch,
     row_offset: u64,
     wkb: &WkbLimits,
@@ -1041,7 +1050,7 @@ fn collect_read_violations(
             }
         }
     }
-    for geometry in &contract.contract.geometries()? {
+    for geometry in geometrie {
         let index = usize::try_from(geometry.field_id.0).map_err(|_| {
             PlenoraIoError::schema_redatto(&PublicMessage::Curated(
                 "field_id geometrico fuori intervallo",

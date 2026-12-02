@@ -1706,6 +1706,7 @@ fn il_tetto_per_cella_dei_componenti_lega_anche_con_quota_cumulativa_ampia() {
     );
     let esito = collect_read_violations(
         &contratto,
+        &contratto.contract.geometries().expect("geometrie"),
         &batch,
         0,
         &stretto.context().limits().wkb_limits(),
@@ -1728,6 +1729,7 @@ fn il_tetto_per_cella_dei_componenti_lega_anche_con_quota_cumulativa_ampia() {
     );
     let (violazioni, componenti) = collect_read_violations(
         &contratto,
+        &contratto.contract.geometries().expect("geometrie"),
         &batch,
         0,
         &largo.context().limits().wkb_limits(),
@@ -1767,8 +1769,14 @@ fn collect_read_violations_usa_i_limiti_ricevuti() {
     .expect("batch");
 
     // Tetto capiente: nessuna violazione.
-    let (violazioni, _) = collect_read_violations(&contratto, &batch, 0, &WkbLimits::default())
-        .expect("con il default non ci sono violazioni");
+    let (violazioni, _) = collect_read_violations(
+        &contratto,
+        &contratto.contract.geometries().expect("geometrie"),
+        &batch,
+        0,
+        &WkbLimits::default(),
+    )
+    .expect("con il default non ci sono violazioni");
     assert!(violazioni.is_empty());
 
     // Tetto stretto sui byte della cella: la stessa geometria viola.
@@ -1776,8 +1784,14 @@ fn collect_read_violations_usa_i_limiti_ricevuti() {
         max_cell_bytes: bytes.len() - 1,
         ..WkbLimits::default()
     };
-    let error = collect_read_violations(&contratto, &batch, 0, &stretto)
-        .expect_err("la quota non deve diventare una violazione dei dati");
+    let error = collect_read_violations(
+        &contratto,
+        &contratto.contract.geometries().expect("geometrie"),
+        &batch,
+        0,
+        &stretto,
+    )
+    .expect_err("la quota non deve diventare una violazione dei dati");
     assert_eq!(
         error.category,
         plenora_io_model::ErrorCategory::ResourceLimit

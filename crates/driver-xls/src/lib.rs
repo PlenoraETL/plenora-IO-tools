@@ -27,7 +27,7 @@ use arrow_schema::{Field, Schema, SchemaRef};
 use calamine::{open_workbook_from_rs, Data, Reader, Xlsx, XlsxCellReader};
 use rust_xlsxwriter::Workbook;
 mod date_native;
-use date_native::{NativeKind, NativeStyles};
+use date_native::{NativeKind, NativeStyles, StiliCartella};
 
 #[cfg(test)]
 use driver_common::geometry_field;
@@ -260,6 +260,9 @@ impl FormatDriver for XlsDriver {
         let mut contents = Vec::new();
         let mut rifiuti = BTreeMap::new();
         let mut proposte: BTreeMap<u32, Proposte> = BTreeMap::new();
+        // Le parti comuni della cartella (workbook, relazioni, stili) una
+        // volta per file, non per foglio.
+        let mut cartella = StiliCartella::read_archive(&mut archive, opts.budget())?;
         for (index, sheet) in sheets.iter().enumerate() {
             opts.ensure_active()?;
             let id = LayerId(u32::try_from(index).map_err(|_| {
@@ -273,7 +276,12 @@ impl FormatDriver for XlsDriver {
                     ));
                 }
                 let crs = opts.assume_crs.as_deref();
-                let styles = NativeStyles::read_archive(&mut archive, &sheet.name, opts.budget())?;
+                let styles = NativeStyles::per_foglio(
+                    &mut archive,
+                    &mut cartella,
+                    &sheet.name,
+                    opts.budget(),
+                )?;
                 infer_layout(
                     &mut wb,
                     &sheet.name,

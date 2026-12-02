@@ -175,6 +175,134 @@ pub struct NativeStyles {
     pub numeric_formats: u64,
     pub changed_numbers: u64,
 }
+/// Per ogni `cellXfs/xf`: (solo data, solo ora) e se il formato e' numerico.
+type TabellaStili = (Vec<(bool, bool)>, Vec<bool>);
+
+/// `xl/styles.xml`, letto al primo foglio che lo chiede.
+#[derive(Default)]
+enum Stili {
+    #[default]
+    NonLetti,
+    /// La cartella non ha `xl/styles.xml`.
+    Assenti,
+    Letti(TabellaStili),
+}
+
+/// Le parti della cartella comuni a tutti i fogli, lette una volta per file:
+/// epoca, relazioni foglio -> parte, tabella degli stili.
+#[derive(Default)]
+pub struct StiliCartella {
+    pub epoch: bool,
+    /// Nome del foglio -> id della relazione.
+    relazioni: BTreeMap<String, String>,
+    /// Id della relazione -> parte di destinazione.
+    target: BTreeMap<String, String>,
+    /// La tabella degli stili, letta al primo foglio.
+    stili: Stili,
+}
+
+impl StiliCartella {
+    /// Legge `xl/workbook.xml` e le relazioni una volta; gli stili al primo
+    /// foglio ([`Self::stili`]).
+    ///
+    /// # Errors
+    ///
+    /// XML malformato, `date1904` non riconosciuto, quota del budget.
+    pub fn read_archive(
+        zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+        budget: &OperationBudget,
+    ) -> Result<Self> {
+        let mut cartella = Self::default();
+        scan(zip, "xl/workbook.xml", budget, |tag, attrs| {
+            if tag == "workbook/sheets/sheet" {
+                if let Some(name) = attrs.get("name") {
+                    cartella.relazioni.insert(
+                        name.clone(),
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
+                        attrs.get("r:id").cloned().unwrap_or_default(),
+                    );
+                }
+            }
+            if tag == "workbook/workbookPr" {
+                cartella.epoch = match attrs.get("date1904").map(String::as_str) {
+                    Some("1" | "true") => true,
+                    None | Some("0" | "false") => false,
+                    _ => return Err(xml_error()),
+                };
+            }
+            Ok(())
+        })?;
+        scan(zip, "xl/_rels/workbook.xml.rels", budget, |tag, attrs| {
+            if tag == "Relationships/Relationship" {
+                if let Some(id) = attrs.get("Id") {
+                    cartella.target.insert(
+                        id.clone(),
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
+                        attrs.get("Target").cloned().unwrap_or_default(),
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        Ok(cartella)
+    }
+
+    /// La tabella degli stili, letta una volta da `xl/styles.xml`; `None` se
+    /// la cartella non ne ha.
+    ///
+    /// # Errors
+    ///
+    /// XML malformato, quota del budget.
+    pub fn stili(
+        &mut self,
+        zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+        budget: &OperationBudget,
+    ) -> Result<Option<&TabellaStili>> {
+        if matches!(self.stili, Stili::NonLetti) {
+            self.stili = Self::leggi_stili(zip, budget)?.map_or(Stili::Assenti, Stili::Letti);
+        }
+        Ok(match &self.stili {
+            Stili::Letti(tabella) => Some(tabella),
+            Stili::NonLetti | Stili::Assenti => None,
+        })
+    }
+
+    fn leggi_stili(
+        zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+        budget: &OperationBudget,
+    ) -> Result<Option<TabellaStili>> {
+        if zip.index_for_name("xl/styles.xml").is_none() {
+            return Ok(None);
+        }
+        let mut formats = BTreeMap::new();
+        let mut styles = Vec::new();
+        let mut numeric = Vec::new();
+        scan(zip, "xl/styles.xml", budget, |tag, attrs| {
+            match tag {
+                "styleSheet/numFmts/numFmt" => {
+                    formats.insert(
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
+                        attrs.get("numFmtId").cloned().unwrap_or_default(),
+                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
+                        attrs.get("formatCode").cloned().unwrap_or_default(),
+                    );
+                }
+                "styleSheet/cellXfs/xf" => {
+                    let id = attrs.get("numFmtId").map_or("0", String::as_str);
+                    numeric.push(id != "0");
+                    styles.push(formats.get(id).map_or_else(
+                        || (builtin_date(id), builtin_time(id)),
+                        |code| (only_date(code), only_time(code)),
+                    ));
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        Ok(Some((styles, numeric)))
+    }
+}
+
 impl NativeStyles {
     pub fn date_only(&self, row: u32, col: u32) -> bool {
         self.dates.contains(&(row, col))
@@ -211,36 +339,45 @@ impl NativeStyles {
         let mut zip = zip::ZipArchive::new(path.open()?).map_err(|_| xml_error())?;
         Self::read_archive(&mut zip, sheet, budget)
     }
-    #[allow(clippy::too_many_lines)] // Relazioni, stili e celle condividono il contenitore aperto.
+    /// Stili e relazioni della cartella per un foglio: le parti comuni lette
+    /// una volta ([`StiliCartella::read_archive`]), poi il solo foglio.
+    ///
+    /// # Errors
+    ///
+    /// Come [`StiliCartella::read_archive`] e [`Self::per_foglio`].
+    #[cfg(test)]
     pub fn read_archive(
         zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
         sheet: &str,
         budget: &OperationBudget,
     ) -> Result<Self> {
-        let mut result = Self::default();
-        let mut relation = String::new();
-        scan(zip, "xl/workbook.xml", budget, |tag, attrs| {
-            if tag == "workbook/sheets/sheet" && attrs.get("name").is_some_and(|v| v == sheet) {
-                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
-                relation = attrs.get("r:id").cloned().unwrap_or_default();
-            }
-            if tag == "workbook/workbookPr" {
-                result.epoch = match attrs.get("date1904").map(String::as_str) {
-                    Some("1" | "true") => true,
-                    None | Some("0" | "false") => false,
-                    _ => return Err(xml_error()),
-                };
-            }
-            Ok(())
-        })?;
-        let mut target = String::new();
-        scan(zip, "xl/_rels/workbook.xml.rels", budget, |tag, attrs| {
-            if tag == "Relationships/Relationship" && attrs.get("Id") == Some(&relation) {
-                // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
-                target = attrs.get("Target").cloned().unwrap_or_default();
-            }
-            Ok(())
-        })?;
+        let mut cartella = StiliCartella::read_archive(zip, budget)?;
+        Self::per_foglio(zip, &mut cartella, sheet, budget)
+    }
+
+    /// Le posizioni di data e ora, i conteggi delle formule, dei formati
+    /// numerici e dei numeri che cambiano del foglio `sheet`, con le parti
+    /// comuni della cartella gia' lette.
+    ///
+    /// # Errors
+    ///
+    /// Foglio assente o vuoto, riferimenti di cella non validi, XML malformato,
+    /// quota del budget.
+    #[allow(clippy::too_many_lines)] // Celle, numeri e stili condividono il contenitore aperto.
+    pub fn per_foglio(
+        zip: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
+        cartella: &mut StiliCartella,
+        sheet: &str,
+        budget: &OperationBudget,
+    ) -> Result<Self> {
+        let mut result = Self {
+            epoch: cartella.epoch,
+            ..Self::default()
+        };
+        // Motivo fallback: Foglio o relazione assenti: la parte vuota fa fallire la ricerca nell'archivio come prima.
+        let relation = cartella.relazioni.get(sheet).cloned().unwrap_or_default();
+        // Motivo fallback: Relazione senza destinazione: la parte vuota fa fallire la ricerca nell'archivio come prima.
+        let target = cartella.target.get(&relation).cloned().unwrap_or_default();
         let part = if target.starts_with('/') {
             target.trim_start_matches('/').to_owned()
         } else {
@@ -274,34 +411,11 @@ impl NativeStyles {
             }
             Ok(())
         })?;
-        let mut formats = BTreeMap::new();
-        let mut styles = Vec::new();
-        let mut numeric = Vec::new();
-        if zip.index_for_name("xl/styles.xml").is_none() {
+        // Gli stili si leggono una volta per cartella, al primo foglio che li
+        // chiede e dopo le sue scansioni: stesso ordine di prima fra gli errori.
+        let Some((styles, numeric)) = cartella.stili(zip, budget)? else {
             return Ok(result);
-        }
-        scan(zip, "xl/styles.xml", budget, |tag, attrs| {
-            match tag {
-                "styleSheet/numFmts/numFmt" => {
-                    formats.insert(
-                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
-                        attrs.get("numFmtId").cloned().unwrap_or_default(),
-                        // Motivo fallback: Assenza del valore opzionale: usa la rappresentazione vuota del tipo.
-                        attrs.get("formatCode").cloned().unwrap_or_default(),
-                    );
-                }
-                "styleSheet/cellXfs/xf" => {
-                    let id = attrs.get("numFmtId").map_or("0", String::as_str);
-                    numeric.push(id != "0");
-                    styles.push(formats.get(id).map_or_else(
-                        || (builtin_date(id), builtin_time(id)),
-                        |code| (only_date(code), only_time(code)),
-                    ));
-                }
-                _ => {}
-            }
-            Ok(())
-        })?;
+        };
         scan(zip, &part, budget, |tag, attrs| {
             if tag == "worksheet/sheetData/row/c" {
                 let style = attrs
