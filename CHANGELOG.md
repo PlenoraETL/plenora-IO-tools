@@ -1,6 +1,6 @@
 # Changelog
 
-## 12.0.0 - non rilasciata
+## 12.0.0 - 2026-12-02
 
 - **Incompatibile: ordine degli errori di apertura.** I formati testuali (CSV,
   GeoJSON, KML, DXF ASCII) non hanno piu' una passata strutturale separata
