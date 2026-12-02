@@ -586,10 +586,6 @@ impl LayerReader for KmlReader {
             err,
             "batch KML da spool non ricostruibile",
         )?;
-        plenora_io_core::driver::validate_external_batch(
-            &batch,
-            plenora_io_model::ErrorPhase::Read,
-        )?;
         self.batch_sizer.observe(&batch);
         Ok(Some(batch))
     }

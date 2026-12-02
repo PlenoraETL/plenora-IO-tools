@@ -3364,10 +3364,6 @@ fn spawn_parser_aperto(input: ParserAperto) -> Result<Box<dyn LayerReader>> {
                     &mut builders.iter_mut().map(InferredColumnBuilder::finish),
                     n,
                 )?;
-                plenora_io_core::driver::validate_external_batch(
-                    &batch,
-                    plenora_io_model::ErrorPhase::Read,
-                )?;
                 batch_sizer.observe(&batch);
                 if !emitter.send_cancellable(
                     batch,

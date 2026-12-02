@@ -1,5 +1,17 @@
 # Changelog
 
+## 11.3.0 - non rilasciata
+
+- I buffer Arrow di un batch si validano una volta: all'ingresso nel core in
+  lettura (`VerifiedReader`) e all'ingresso in scrittura (`LimitedWriter`).
+  I driver, il worker, il gate del lettore unico, lo spool, la conversione
+  EWKB, gli attributi del piano e i renderer dei writer non li rivalidano piu'
+  (prima fino a cinque volte per batch in lettura e tre in scrittura). I
+  componenti WKB si contano nella stessa ispezione della verifica, non in una
+  seconda passata; in scrittura la nullability si verifica una volta per
+  batch. Tolte le guardie morte dei driver su destinazione esistente e opzioni
+  gia' validate. Nessun cambiamento del comportamento osservabile.
+
 ## 11.2.0 - 2026-11-30
 
 - Suite IO breve: dieci formati e CSV tabellare, 10.000 righe fisse, lettura e

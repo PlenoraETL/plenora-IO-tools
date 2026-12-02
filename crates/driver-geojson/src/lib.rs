@@ -1281,11 +1281,6 @@ impl<'de> Visitor<'de> for FeatureSink<'_> {
                 self.sink.n,
             ) {
                 Ok(batch) => {
-                    plenora_io_core::driver::validate_external_batch(
-                        &batch,
-                        plenora_io_model::ErrorPhase::Read,
-                    )
-                    .map_err(|error| self.sink.ferma(error))?;
                     self.sink.batch_sizer.observe(&batch);
                     if !self.sink.output.send(batch) {
                         self.sink.aborted = true;

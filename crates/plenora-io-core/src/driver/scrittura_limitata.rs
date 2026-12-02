@@ -190,15 +190,18 @@ impl LimitedWriter {
                 self.input_totals.get(layer).copied().flatten(),
             )
             .map_err(|error| self.geometry_quota_error(error))?;
+            // La nullability e' gia' verificata sopra, una volta per batch: per
+            // ogni colonna geometrica resta la sola ispezione WKB.
             for geometry in geometries {
-                let count = validate_geometry_batch_at(
+                let count = super::validazione_geometrie::inspect_geometry_column(
                     validation.driver,
                     validation.support,
-                    Some(geometry),
+                    geometry,
                     batch,
                     effective_limits.wkb,
                     layer_rows,
                     self.input_totals.get(layer).copied().flatten(),
+                    std::collections::BTreeMap::new(),
                 )
                 .map_err(|error| self.geometry_quota_error(error))?;
                 components = components.checked_add(count).ok_or_else(|| {

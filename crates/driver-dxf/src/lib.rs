@@ -1594,10 +1594,6 @@ impl LayerReader for DxfReader {
             err,
             "batch DXF da spool non ricostruibile",
         )?;
-        plenora_io_core::driver::validate_external_batch(
-            &batch,
-            plenora_io_model::ErrorPhase::Read,
-        )?;
         self.batch_sizer.observe(&batch);
         Ok(Some(batch))
     }

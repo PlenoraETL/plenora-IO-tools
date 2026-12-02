@@ -1840,10 +1840,6 @@ fn spawn_xlsx_reader(
                     &mut attributes,
                     rows_in_batch,
                 )?;
-                plenora_io_core::driver::validate_external_batch(
-                    &batch,
-                    plenora_io_model::ErrorPhase::Read,
-                )?;
                 batch_sizer.observe(&batch);
                 rows_in_batch = 0;
                 if !emitter.send(batch) {

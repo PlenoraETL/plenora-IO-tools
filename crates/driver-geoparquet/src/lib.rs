@@ -1031,9 +1031,6 @@ impl FormatDriver for GeoParquetDriver {
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
         let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("GeoParquet: un solo layer per dataset nella v1"),

@@ -834,11 +834,12 @@ pub fn json_from_array(array: &ArrayRef, row: usize) -> Result<JsonValue> {
 pub struct ValidatedArray(ArrayRef);
 
 impl ValidatedArray {
-    /// Prepara i renderer di un batch, con una scansione per array.
+    /// Prepara i renderer di un batch che il `LimitedWriter` ha gia' validato
+    /// (buffer, offset, null bitmap e figli): nessuna seconda scansione.
     /// # Errors
-    /// Rifiuta qualunque colonna non valida prima del ciclo sulle righe.
+    /// Nessuno oggi; la firma resta fallibile per i renderer futuri.
     pub fn columns(arrays: &[ArrayRef]) -> Result<Vec<Self>> {
-        arrays.iter().map(Self::new).collect()
+        Ok(arrays.iter().map(|array| Self(Arc::clone(array))).collect())
     }
 
     /// Valida anche le celle successive a quella che verra' letta.

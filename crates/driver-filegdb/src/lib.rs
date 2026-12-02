@@ -2772,10 +2772,6 @@ mod backend {
                         n += 1;
                         if n >= batch_sizer.rows() {
                             let batch = finish_read_batch(&schema, &mut geom, &mut builders, n)?;
-                            plenora_io_core::driver::validate_external_batch(
-                                &batch,
-                                plenora_io_model::ErrorPhase::Read,
-                            )?;
                             batch_sizer.observe(&batch);
                             if loss_tx.send(std::mem::take(&mut batch_loss)).is_err()
                                 || !emitter.send(batch)

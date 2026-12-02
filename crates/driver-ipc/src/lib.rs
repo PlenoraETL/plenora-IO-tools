@@ -231,9 +231,6 @@ impl FormatDriver for IpcDriver {
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
         let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("Arrow IPC: un solo layer per file"),
@@ -249,18 +246,10 @@ impl FormatDriver for IpcDriver {
         // `validate_write` contro lo schema delle opzioni -- `Enumerato(&["file",
         // "stream"])` -- quindi qui l'unico caso da decidere e' l'assenza, che
         // vale il default dichiarato.
-        let flusso =
-            match FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("serialization") {
-                Some("stream") => true,
-                None | Some("file") => false,
-                Some(_) => {
-                    // Ramo difensivo: il validatore centrale ha gia' respinto ogni
-                    // altro valore con il proprio token bounded.
-                    return Err(PlenoraIoError::non_supportato_redatto(
-                        &PublicMessage::Curated("Arrow IPC: serializzazione sconosciuta"),
-                    ));
-                }
-            };
+        let flusso = matches!(
+            FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("serialization"),
+            Some("stream")
+        );
         // Lo staging non cambia con la serializzazione, ed e' il punto: i byte
         // si scrivono per intero in un file temporaneo e la pubblicazione e'
         // l'ultima operazione. Il flusso descrive **come** i byte sono
@@ -500,7 +489,6 @@ fn valida_e_proietta(
     projection: Option<&[usize]>,
 ) -> Result<Option<RecordBatch>> {
     plenora_io_model::vocabolario::verifica_schema(&batch.schema())?;
-    plenora_io_core::driver::validate_external_batch(&batch, plenora_io_model::ErrorPhase::Read)?;
     match projection {
         None => Ok(Some(batch)),
         Some(indices) => batch
@@ -559,10 +547,6 @@ struct IpcWriter {
 
 impl FormatWriter for IpcWriter {
     fn write(&mut self, batch: &RecordBatch) -> Result<()> {
-        plenora_io_core::driver::validate_external_batch(
-            batch,
-            plenora_io_model::ErrorPhase::Validate,
-        )?;
         let batch = RecordBatch::try_new(self.schema.clone(), batch.columns().to_vec())
             .map_err(|_| err(&PublicMessage::Curated("retag del contratto IPC fallito")))?;
         self.writer

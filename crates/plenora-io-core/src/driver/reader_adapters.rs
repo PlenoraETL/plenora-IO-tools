@@ -713,7 +713,7 @@ impl VerifiedReader {
                     self.physical_row_indices_attestable,
                 ));
             }
-            let batch_violations = collect_read_violations(
+            let (batch_violations, componenti_del_batch) = collect_read_violations(
                 &self.contract,
                 &batch,
                 self.rows_scanned,
@@ -741,9 +741,7 @@ impl VerifiedReader {
                 )
             })?;
             let geometry_components = if violations.is_empty() {
-                geometry_components(&self.contract, &batch, &budget).map_err(|error| {
-                    terminal_scan_error(error, &violations, self.physical_row_indices_attestable)
-                })?
+                componenti_del_batch
             } else {
                 0
             };
@@ -987,7 +985,7 @@ fn validate_read_batch(
     physical_row_indices_attestable: bool,
     wkb: &WkbLimits,
 ) -> Result<()> {
-    let violations = collect_read_violations(contract, batch, row_offset, wkb)?;
+    let (violations, _) = collect_read_violations(contract, batch, row_offset, wkb)?;
     if violations.is_empty() {
         Ok(())
     } else {
@@ -1002,6 +1000,9 @@ fn validate_read_batch(
 
 // Sequenza lineare di controlli, uno per vincolo del contratto di lettura: la
 // lunghezza e' nel numero di vincoli, non in complessita' logica.
+/// Le violazioni per riga di un batch e i componenti WKB delle celle ben formate.
+type ViolazioniEComponenti = (BTreeMap<u64, (DiagnosticCause, String)>, u64);
+
 #[allow(clippy::too_many_lines)]
 /// Raccoglie le violazioni del contratto di lettura su un batch.
 ///
@@ -1015,11 +1016,14 @@ fn collect_read_violations(
     batch: &RecordBatch,
     row_offset: u64,
     wkb: &WkbLimits,
-) -> Result<BTreeMap<u64, (DiagnosticCause, String)>> {
+) -> Result<ViolazioniEComponenti> {
     if !read_schemas_are_compatible(batch.schema().as_ref(), contract.contract.schema.as_ref()) {
         return Err(read_schema_mismatch());
     }
     let mut violations = BTreeMap::<u64, (DiagnosticCause, String)>::new();
+    // I componenti WKB di tutte le celle ben formate, dalla stessa ispezione:
+    // la quota `GeometryComponents` del batch si decide su questo totale.
+    let mut componenti = 0_u64;
     for (column_index, field) in batch.schema().fields().iter().enumerate() {
         if field.is_nullable() {
             continue;
@@ -1088,6 +1092,12 @@ fn collect_read_violations(
                 );
                 return Ok(());
             };
+            componenti = u64::try_from(inspected.components)
+                .ok()
+                .and_then(|n| componenti.checked_add(n))
+                .ok_or_else(|| {
+                    plenora_io_model::quota::Quota::GeometryComponents.exceeded(ErrorPhase::Read)
+                })?;
             // REJ-002 per un valore: buona forma, poi SRID, poi tipi e dimensioni.
             // Uno SRID su un membro e' malformato (GEO-009); sotto `ewkb` uno
             // SRID esterno diverso da quello del campo, o in un campo che non lo
@@ -1154,10 +1164,7 @@ fn collect_read_violations(
             ));
         }
     }
-    if violations.is_empty() {
-        return Ok(violations);
-    }
-    Ok(violations)
+    Ok((violations, componenti))
 }
 
 fn read_schemas_are_compatible(
@@ -1539,111 +1546,6 @@ fn merge_interrupted_read_diagnostics(
     diagnostics.validate().ok().map(|()| diagnostics)
 }
 
-fn geometry_components(
-    contract: &LayerContract,
-    batch: &RecordBatch,
-    budget: &OperationBudget,
-) -> Result<u64> {
-    let mut total = 0_u64;
-    for geometry in &contract.contract.geometries()? {
-        total = total
-            .checked_add(column_geometry_components(geometry, batch, budget)?)
-            .ok_or_else(|| {
-                plenora_io_model::quota::Quota::GeometryComponents
-                    .exceeded(plenora_io_model::ErrorPhase::Read)
-            })?;
-    }
-    Ok(total)
-}
-
-fn column_geometry_components(
-    geometry: &plenora_io_model::contract::GeometryColumnContract,
-    batch: &RecordBatch,
-    budget: &OperationBudget,
-) -> Result<u64> {
-    let Some(index) = batch
-        .schema()
-        .fields()
-        .iter()
-        .position(|field| field.name() == &geometry.name)
-    else {
-        // Una projection tabellare può escludere legittimamente la geometria.
-        return Ok(0);
-    };
-    // **Due tetti, entrambi validi.** Il primo e' per singola geometria —
-    // `effective_wkb_components()`, gia' composto con `max_vertices` — e il
-    // secondo e' il residuo del contatore cumulativo: una geometria non puo'
-    // superare ne' il proprio tetto ne' quanto resta all'intera operazione.
-    //
-    // Fino a S5.1 qui compariva solo il secondo. Con una quota cumulativa
-    // ampia — il default e' oltre sedici milioni — il tetto per cella non
-    // legava mai, e `--max-wkb-components` non aveva effetto sulla
-    // validazione del batch.
-    let context_limits = budget.context().limits();
-    let limits = WkbLimits {
-        max_cell_bytes: context_limits.max_wkb_cell_bytes(),
-        max_components: context_limits
-            .effective_wkb_components()
-            .min(saturating_usize(
-                budget.remaining(OperationCounter::GeometryComponents),
-            )),
-        max_depth: context_limits.max_wkb_depth(),
-    };
-    let array = batch.column(index);
-    let mut total = 0_u64;
-    let mut inspect = |bytes: &[u8]| -> Result<()> {
-        let components = u64::try_from(
-            inspect_wkb(bytes, &limits)
-                .map_err(|error| {
-                    if error.category == ErrorCategory::ResourceLimit
-                        && error.situazione
-                            == Some(plenora_io_model::error_table::Situation::QuotaExceeded(
-                                plenora_io_model::quota::Quota::WkbComponents,
-                            ))
-                        && budget.remaining(OperationCounter::GeometryComponents)
-                            < u64::try_from(context_limits.effective_wkb_components())
-                                // Motivo fallback: Satura al massimo rappresentabile per non sottostimare il limite o il costo.
-                                .unwrap_or(u64::MAX)
-                    {
-                        plenora_io_model::quota::Quota::GeometryComponents
-                            .exceeded(ErrorPhase::Read)
-                    } else {
-                        context_limits.quota_error(error, ErrorPhase::Read)
-                    }
-                })?
-                .components,
-        )
-        .map_err(|_| {
-            plenora_io_model::quota::Quota::GeometryComponents
-                .exceeded(plenora_io_model::ErrorPhase::Read)
-        })?;
-        total = total.checked_add(components).ok_or_else(|| {
-            plenora_io_model::quota::Quota::GeometryComponents
-                .exceeded(plenora_io_model::ErrorPhase::Read)
-        })?;
-        Ok(())
-    };
-    if let Some(values) = array.as_any().downcast_ref::<BinaryArray>() {
-        for row in 0..values.len() {
-            if !values.is_null(row) {
-                inspect(values.value(row))?;
-            }
-        }
-        return Ok(total);
-    }
-    if let Some(values) = array.as_any().downcast_ref::<LargeBinaryArray>() {
-        for row in 0..values.len() {
-            if !values.is_null(row) {
-                inspect(values.value(row))?;
-            }
-        }
-        return Ok(total);
-    }
-    Err(PlenoraIoError::limite_redatto(&PublicMessage::Curated(
-        "colonna geometrica non binaria nel reader budgeted",
-    )))
-}
-
 fn reader_loss(reader: &dyn LayerReader) -> LossReport {
     let mut loss = reader.loss_report();
     declare_crs_inconsistency(reader.contract(), &mut loss);
@@ -1726,7 +1628,8 @@ impl LayerReader for SingleActiveLayerReader {
     }
 
     fn next_batch(&mut self) -> Result<Option<RecordBatch>> {
-        let result = super::next_external_batch(self.inner.as_mut());
+        // I buffer li valida il `VerifiedReader` che contiene il gate, una volta.
+        let result = self.inner.next_batch();
         if !matches!(result, Ok(Some(_))) {
             self.lease.release();
         }

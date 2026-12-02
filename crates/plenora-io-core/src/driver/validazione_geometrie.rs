@@ -125,7 +125,6 @@ pub fn validate_geometry_batch_at(
     row_offset: u64,
     input_total: Option<u64>,
 ) -> Result<u64> {
-    super::validate_external_batch(batch, plenora_io_model::ErrorPhase::Validate)?;
     let Some(contract) = contract else {
         let violations = nullability_violations(batch, row_offset)?;
         return if violations.is_empty() {
@@ -140,6 +139,37 @@ pub fn validate_geometry_batch_at(
             ))
         };
     };
+    let violations = nullability_violations(batch, row_offset)?;
+    inspect_geometry_column(
+        driver,
+        support,
+        contract,
+        batch,
+        wkb_limits,
+        row_offset,
+        input_total,
+        violations,
+    )
+}
+
+/// Ispeziona la colonna geometrica `contract` di un batch i cui buffer e la
+/// cui nullability sono gia' verificati (`LimitedWriter`): le violazioni per
+/// riga partono da `violations` e i componenti WKB si sommano.
+///
+/// # Errors
+///
+/// Come [`validate_geometry_batch_at`] con un contratto.
+#[allow(clippy::too_many_arguments)]
+pub fn inspect_geometry_column(
+    driver: &'static str,
+    support: GeometryWriteSupport,
+    contract: &GeometryColumnContract,
+    batch: &RecordBatch,
+    wkb_limits: WkbLimits,
+    row_offset: u64,
+    input_total: Option<u64>,
+    mut violations: BTreeMap<u64, WriteRowViolation>,
+) -> Result<u64> {
     let index = batch
         .schema()
         .fields()
@@ -154,8 +184,6 @@ pub fn validate_geometry_batch_at(
             )
         })?;
     let array = batch.column(index);
-
-    let mut violations = nullability_violations(batch, row_offset)?;
     let mut components = 0_u64;
     if let Some(values) = array.as_any().downcast_ref::<BinaryArray>() {
         for row in 0..values.len() {

@@ -1666,11 +1666,13 @@ fn un_pool_piu_stretto_della_pipeline_fa_spillare_e_completare() {
 /// Il tetto **per cella** dei componenti lega anche con quota cumulativa
 /// ampia.
 ///
-/// Fino a S5.1 `geometry_components` costruiva `max_components` dal solo
-/// residuo del contatore cumulativo. Con il default — oltre sedici
+/// Fino a S5.1 il conteggio dei componenti costruiva `max_components` dal
+/// solo residuo del contatore cumulativo. Con il default — oltre sedici
 /// milioni — quel residuo non legava mai, e `--max-wkb-components` non
 /// aveva effetto sulla validazione del batch: una singola geometria
 /// enorme passava, purche' l'operazione nel complesso avesse ancora quota.
+/// Dal lotto 02/12 i componenti si contano nella stessa ispezione di
+/// `collect_read_violations`, con i limiti WKB dell'operazione.
 #[test]
 fn il_tetto_per_cella_dei_componenti_lega_anche_con_quota_cumulativa_ampia() {
     let contratto = validating_contract();
@@ -1702,7 +1704,12 @@ fn il_tetto_per_cella_dei_componenti_lega_anche_con_quota_cumulativa_ampia() {
             .with_max_geometry_components(1_000_000)
             .with_max_wkb_components(2),
     );
-    let esito = geometry_components(&contratto, &batch, &stretto);
+    let esito = collect_read_violations(
+        &contratto,
+        &batch,
+        0,
+        &stretto.context().limits().wkb_limits(),
+    );
     assert!(
         matches!(
             esito,
@@ -1719,10 +1726,15 @@ fn il_tetto_per_cella_dei_componenti_lega_anche_con_quota_cumulativa_ampia() {
             .with_max_geometry_components(1_000_000)
             .with_max_wkb_components(16),
     );
-    assert_eq!(
-        geometry_components(&contratto, &batch, &largo).expect("deve passare"),
-        4
-    );
+    let (violazioni, componenti) = collect_read_violations(
+        &contratto,
+        &batch,
+        0,
+        &largo.context().limits().wkb_limits(),
+    )
+    .expect("deve passare");
+    assert!(violazioni.is_empty());
+    assert_eq!(componenti, 4);
 }
 
 /// `collect_read_violations` usa i limiti che riceve, non un default.
@@ -1755,7 +1767,7 @@ fn collect_read_violations_usa_i_limiti_ricevuti() {
     .expect("batch");
 
     // Tetto capiente: nessuna violazione.
-    let violazioni = collect_read_violations(&contratto, &batch, 0, &WkbLimits::default())
+    let (violazioni, _) = collect_read_violations(&contratto, &batch, 0, &WkbLimits::default())
         .expect("con il default non ci sono violazioni");
     assert!(violazioni.is_empty());
 

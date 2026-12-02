@@ -421,9 +421,6 @@ impl FormatDriver for CsvDriver {
             }
         }
         let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
         if plan.layers.len() != 1 {
             return Err(PlenoraIoError::non_supportato_redatto(
                 &PublicMessage::Curated("CSV: un solo layer per file"),
@@ -433,26 +430,13 @@ impl FormatDriver for CsvDriver {
         // da "xy" — compreso "XY", "WKB" o un refuso — significava WKT senza
         // dirlo. Ora le due grafie ammesse sono trattate come due casi, e
         // l'assenza vale il default dichiarato nello schema.
-        let xy =
-            match FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("geometry_encoding") {
-                Some("xy") => true,
-                None | Some("wkt") => false,
-                Some(_) => {
-                    // Il valore non esce da qui. Lo schema dichiara
-                    // `geometry_encoding` come `Enumerato(&["wkt", "xy"])`, quindi
-                    // un valore diverso e' gia' stato respinto da `valida_opzioni`
-                    // con il suo token bounded: questo ramo e' difensivo, e il
-                    // token nasce solo nel validatore centrale.
-                    return Err(PlenoraIoError::redatto(
-                        plenora_io_model::IoErrorCode::Generic,
-                        plenora_io_model::ErrorCategory::InvalidConfiguration,
-                        plenora_io_model::ErrorPhase::Validate,
-                        plenora_io_model::RemoteEffect::None,
-                        plenora_io_model::RetryDisposition::Never,
-                        &PublicMessage::Curated("csv: geometry_encoding non riconosciuto"),
-                    ));
-                }
-            };
+        // Lo schema dichiara `geometry_encoding` come `Enumerato(&["wkt", "xy"])`:
+        // `valida_opzioni` ha gia' respinto ogni altro valore, l'assenza vale il
+        // default dichiarato.
+        let xy = matches!(
+            FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("geometry_encoding"),
+            Some("xy")
+        );
         let staging = StagedFile::new(
             &path,
             opts.durable,
@@ -814,10 +798,6 @@ fn spawn_parser(
             n += 1;
             if n >= batch_sizer.rows() {
                 let batch = finish_batch(&schema, &mut geom_b, &mut builders, n)?;
-                plenora_io_core::driver::validate_external_batch(
-                    &batch,
-                    plenora_io_model::ErrorPhase::Read,
-                )?;
                 batch_sizer.observe(&batch);
                 if !emitter.send(batch) {
                     return Ok(());

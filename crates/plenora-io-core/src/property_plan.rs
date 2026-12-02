@@ -412,7 +412,6 @@ impl NativeMetadataCheck {
         &mut self,
         batch: &arrow_array::RecordBatch,
     ) -> plenora_io_model::Result<()> {
-        crate::driver::validate_external_batch(batch, plenora_io_model::ErrorPhase::Write)?;
         let indices: Vec<_> = batch
             .schema()
             .fields()
