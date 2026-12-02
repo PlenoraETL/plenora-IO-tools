@@ -406,6 +406,11 @@ impl FormatDriver for DxfDriver {
                 "apertura progressiva del DXF fallita",
             ))
         })?;
+        // Un documento fatto del solo `0/EOF` non e' un disegno (fino alla
+        // 11.x lo rifiutava la passata strutturale, prima delle opzioni).
+        if stream.sezioni() == 0 {
+            return Err(err(&PublicMessage::Curated("DXF senza sezioni")));
+        }
         check_cancelled(opts.cancellation(), ErrorPhase::Read)?;
         let mut walker = Walker::new(
             stream.drawing(),

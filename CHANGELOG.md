@@ -1,7 +1,20 @@
 # Changelog
 
-## 11.3.0 - non rilasciata
+## 12.0.0 - non rilasciata
 
+- **Incompatibile: ordine degli errori di apertura.** I formati testuali (CSV,
+  GeoJSON, KML, DXF ASCII) non hanno piu' una passata strutturale separata
+  prima delle opzioni: la struttura si verifica nella passata di inferenza
+  dello schema, dopo le opzioni e prima del CRS, e il file si percorre una
+  volta di meno. Con un'opzione non valida su un file corrotto esce l'errore
+  dell'opzione (prima quello del contenuto); su un file con piu' difetti esce
+  il primo in ordine di documento. Categoria, codice e fase dell'errore di
+  contenuto restano `data_mapping`, `FORMAT_ERROR`, `read`; il testo e' quello
+  del driver. Il file vuoto e i contenitori binari (Shapefile, GeoPackage,
+  FileGDB, Parquet, Arrow IPC, XLSX, DXF binario) restano verificati prima
+  delle opzioni. Il
+  fork `dxf` richiede `0/EOF` e rifiuta contenuto dopo; il driver rifiuta un
+  DXF senza sezioni. `driver-common` non dipende piu' da `quick-xml` e `serde`.
 - I buffer Arrow di un batch si validano una volta: all'ingresso nel core in
   lettura (`VerifiedReader`) e all'ingresso in scrittura (`LimitedWriter`).
   I driver, il worker, il gate del lettore unico, lo spool, la conversione

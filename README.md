@@ -1,7 +1,7 @@
 # IO — leggere e scrivere file
 
 IO è una libreria di I/O generale, usabile da qualsiasi strumento che legge e scrive file, geometrici e non.\
-Versione del prodotto: **11.2.0**, con la correzione dei dataset senza geometria.\
+Versione del prodotto: **12.0.0**, con la struttura dei formati testuali verificata nella passata di inferenza.\
 Offre una CLI, un SDK Python e un'API Rust pubblica.\
 Legge tabelle, attributi e geometrie attraverso dieci driver di formato.\
 Usa Arrow come modello comune per trasferire i dati tra lettura e scrittura.\
@@ -36,7 +36,7 @@ nelle conversioni, `read_loss` e `write_loss`.
 
 ## Installazione
 
-**CLI.** Scaricare dalla [release GitHub 11.2.0](https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v11.2.0)
+**CLI.** Scaricare dalla [release GitHub 12.0.0](https://github.com/PlenoraETL/plenora-IO-tools/releases/tag/v12.0.0)
 l'archivio della propria piattaforma (Windows o Linux x86-64), nel profilo `base`
 o `filegdb`. Estrarre l'intero archivio, mantenendo insieme eseguibile e risorse;
 aggiungere la directory del binario al `PATH`. Il comando si chiama `plenora-io`
@@ -46,7 +46,7 @@ i termini della [licenza](LICENSE).
 **Python.** Usare Python 3.14 e la wheel della stessa release:
 
 ```powershell
-python -m pip install ./plenora_io-11.2.0-py3-none-any.whl
+python -m pip install ./plenora_io-12.0.0-py3-none-any.whl
 ```
 
 La wheel pura richiede la CLI. `Client(binary=...)` ne sceglie il percorso;
@@ -98,7 +98,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 & $io catalog
 ```
 
-Esito: exit 0, versione `11.2.0`, catalogo di dieci driver. Su Linux usare il
+Esito: exit 0, versione `12.0.0`, catalogo di dieci driver. Su Linux usare il
 binario `target/release/plenora-io`; argomenti e JSON delle operazioni sono identici.
 
 ### 1. Convertire un CSV senza geometria in Parquet

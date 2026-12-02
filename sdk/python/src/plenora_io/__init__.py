@@ -127,7 +127,7 @@ PROFILES = FrozenList(list(_PROFILI))
 #:
 #: E' la versione del workspace e della wheel nativa; il gate SDK verifica
 #: l'allineamento. Client.version() interroga invece il backend in uso.
-__version__ = "11.2.0"
+__version__ = "12.0.0"
 
 #: Il protocollo verificato su ogni busta, inclusa quella di versione.
 #: l'SDK non pretende di capire una busta che ne dichiari un altro.

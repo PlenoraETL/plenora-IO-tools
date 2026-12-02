@@ -14,12 +14,12 @@ tetto di codice restano quelli dichiarati qui.
 
 <!-- generato da codice/versione: inizio -->
 
-Versione del prodotto: **11.2.0**.
+Versione del prodotto: **12.0.0**.
 
 | Artefatto Python | Nome |
 | --- | --- |
-| wheel | plenora_io-11.2.0-py3-none-any.whl |
-| sdist | plenora_io-11.2.0.tar.gz |
+| wheel | plenora_io-12.0.0-py3-none-any.whl |
+| sdist | plenora_io-12.0.0.tar.gz |
 
 <!-- generato da codice/versione: fine -->
 
@@ -1107,6 +1107,7 @@ compare in `capabilities.operations` ne' nel binding runtime.
 
 | | |
 |---|---|
+| Ordine degli errori di apertura | sorgente e contenitore prima delle opzioni: directory al posto del file, file vuoto, membri e companion, intestazioni e code dei formati binari (Shapefile, GeoPackage, FileGDB, Parquet, Arrow IPC, XLSX, DXF binario); poi le opzioni; poi il contenuto, che per i formati testuali (CSV, GeoJSON, KML, DXF ASCII) si verifica nella stessa passata dell'inferenza dello schema, con categoria `data_mapping`, codice `FORMAT_ERROR` e fase `read`; il CRS per ultimo. Su un file con piu' difetti esce il primo in ordine di documento. Fino alla 11.x i formati testuali avevano una passata strutturale separata prima delle opzioni: con un'opzione non valida su un file corrotto usciva l'errore del contenuto, ora quello dell'opzione. |
 | GeoPackage: sorgente stabile | **Regola:** file consolidato, nessuno scrittore concorrente sull'insieme principale/companion. **Ambito:** letture immutable; controllo dei companion sul nome aperto prima dell'apertura e al termine del layer. **Hazard:** un companion creato e rimosso durante la lettura puo sfuggire; modifiche concorrenti possono dare dati incoerenti. **Rientro:** lock sull'intero insieme o snapshot coerente verificata. Su Windows nomi non estesi invariati da Win32 e canonicalizzati allo stesso file; nomi riservati, punti/spazi finali e almeno 260 unita UTF-16 sono rifiutati. Hazard: file legittimi lunghi non leggibili. Rientro: qualificare il supporto SQLite ai percorsi lunghi mantenendo l'identita del nome controllato/aperto. |
 | DXF | approssima per costruzione: archi ed ellissi tassellati, multipart esplose, testo come punto. La perdita è dichiarata, non silenziosa |
 | XLSX | interi scrivibili nell'intervallo inclusivo [-2^53, 2^53]; oltre, rifiuto prima della pubblicazione. Float32 ampliato esattamente a Float64; float non finiti e decimali rifiutati. In lettura date native: Date32 per formato solo data e millisecondi multipli di 86_400_000, Timestamp(Microsecond, senza fuso) con ora, Duration(Microsecond) per stili durata. Epoca 1900/1904 dal workbook; giorni 1-59 del 1900 esatti, giorni 0 e 60 ambigui/inesistenti rifiutati. Seriali negativi, fuori dominio o non canonici al millisecondo rifiutati: candidato ms arrotondato razionalmente e accettato solo se ms/86_400_000 arrotondato a binary64 (round-half-even) riproduce gli stessi bit. Timestamp e Duration Arrow conservano ms*1000 microsecondi. Colonne temporali miste ed errori Excel rifiutati; solo il vuoto diventa null. Date/durate ISO restano testo. Le date native diventavano silenziosamente null nelle versioni 1.0.0-6.0.0 elencate in RELEASE.md; ora si leggono |

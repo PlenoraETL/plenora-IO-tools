@@ -678,6 +678,8 @@ struct PlacemarkStream {
     events_left: usize,
     previous_position: u64,
     xml_depth: usize,
+    /// La radice `kml` e' stata vista: una sola, e prima di ogni altro elemento.
+    root_seen: bool,
     element_stack: Vec<Vec<u8>>,
     open_points_with_coordinates: Vec<bool>,
     unsupported: u64,
@@ -803,6 +805,7 @@ impl PlacemarkStream {
             events_left: input_bytes.saturating_add(1),
             previous_position: 0,
             xml_depth: 0,
+            root_seen: false,
             element_stack: Vec::new(),
             open_points_with_coordinates: Vec::new(),
             unsupported: 0,
@@ -832,6 +835,51 @@ impl PlacemarkStream {
         Ok(event)
     }
 
+    /// Un elemento a profondita' zero e' la radice: `kml`, una sola volta.
+    /// Fino alla 11.x lo verificava una passata strutturale separata.
+    fn radice(&mut self, element: &BytesStart<'_>) -> Result<()> {
+        if self.root_seen {
+            return Err(err(&PublicMessage::Curated(
+                "documento KML con piu' di una radice",
+            )));
+        }
+        if element.local_name().as_ref() != "kml" {
+            return Err(err(&PublicMessage::Curated(
+                "radice del documento KML diversa da kml",
+            )));
+        }
+        self.root_seen = true;
+        Ok(())
+    }
+
+    /// Testo a profondita' zero: solo spazio bianco (fino alla 11.x lo
+    /// verificava una passata strutturale separata); dentro la radice,
+    /// coordinate di un `Point` aperto.
+    fn testo(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.xml_depth == 0 && !bytes.iter().all(u8::is_ascii_whitespace) {
+            return Err(err(&PublicMessage::Curated("testo KML fuori dalla radice")));
+        }
+        observe_point_coordinate_text(
+            &self.element_stack,
+            &mut self.open_points_with_coordinates,
+            bytes,
+        )
+    }
+
+    /// La fine dell'ingresso chiude un documento con la radice `kml` e nessun
+    /// elemento aperto.
+    fn fine_documento(&self) -> Result<()> {
+        if self.xml_depth != 0 {
+            return Err(err(&PublicMessage::Curated("documento KML troncato")));
+        }
+        if !self.root_seen {
+            return Err(err(&PublicMessage::Curated(
+                "documento KML vuoto o senza radice kml",
+            )));
+        }
+        Ok(())
+    }
+
     fn next_event(&mut self, cancellation: &CancellationToken) -> Result<Event<'static>> {
         if self.events_left == 0 {
             return Err(err(&PublicMessage::Curated(
@@ -851,6 +899,9 @@ impl PlacemarkStream {
             }
             Event::Start(element) => {
                 validate_element(element)?;
+                if self.xml_depth == 0 {
+                    self.radice(element)?;
+                }
                 if self.xml_depth >= MAX_XML_DEPTH {
                     return Err(err(&PublicMessage::CuratedWith(
                         "profondità XML oltre il limite di",
@@ -866,15 +917,14 @@ impl PlacemarkStream {
             }
             Event::Empty(element) => {
                 validate_element(element)?;
+                if self.xml_depth == 0 {
+                    self.radice(element)?;
+                }
                 if element.local_name().as_ref() == "Point" {
                     return Err(err(&PublicMessage::Curated("Point KML senza coordinate")));
                 }
             }
-            Event::Text(text) => observe_point_coordinate_text(
-                &self.element_stack,
-                &mut self.open_points_with_coordinates,
-                text.as_ref().as_bytes(),
-            )?,
+            Event::Text(text) => self.testo(text.as_ref().as_bytes())?,
             Event::CData(text) => observe_point_coordinate_text(
                 &self.element_stack,
                 &mut self.open_points_with_coordinates,
@@ -921,9 +971,7 @@ impl PlacemarkStream {
                     "DOCTYPE non ammesso nei documenti KML",
                 )))
             }
-            Event::Eof if self.xml_depth != 0 => {
-                return Err(err(&PublicMessage::Curated("documento XML troncato")))
-            }
+            Event::Eof => self.fine_documento()?,
             _ => {}
         }
         Ok(event)

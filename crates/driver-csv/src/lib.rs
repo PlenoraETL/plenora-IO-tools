@@ -214,12 +214,20 @@ fn csv_reader(path: &SourceData, delim: u8) -> Result<wire::Reader<SourceReader>
         .map_err(|_| err(&PublicMessage::Curated("apertura del CSV fallita")))?;
     let mut reader = wire::Reader::new(file, delim);
     let mut header = csv::StringRecord::new();
-    reader.read_record(&mut header).map_err(|_| {
-        err(&PublicMessage::Curated(
-            "intestazione CSV non valida: richiesti testo UTF-8 e quoting CSV valido",
-        ))
-    })?;
+    reader.read_record(&mut header).map_err(wire::read_error)?;
     Ok(reader)
+}
+
+/// Il testo di un record e' UTF-8 senza NUL: il byte zero e' UTF-8 valido ma
+/// non e' testo di una tabella (fino alla 11.x lo rifiutava la passata
+/// strutturale, prima delle opzioni).
+fn senza_nul(record: &csv::StringRecord) -> Result<()> {
+    if record.iter().any(|cell| cell.contains('\0')) {
+        return Err(err(&PublicMessage::Curated(
+            "CSV non valido: richiesto testo UTF-8",
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -253,13 +261,10 @@ impl FormatDriver for CsvDriver {
                 .map_err(|_| err(&PublicMessage::Curated("apertura del CSV fallita")))?;
             let mut rdr = wire::Reader::new(file, delim);
             let mut first = csv::StringRecord::new();
-            if !rdr.read_record(&mut first).map_err(|_| {
-                err(&PublicMessage::Curated(
-                    "CSV non valido: richiesti testo UTF-8 e quoting CSV valido",
-                ))
-            })? {
+            if !rdr.read_record(&mut first).map_err(wire::read_error)? {
                 return Err(err(&PublicMessage::Curated("CSV vuoto")));
             }
+            senza_nul(&first)?;
             first.iter().map(str::to_owned).collect()
         };
 
@@ -618,9 +623,9 @@ struct Inferenza {
     loss: LossReport,
 }
 
-/// Una sola passata sui record: tipi degli attributi, geometria WKT e
-/// osservazioni XY insieme (fino alla 11.2.0 erano tre passate sullo stesso
-/// file).
+/// Una sola passata sui record: struttura (UTF-8, quoting, larghezza, NUL),
+/// tipi degli attributi, geometria WKT e osservazioni XY insieme (fino alla
+/// 11.2.0 erano una passata strutturale e tre di inferenza sullo stesso file).
 ///
 /// La precedenza degli errori e' quella delle tre passate: un errore degli
 /// attributi (riga non leggibile, colonna assente, quota) esce subito, come
@@ -658,11 +663,6 @@ fn inferisci(
     let mut rdr = csv_reader(path, delim)?;
     let mut rec = csv::StringRecord::new();
     let mut visitate = 0_usize;
-    let riga_non_valida = |_| {
-        err(&PublicMessage::Curated(
-            "riga CSV non valida: richiesti testo UTF-8 e quoting CSV valido",
-        ))
-    };
     let osserva_xy = |loss: &mut LossReport, rec: &csv::StringRecord| {
         if let Some(indici) = xy {
             for index in indici {
@@ -681,7 +681,7 @@ fn inferisci(
     while quote
         .row_limit
         .is_none_or(|limit| (visitate as u64) < limit)
-        && rdr.read_record(&mut rec).map_err(riga_non_valida)?
+        && rdr.read_record(&mut rec).map_err(wire::read_error)?
     {
         // Prima di osservare le celle: un CSV ostile con miliardi di record
         // rende la passata di inferenza illimitata nel tempo anche se ogni
@@ -691,6 +691,7 @@ fn inferisci(
         if visitate > quote.righe {
             return Err(oltre_le_righe(quote.righe));
         }
+        senza_nul(&rec)?;
         for (j, &ci) in attr_idx.iter().enumerate() {
             let cell = required_cell(&rec, ci)?;
             accs[j].observe(if rdr.quoted[ci] {
@@ -725,12 +726,9 @@ fn inferisci(
     }
     if xy.is_some() && quote.row_limit.is_some() {
         // Oltre il limite di righe restano le sole osservazioni XY.
-        while rdr.read_record(&mut rec).map_err(|_| {
-            err(&PublicMessage::Curated(
-                "CSV non valido: richiesti testo UTF-8 e quoting CSV valido",
-            ))
-        })? {
+        while rdr.read_record(&mut rec).map_err(wire::read_error)? {
             attivo()?;
+            senza_nul(&rec)?;
             osserva_xy(&mut loss, &rec);
         }
     }

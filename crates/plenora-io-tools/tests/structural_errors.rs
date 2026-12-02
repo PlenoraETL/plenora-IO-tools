@@ -1,6 +1,33 @@
-//! E-02/E-03/E-04: contenitori corrotti prima di CRS e mapping.
+//! E-02/E-03/E-04: l'ordine degli errori di apertura. Sorgente e contenitore
+//! (directory, file vuoto, membri, companion, intestazioni dei formati binari)
+//! prima delle opzioni; poi le opzioni; poi il contenuto, che per i formati testuali (CSV,
+//! `GeoJSON`, KML, DXF ASCII) si verifica nella passata di inferenza; il CRS per
+//! ultimo. Fino alla 11.x i formati testuali avevano una passata strutturale
+//! separata, prima delle opzioni.
 use plenora_io_model::{error_table::Situation, CancellationToken};
 use std::path::{Path, PathBuf};
+
+/// La situazione attesa per un difetto di contenuto, con o senza un'opzione
+/// non valida. L'opzione del test e' `wkt_column=SECRET` per CSV, `sheet=SECRET`
+/// per XLSX, `row_diagnostics.key_field=SECRET` per Shapefile e la sconosciuta
+/// `SECRET=SECRET` per gli altri.
+fn attesa(id: &str, defect: &str, options: bool) -> Situation {
+    if defect == "directory" && id != "filegdb" {
+        return Situation::DirectoryInsteadOfFile;
+    }
+    // Il file vuoto lo rifiuta il core con la directory, prima delle opzioni.
+    if !options || defect == "empty" {
+        return Situation::InvalidContent;
+    }
+    match id {
+        // `wkt_column` si confronta con l'intestazione: un'intestazione
+        // illeggibile e' contenuto, una colonna assente e' l'opzione.
+        "csv" if defect == "half" => Situation::MissingOptionColumn,
+        // L'opzione sconosciuta esce prima del contenuto.
+        "geojson" | "kml" | "dxf" => Situation::InvalidConfiguration,
+        _ => Situation::InvalidContent,
+    }
+}
 
 const DRIVERS: &[(&str, &str, &str)] = &[
     ("csv", "csv", "CSV"),
@@ -32,9 +59,10 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 // La situazione strutturale vale per un driver disponibile; nello stub
 // FileGDB l'oracolo e' sempre il tier mancante, anche con struttura sana.
-fn assert_error(path: &Path, id: &str, label: &str, available_situation: Situation) {
+fn assert_error(path: &Path, id: &str, label: &str, attesa: impl Fn(bool) -> Situation) {
     for assume in [false, true] {
         for options in [false, true] {
+            let available_situation = attesa(options);
             for command in ["read", "inspect", "layers", "convert"] {
                 let mut args = vec![command.to_owned(), path.to_str().unwrap().to_owned()];
                 if command == "convert" {
@@ -84,7 +112,12 @@ fn assert_error(path: &Path, id: &str, label: &str, available_situation: Situati
                     assert_eq!(doc["error"][key], expected, "{args:?}: {doc}");
                 }
                 let message = doc["error"]["message"].as_str().unwrap();
-                assert!(message.contains(label), "{args:?}: {doc}");
+                if matches!(
+                    available_situation,
+                    Situation::InvalidContent | Situation::DirectoryInsteadOfFile
+                ) {
+                    assert!(message.contains(label), "{args:?}: {doc}");
+                }
                 assert!(
                     !message.contains("CRS") && !message.contains("SECRET"),
                     "{doc}"
@@ -94,7 +127,7 @@ fn assert_error(path: &Path, id: &str, label: &str, available_situation: Situati
     }
 }
 #[test]
-fn every_driver_rejects_corrupt_containers_before_content_options_and_crs() {
+fn every_driver_rejects_corrupt_containers_in_the_declared_order() {
     let catalog = plenora_io_tools::cmd_catalog();
     let mut ids: Vec<_> = catalog["drivers"]
         .as_array()
@@ -148,12 +181,7 @@ fn every_driver_rejects_corrupt_containers_before_content_options_and_crs() {
                 };
                 std::fs::write(&path, bytes).unwrap();
             }
-            let situation = if defect == "directory" && id != "filegdb" {
-                Situation::DirectoryInsteadOfFile
-            } else {
-                Situation::InvalidContent
-            };
-            assert_error(&path, id, label, situation);
+            assert_error(&path, id, label, |options| attesa(id, defect, options));
         }
     }
 }
@@ -193,10 +221,12 @@ fn shapefile_companions_and_directory_container_are_structural() {
                     if container { &dir } else { &main },
                     "shp",
                     "Shapefile",
-                    if !container && ext == "shp" && defect == "directory" {
-                        Situation::DirectoryInsteadOfFile
-                    } else {
-                        Situation::InvalidContent
+                    |_| {
+                        if !container && ext == "shp" && defect == "directory" {
+                            Situation::DirectoryInsteadOfFile
+                        } else {
+                            Situation::InvalidContent
+                        }
                     },
                 );
             }
@@ -233,7 +263,7 @@ fn filegdb_members_and_geopackage_companions_precede_options() {
                 std::fs::write(&member, bytes).unwrap();
             }
             if !cfg!(feature = "gdal-backend") || name == "a00000001.gdbtable" {
-                assert_error(&path, "filegdb", "FileGDB", Situation::InvalidContent);
+                assert_error(&path, "filegdb", "FileGDB", |_| Situation::InvalidContent);
             } else {
                 let (_, result) = plenora_io_tools::esegui(
                     &["layers".to_owned(), path.to_str().unwrap().to_owned()],
@@ -285,7 +315,7 @@ fn filegdb_members_and_geopackage_companions_precede_options() {
             } else {
                 std::fs::write(&member, b"SECRET garbage").unwrap();
             }
-            assert_error(&path, "gpkg", "GeoPackage", Situation::InvalidContent);
+            assert_error(&path, "gpkg", "GeoPackage", |_| Situation::InvalidContent);
         }
     }
 }
@@ -317,7 +347,7 @@ fn base_filegdb_tier_precedes_all_five_container_cases() {
                 std::fs::write(path.join(member), b"SECRET garbage").unwrap();
             }
         }
-        assert_error(&path, "filegdb", "FileGDB", Situation::InvalidContent);
+        assert_error(&path, "filegdb", "FileGDB", |_| Situation::InvalidContent);
     }
 }
 
@@ -340,7 +370,7 @@ fn a_generic_container_is_not_the_expected_format() {
     ] {
         let path = root.path().join(format!("other.{ext}"));
         std::fs::write(&path, bytes).unwrap();
-        assert_error(&path, id, label, Situation::InvalidContent);
+        assert_error(&path, id, label, |options| attesa(id, "wrong", options));
     }
     let sqlite = root.path().join("other.gpkg");
     let connection = rusqlite::Connection::open(&sqlite).unwrap();
@@ -348,12 +378,12 @@ fn a_generic_container_is_not_the_expected_format() {
         .execute_batch("CREATE TABLE ordinary (value TEXT);")
         .unwrap();
     drop(connection);
-    assert_error(&sqlite, "gpkg", "GeoPackage", Situation::InvalidContent);
+    assert_error(&sqlite, "gpkg", "GeoPackage", |_| Situation::InvalidContent);
     let archive = root.path().join("other.xlsx");
     zip::ZipWriter::new(std::fs::File::create(&archive).unwrap())
         .finish()
         .unwrap();
-    assert_error(&archive, "xls", "XLSX", Situation::InvalidContent);
+    assert_error(&archive, "xls", "XLSX", |_| Situation::InvalidContent);
 }
 
 #[test]

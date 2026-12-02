@@ -101,6 +101,10 @@ pub struct DrawingEntityReader {
     pending_entity: Option<Entity>,
     entities_active: bool,
     complete: bool,
+    /// `SECTION` lette prima di `ENTITIES` (compresa).
+    sezioni: usize,
+    /// Senza `ENTITIES` il `0/EOF` e' stato rimesso indietro e `finish` lo attende.
+    eof_in_coda: bool,
 }
 
 impl DrawingEntityReader {
@@ -140,14 +144,22 @@ impl DrawingEntityReader {
         let mut drawing = Drawing::new();
         drawing.clear();
         let mut iter = CodePairPutBack::from_code_pair_iter(iter);
-        let entities_active = Self::read_until_entities(&mut drawing, &mut iter)?;
+        let mut sezioni = 0;
+        let entities_active = Self::read_until_entities(&mut drawing, &mut iter, &mut sezioni)?;
         Ok(Self {
             drawing,
             iter,
             pending_entity: None,
             entities_active,
             complete: !entities_active,
+            sezioni,
+            eof_in_coda: !entities_active,
         })
+    }
+
+    /// Number of `SECTION` groups read before (and including) `ENTITIES`.
+    pub fn sezioni(&self) -> usize {
+        self.sezioni
     }
 
     /// Metadata parsed before `ENTITIES`, including block definitions needed
@@ -265,7 +277,38 @@ impl DrawingEntityReader {
         if !self.complete {
             self.finish_entities()?;
         }
-        Ok(self.drawing)
+        if self.eof_in_coda {
+            self.attendi_eof()?;
+            self.eof_in_coda = false;
+        }
+        // Dopo `0/EOF` resta solo spazio bianco: altro contenuto e' un errore
+        // (upstream non leggeva oltre, e la coda spariva).
+        match self.iter.next() {
+            None => Ok(self.drawing),
+            Some(Ok(pair)) => Err(DxfError::UnexpectedCodePair(
+                pair,
+                String::from("expected end of input after 0/EOF"),
+            )),
+            Some(Err(error)) => Err(error),
+        }
+    }
+
+    /// The `0/EOF` that closes the document; a missing one is an error
+    /// (upstream accepted the end of input in its place).
+    fn attendi_eof(&mut self) -> DxfResult<()> {
+        match self.iter.next() {
+            Some(Ok(CodePair {
+                code: 0,
+                value: CodePairValue::Str(ref value),
+                ..
+            })) if value == "EOF" => Ok(()),
+            Some(Ok(pair)) => Err(DxfError::UnexpectedCodePair(
+                pair,
+                String::from("expected 0/EOF"),
+            )),
+            Some(Err(error)) => Err(error),
+            None => Err(DxfError::UnexpectedEndOfInput),
+        }
     }
 
     fn read_raw_entity(&mut self) -> DxfResult<Option<Entity>> {
@@ -306,27 +349,17 @@ impl DrawingEntityReader {
             None => return Err(DxfError::UnexpectedEndOfInput),
         }
         Drawing::read_sections(&mut self.drawing, &mut self.iter)?;
-        match self.iter.next() {
-            Some(Ok(CodePair {
-                code: 0,
-                value: CodePairValue::Str(ref value),
-                ..
-            })) if value == "EOF" => {}
-            Some(Ok(pair)) => {
-                return Err(DxfError::UnexpectedCodePair(
-                    pair,
-                    String::from("expected 0/EOF"),
-                ))
-            }
-            Some(Err(error)) => return Err(error),
-            None => {}
-        }
+        self.attendi_eof()?;
         self.entities_active = false;
         self.complete = true;
         Ok(())
     }
 
-    fn read_until_entities(drawing: &mut Drawing, iter: &mut CodePairPutBack) -> DxfResult<bool> {
+    fn read_until_entities(
+        drawing: &mut Drawing,
+        iter: &mut CodePairPutBack,
+        sezioni: &mut usize,
+    ) -> DxfResult<bool> {
         loop {
             match iter.next() {
                 Some(Ok(pair @ CodePair { code: 0, .. })) => match &*pair.assert_string()? {
@@ -335,6 +368,7 @@ impl DrawingEntityReader {
                         return Ok(false);
                     }
                     "SECTION" => {
+                        *sezioni += 1;
                         let section = match iter.next() {
                             Some(Ok(CodePair {
                                 code: 2,
@@ -398,7 +432,9 @@ impl DrawingEntityReader {
                     ))
                 }
                 Some(Err(error)) => return Err(error),
-                None => return Ok(false),
+                // The input ended without `0/EOF` (upstream read it as a
+                // complete, empty document).
+                None => return Err(DxfError::UnexpectedEndOfInput),
             }
         }
     }

@@ -288,7 +288,8 @@ fn infer_schema(path: &SourceData, quote: QuoteInferenza) -> Result<SchemaInferi
         ..SchemaAccumulators::default()
     };
     let mut de = serde_json::Deserializer::from_reader(json_input(file)?);
-    if de.deserialize_map(TopVisitor { accs: &mut accs }).is_err() && !accs.limit_reached {
+    let esito = de.deserialize_map(TopVisitor { accs: &mut accs });
+    if esito.is_err() && !accs.limit_reached {
         // L'errore vero viene dal canale laterale, non dal testo di serde: la
         // via di serde e' quella che appiattiva codice, categoria e fase.
         let error = accs
@@ -306,6 +307,15 @@ fn infer_schema(path: &SourceData, quote: QuoteInferenza) -> Result<SchemaInferi
         } else {
             error
         });
+    }
+    if esito.is_ok() {
+        // Letto fino alla fine della collezione: dopo resta solo spazio bianco.
+        // Fino alla 11.x lo verificava una passata strutturale separata.
+        de.end().map_err(|_| {
+            err(&PublicMessage::Curated(
+                "GeoJSON non valido: contenuto dopo la FeatureCollection",
+            ))
+        })?;
     }
     let tipi: Vec<GeometryType> = accs.tipi_geometrici.iter().copied().collect();
     let loss = accs.native_report();
@@ -573,7 +583,7 @@ impl<'de> Visitor<'de> for TopVisitor<'_> {
                     let value: String = map.next_value()?;
                     if value != "FeatureCollection" {
                         return Err(self.accs.ferma(err(&PublicMessage::Curated(
-                            "GeoJSON top-level type non supportato: atteso 'FeatureCollection'",
+                            "classe GeoJSON non supportata in fase read: richiesta FeatureCollection; Feature singola e geometria nuda non sono dataset",
                         ))));
                     }
                     type_observed = Some(value);
@@ -1055,7 +1065,7 @@ impl<'de> Visitor<'de> for TopSink<'_> {
                     let value: String = map.next_value()?;
                     if value != "FeatureCollection" {
                         return Err(self.sink.ferma(err(&PublicMessage::Curated(
-                            "GeoJSON top-level type non supportato: atteso 'FeatureCollection'",
+                            "classe GeoJSON non supportata in fase read: richiesta FeatureCollection; Feature singola e geometria nuda non sono dataset",
                         ))));
                     }
                     type_observed = true;

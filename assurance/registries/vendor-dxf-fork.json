@@ -489,5 +489,9 @@
   "temporal_2026_11_15": {
     "cambiamento": "I1/I2/I3: temporal module validates civil Julian days in years 1..9999, rejects zero/nonfinite, checks local mapping and SUNSTUDY seconds; elapsed fields use days, rounded via binary64 seconds to nanoseconds; generated converters propagate Result.",
     "prove": "driver-dxf tests::tempo_remoto; temporal::tests; fuzz/seeds/dxf_reader/tempo-*"
+  },
+  "struttura_2026_12_02": {
+    "cambiamento": "src/drawing.rs, lettore progressivo: la fine dell'ingresso senza `0/EOF` e' `UnexpectedEndOfInput` (upstream: documento completo e vuoto), sia prima di `ENTITIES` sia dopo le sezioni finali; `finish` consuma il `0/EOF` e rifiuta qualunque gruppo dopo (upstream non leggeva oltre); `sezioni()` espone il numero di `SECTION` lette, con cui il driver rifiuta un documento fatto del solo `0/EOF`. Sostituisce la passata strutturale separata di driver-common (IO 12.0.0).",
+    "prove": "plenora-io-tools tests structural_errors (every_driver_rejects_corrupt_containers_in_the_declared_order: DXF vuoto, troncato, estraneo), error_situations; driver-dxf tests; suite upstream del fork (297 test)."
   }
 }

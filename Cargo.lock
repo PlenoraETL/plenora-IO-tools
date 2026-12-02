@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "driver-common"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -486,8 +486,6 @@ dependencies = [
  "csv",
  "plenora-io-core",
  "plenora-io-model",
- "quick-xml 0.42.0",
- "serde",
  "serde_json",
  "tempfile",
  "wkt",
@@ -496,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "driver-csv"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -510,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "driver-dxf"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -523,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "driver-filegdb"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -538,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "driver-geojson"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -554,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "driver-geoparquet"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -573,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "driver-gpkg"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -589,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "driver-ipc"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -604,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "driver-kml"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -619,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "driver-shp"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -635,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "driver-xls"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1396,7 +1394,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plenora-bench"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -1488,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-fuzz"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "driver-common",
  "driver-geojson",
@@ -1502,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-core"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -1519,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-model"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1530,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-py"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "plenora-io-model",
  "plenora-io-tools",
@@ -1539,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "plenora-io-tools"
-version = "11.2.0"
+version = "12.0.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",

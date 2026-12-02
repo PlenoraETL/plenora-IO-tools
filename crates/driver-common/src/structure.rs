@@ -1,6 +1,7 @@
-//! Passo strutturale unico dei dieci ingressi, indipendente dal CRS e dal mapping.
+//! Contenitore dei dieci ingressi prima delle opzioni e del CRS: intestazioni,
+//! code, membri e companion; nessuna lettura completa del file.
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use plenora_io_core::{FormatDescriptor, ReadOptions, Source, SourceData};
@@ -66,13 +67,18 @@ pub fn preflight_with(
 /// preflight: su disco e riapribile da memoria.
 #[must_use]
 pub fn con_formato_atteso(id: &str, error: PlenoraIoError) -> PlenoraIoError {
-    if error.situazione == Some(Situation::DirectoryInsteadOfFile) {
-        Situation::DirectoryInsteadOfFile.error_with(&PublicMessage::CuratedPair(
-            "directory al posto del file; formato atteso:",
-            label(id),
-        ))
-    } else {
-        error
+    match error.situazione {
+        Some(Situation::DirectoryInsteadOfFile) => Situation::DirectoryInsteadOfFile.error_with(
+            &PublicMessage::CuratedPair("directory al posto del file; formato atteso:", label(id)),
+        ),
+        // Il file vuoto lo rifiuta il core, prima delle opzioni, con il
+        // messaggio generico della situazione: qui prende il formato atteso.
+        Some(Situation::InvalidContent)
+            if error.message == Situation::InvalidContent.error().message =>
+        {
+            invalid(id)
+        }
+        _ => error,
     }
 }
 
@@ -116,31 +122,26 @@ const fn le64(b: &[u8]) -> u64 {
     u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
 }
 
+/// Il contenitore dei formati binari, prima delle opzioni. I formati testuali
+/// (CSV, `GeoJSON`, KML, DXF ASCII) non hanno un contenitore: la loro struttura
+/// la verifica il lettore nella passata di inferenza, dopo le opzioni, senza
+/// un percorso del file in piu' (fino alla 11.x c'era una passata separata).
 fn validate(id: &str, path: &SourceData, opts: &ReadOptions) -> Result<()> {
-    if opts.row_limit.is_some() && matches!(id, "geojson" | "dxf") {
-        return Ok(()); // The bounded decoder validates the observed prefix.
-    }
     match id {
         "shp" => shapefile(path),
         "filegdb" => filegdb(path, opts),
-        "csv" => csv(path, opts),
-        "geojson" => {
-            let mut reader = BufReader::new(path.open()?);
-            if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
-                reader.consume(3);
+        "dxf" => {
+            // Solo il riconoscimento del DXF binario, O(1): intestazione e coda.
+            let (h, _) = header::<2>(path, "dxf")?;
+            if h == *b"Au" {
+                let (h, _) = header::<22>(path, "dxf")?;
+                require(&h == b"AutoCAD Binary DXF\r\n\x1a\0", "dxf")?;
+                let t = tail::<4>(path, "dxf")?;
+                require(&t == b"EOF\0", "dxf")
+            } else {
+                Ok(())
             }
-            // La passata del driver verifica poi il catalogo FeatureCollection.
-            // Qui basta la sintassi JSON completa, senza materializzare le feature.
-            let mut deserializer = serde_json::Deserializer::from_reader(reader);
-            let envelope = <GeoJsonEnvelope as serde::Deserialize>::deserialize(&mut deserializer)
-                .map_err(|_| invalid(id))?;
-            if !envelope.0 {
-                return Err(Situation::InvalidContent.error_with(&PublicMessage::Curated("classe GeoJSON non supportata in fase read: richiesta FeatureCollection; Feature singola e geometria nuda non sono dataset")));
-            }
-            deserializer.end().map_err(|_| invalid(id))
         }
-        "kml" => xml(path, opts),
-        "dxf" => dxf(path, opts),
         "geoparquet" => {
             let (h, length) = header::<4>(path, id)?;
             let t = tail::<8>(path, id)?;
@@ -154,7 +155,7 @@ fn validate(id: &str, path: &SourceData, opts: &ReadOptions) -> Result<()> {
             )
         }
         // Il driver IPC fornisce i due validatori completi a preflight_with.
-        "ipc" => Ok(()),
+        "ipc" | "csv" | "geojson" | "kml" => Ok(()),
         "xls" => {
             let archive = zip::ZipArchive::new(path.open()?).map_err(|_| invalid(id))?;
             for member in [
@@ -176,108 +177,6 @@ fn validate(id: &str, path: &SourceData, opts: &ReadOptions) -> Result<()> {
     }
 }
 
-fn csv(path: &SourceData, opts: &ReadOptions) -> Result<()> {
-    let delimiter = opts
-        .format_options
-        .get("delimiter")
-        .filter(|s| s.len() == 1 && s.is_ascii())
-        .and_then(|s| s.as_bytes().first())
-        .copied()
-        // Motivo fallback: Delimitatore CSV predefinito quando non specificato.
-        .unwrap_or(b',');
-    let mut reader = crate::csv_wire::Reader::new(path.open()?, delimiter);
-    let mut record = csv::StringRecord::new();
-    let mut rows = 0;
-    while opts.row_limit.is_none_or(|limit| rows <= limit)
-        && reader
-            .read_record(&mut record)
-            .map_err(crate::csv_wire::read_error)?
-    {
-        opts.ensure_active()?;
-        if record.iter().any(|s| s.contains('\0')) {
-            return Err(
-                Situation::InvalidContent.error_with(&PublicMessage::Curated(
-                    "CSV non valido: richiesto testo UTF-8",
-                )),
-            );
-        }
-        rows += 1;
-    }
-    require(rows > 0, "csv")
-}
-fn xml(path: &SourceData, opts: &ReadOptions) -> Result<()> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_reader(quick_xml::encoding::DecodingReader::new(
-        BufReader::new(path.open()?),
-    ));
-    let mut buffer = Vec::new();
-    let mut depth = 0_u64;
-    let mut root = false;
-    loop {
-        opts.ensure_active()?;
-        match reader
-            .read_event_into(&mut buffer)
-            .map_err(|_| invalid("kml"))?
-        {
-            Event::Start(element) if depth == 0 => {
-                require(!root && element.local_name().as_ref() == "kml", "kml")?;
-                root = true;
-                depth = 1;
-            }
-            Event::Empty(element) if depth == 0 => {
-                require(!root && element.local_name().as_ref() == "kml", "kml")?;
-                root = true;
-            }
-            Event::Start(_) => depth += 1,
-            Event::End(_) => {
-                depth = depth.checked_sub(1).ok_or_else(|| invalid("kml"))?;
-            }
-            Event::Text(text) if depth == 0 => require(
-                text.as_ref().as_bytes().iter().all(u8::is_ascii_whitespace),
-                "kml",
-            )?,
-            Event::Decl(declaration) => {
-                if let Some(encoding) = declaration.encoder() {
-                    reader.get_mut().set_encoding(encoding);
-                }
-            }
-            Event::Eof => return require(root && depth == 0, "kml"),
-            _ => {}
-        }
-        if root && opts.row_limit.is_some() {
-            return Ok(());
-        }
-        buffer.clear();
-    }
-}
-fn dxf(path: &SourceData, opts: &ReadOptions) -> Result<()> {
-    let (h, _) = header::<2>(path, "dxf")?;
-    if h == *b"Au" {
-        let (h, _) = header::<22>(path, "dxf")?;
-        require(&h == b"AutoCAD Binary DXF\r\n\x1a\0", "dxf")?;
-        let t = tail::<4>(path, "dxf")?;
-        return require(&t == b"EOF\0", "dxf");
-    }
-    let mut lines = BufReader::new(path.open()?).lines();
-    let mut section = false;
-    let mut eof = false;
-    while let Some(code) = lines.next() {
-        opts.ensure_active()?;
-        let code = code.map_err(|_| invalid("dxf"))?;
-        if code.trim().is_empty() && eof {
-            continue;
-        }
-        let code: i32 = code.trim().parse().map_err(|_| invalid("dxf"))?;
-        let value = lines
-            .next()
-            .ok_or_else(|| invalid("dxf"))?
-            .map_err(|_| invalid("dxf"))?;
-        require(!eof, "dxf")?;
-        section |= code == 0 && value.trim() == "SECTION";
-        eof = code == 0 && value.trim() == "EOF";
-    }
-    require(section && eof, "dxf")
-}
 fn shp_header(path: &Path) -> Result<()> {
     let (h, length) = header::<100>(path, "shp")?;
     shapefile_header(&h, length)
@@ -442,36 +341,6 @@ fn filegdb_member(path: &Path) -> Result<()> {
     Ok(())
 }
 
-struct GeoJsonEnvelope(bool);
-impl<'de> serde::Deserialize<'de> for GeoJsonEnvelope {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        struct EnvelopeVisitor;
-        impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
-            type Value = GeoJsonEnvelope;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("oggetto GeoJSON")
-            }
-            fn visit_map<M: serde::de::MapAccess<'de>>(
-                self,
-                mut map: M,
-            ) -> std::result::Result<Self::Value, M::Error> {
-                let mut recognized = false;
-                while let Some(key) = map.next_key::<String>()? {
-                    if key == "type" {
-                        let kind = map.next_value::<String>()?;
-                        recognized |= kind == "FeatureCollection";
-                    } else {
-                        map.next_value::<serde::de::IgnoredAny>()?;
-                    }
-                }
-                Ok(GeoJsonEnvelope(recognized))
-            }
-        }
-        deserializer.deserialize_map(EnvelopeVisitor)
-    }
-}
 fn gpkg(path: &Path) -> Result<()> {
     let (h, length) = header::<100>(path, "gpkg")?;
     let page = u64::from(u16::from_be_bytes([h[16], h[17]]));

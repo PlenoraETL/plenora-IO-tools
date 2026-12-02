@@ -10,7 +10,7 @@
   "upstream_revision": "f1bca30b9d753ee53e66212b329972a3dfd46641",
   "vendor_path": "vendor/dxf",
   "file_count": 61,
-  "tree_sha256": "51e98fab58a96b6efc186c5c9598c78bee2e74bc084050d572e6aeb94b6f7d92",
+  "tree_sha256": "e52c03722e5b728b09bbc024cbee7822ca52e55c537e59d469e62bfcfb2730ec",
   "functional_delta_files": [
     "spec/HeaderVariablesSpec.xml",
     "spec/ObjectsSpec.xml",
