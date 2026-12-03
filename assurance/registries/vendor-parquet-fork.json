@@ -124,7 +124,5 @@
   "temporal_2026_11_15": {
     "cambiamento": "I5/I7: one temporal module renders record DATE and timestamps without unwrap, rejects invalid time-of-day and emits explicit invalid-temporal diagnostics in Display and JSON. IO refuses INT96 before Arrow/projection/pruning; raw vendor INT96 methods retain upstream behavior.",
     "prove": "temporal::tests::temporal_record_boundaries; driver-geoparquet tests::tempo_remoto"
-  },
-  "file_count": 240,
-  "tree_sha256": "448f93395c27bebca94292f2f6159a31c19218d4f3d29ae611651422effb10c6"
+  }
 }
