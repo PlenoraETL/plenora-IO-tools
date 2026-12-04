@@ -1,6 +1,6 @@
 # Changelog
 
-## 12.1.0 - non rilasciata
+## 12.1.0 - 2026-12-05
 
 - Arrow IPC: un solo handle del sistema operativo per apertura e lettura. La
   prevalidazione gira una volta e consegna lo schema che ha verificato (il
