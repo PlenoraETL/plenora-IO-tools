@@ -11,6 +11,7 @@ use driver_common::observations::AttributeObservations;
 use driver_common::inferred_columns::InferredColumns;
 
 use plenora_io_core::options::FormatOptions;
+#[cfg(test)]
 use plenora_io_core::SourceData;
 use serde_json::Value as JsonValue;
 
@@ -214,9 +215,11 @@ impl FormatDriver for XlsDriver {
         validate_archive_ratio_aperto(&mut archive, opts.budget())?;
         // Calamine and metadata readers receive only the selected row prefix.
         // ZIP members are decompressed incrementally; the suffix is never parsed.
+        // Lo stesso archivio gia' analizzato: la directory centrale si legge
+        // una volta per file.
         let prefix = opts
             .row_limit
-            .map(|limit| prefix_workbook(&path, limit, &opts))
+            .map(|limit| prefix_workbook(&mut archive, limit, &opts))
             .transpose()?;
         let path = prefix
             .as_ref()
@@ -1915,13 +1918,11 @@ mod tests;
 /// Materialize a bounded XML prefix before handing a worksheet to Calamine.
 #[allow(clippy::case_sensitive_file_extension_comparisons)] // OPC part names are case sensitive.
 fn prefix_workbook(
-    path: &SourceData,
+    source: &mut zip::ZipArchive<plenora_io_core::SourceReader>,
     limit: u64,
     opts: &ReadOptions,
 ) -> Result<tempfile::NamedTempFile> {
     use quick_xml::events::Event;
-    let mut source = zip::ZipArchive::new(path.open()?)
-        .map_err(|_| err(&PublicMessage::Curated("contenitore XLSX non valido")))?;
     let temporary = tempfile::Builder::new()
         .suffix(".xlsx")
         .tempfile_in(plenora_io_core::driver::spool::spill_directory()?)?;

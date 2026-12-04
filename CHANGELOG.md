@@ -30,6 +30,9 @@
   apertura; con un limite di righe l'apertura conta i record fisici del
   prefisso leggendo un byte per record. Stessi messaggi, stessa classe; su un
   file con piu' difetti puo' cambiare quale esce per primo (ordine di file).
+- XLSX: con un limite di righe, il prefisso della cartella si scrive
+  dall'archivio ZIP gia' analizzato in apertura, senza rileggere la directory
+  centrale. Nessun cambiamento osservabile.
 
 ## 12.0.0 - 2026-12-02
 
