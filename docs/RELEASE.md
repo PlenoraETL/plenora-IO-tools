@@ -124,6 +124,19 @@ ENGINEERING, oppure appartenere alle classi escluse. I registri dei test e i
 runner del checkpoint S9 sono ritirati. I rinvii ambientali sono espliciti e
 non valgono come prove verdi al tag; la decisione di rilascio resta del titolare.
 
+## Costruzione riproducibile
+
+La distribuzione costruisce due volte e pretende gli stessi byte: il pacchetto
+Python (wheel e sdist, `verifica-riproducibilita-python.sh`) e, dal 04/12/2026,
+l'artefatto nativo Linux di ogni profilo (binario, runtime GDAL fissato,
+licenze e manifesto nel tar.gz), la seconda volta da una directory di build
+vuota. L'archivio dipende solo dall'albero: voci ordinate, `mtime` 0 nelle
+voci e nell'intestazione gzip, proprietario 0, modi 0o755/0o644
+(`distribuzione.scrivi_tar_gz_riproducibile`, la stessa regola del pacchetto
+Python). L'artefatto Windows resta costruito una volta su un runner la cui
+immagine non e' fissata: attestato, non dichiarato riproducibile. Regola di
+famiglia, riferimento rest.
+
 ## Prova a secco del rilascio
 
 `Rilascio dal tag` parte anche a mano (`workflow_dispatch`, dal ramo scelto):

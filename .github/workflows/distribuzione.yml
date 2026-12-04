@@ -167,6 +167,25 @@ jobs:
           --versione "$VERSIONE" --profilo "${{ matrix.profilo }}" --canale "$CANALE"
           --referti "$RUNNER_TEMP/referti"
 
+      # Due costruzioni dallo stesso albero danno gli stessi byte, binario
+      # compreso: la seconda parte da una directory di build vuota, e si
+      # confrontano i SHA-256 dei due tar.gz. Cio' che si consegna e' la prima.
+      # Regola di famiglia (04/12/2026); Windows resta attestato e dichiarato
+      # non riproducibile finche' l'immagine del runner non e' fissata.
+      - name: La costruzione nativa e' riproducibile
+        run: |
+          rm -rf "target/artefatto-${{ matrix.profilo }}"
+          python3 scripts/costruisci-artefatto-linux.py \
+            --prefisso "$RUNNER_TEMP/runtime" --uscita "$RUNNER_TEMP/uscita-bis" \
+            --versione "$VERSIONE" --profilo "${{ matrix.profilo }}" --canale "$CANALE" \
+            --referti "$RUNNER_TEMP/referti-bis"
+          nome="plenora-io-$VERSIONE-linux-x86_64-${{ matrix.profilo }}.tar.gz"
+          a="$(sha256sum "$RUNNER_TEMP/uscita/$nome" | cut -d' ' -f1)"
+          b="$(sha256sum "$RUNNER_TEMP/uscita-bis/$nome" | cut -d' ' -f1)"
+          echo "prima  $a"
+          echo "seconda $b"
+          test "$a" = "$b"
+
       # L'ordine e' quello deciso: assembla, dichiara la politica di firma,
       # checksum, smoke. Nessuna piattaforma della 2.0.0 richiede una firma; il
       # manifesto lo rende esplicito invece di lasciarlo dedurre.

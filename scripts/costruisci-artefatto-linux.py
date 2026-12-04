@@ -821,8 +821,9 @@ def main() -> int:
     archivio = uscita / f"{nome}.{contenitore}"
     if archivio.exists():
         archivio.unlink()
-    with tarfile.open(archivio, "w:gz") as t:
-        t.add(albero, arcname=nome)
+    # Byte che dipendono solo dall'albero: la distribuzione costruisce due
+    # volte e pretende lo stesso SHA-256 (`distribuzione.scrivi_tar_gz_riproducibile`).
+    distribuzione.scrivi_tar_gz_riproducibile(archivio, albero, nome)
 
     # --- 5. notarizzazione ------------------------------------------------
     #

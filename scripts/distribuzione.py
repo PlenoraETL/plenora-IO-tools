@@ -740,3 +740,50 @@ def scrivi_referto(
         + "\n",
         encoding="utf-8",
     )
+
+
+def scrivi_tar_gz_riproducibile(archivio: pathlib.Path, albero: pathlib.Path, nome: str) -> None:
+    """L'albero `albero` come `nome/...` in un tar.gz che dipende solo dai byte.
+
+    Voci in ordine di nome; `mtime` 0 nelle voci e nell'intestazione gzip (una
+    data propria renderebbe l'archivio diverso a ogni costruzione anche con un
+    tar identico dentro); proprietario 0 senza nomi; modo 0o755 per i file
+    eseguibili e 0o644 per gli altri, 0o755 per le directory; i collegamenti
+    simbolici restano collegamenti. E' la stessa regola del pacchetto Python:
+    due costruzioni dallo stesso albero danno gli stessi byte, e la
+    distribuzione lo verifica costruendo due volte.
+    """
+    import gzip
+    import io
+    import os
+    import tarfile
+
+    voci: list[tuple[str, pathlib.Path]] = [(nome, albero)]
+    for percorso in sorted(albero.rglob("*")):
+        voci.append((f"{nome}/{percorso.relative_to(albero).as_posix()}", percorso))
+    voci.sort(key=lambda voce: voce[0])
+    grezzo = io.BytesIO()
+    with tarfile.open(fileobj=grezzo, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for arcname, percorso in voci:
+            info = tarfile.TarInfo(arcname)
+            info.mtime = 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            if percorso.is_symlink():
+                info.type = tarfile.SYMTYPE
+                info.linkname = os.readlink(percorso)
+                info.mode = 0o777
+                tar.addfile(info)
+            elif percorso.is_dir():
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                tar.addfile(info)
+            else:
+                info.type = tarfile.REGTYPE
+                info.size = percorso.stat().st_size
+                info.mode = 0o755 if os.access(percorso, os.X_OK) else 0o644
+                with percorso.open("rb") as dati:
+                    tar.addfile(info, dati)
+    with open(archivio, "wb") as file:
+        with gzip.GzipFile(fileobj=file, mode="wb", mtime=0) as compresso:
+            compresso.write(grezzo.getvalue())
