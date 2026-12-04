@@ -18,6 +18,13 @@
   invece di due passate. Su un file con piu' difetti esce il primo in ordine
   di file; nessuna pagina si decomprime prima che gli header del suo chunk
   siano passati. Messaggi, classi e codici invariati.
+- GeoPackage: una sola connessione SQLite per apertura e lettura. Il dataset
+  tiene la connessione dell'apertura e ogni lettore la riusa (il file letto e'
+  quello che `inspect` ha verificato, non uno riaperto dal percorso); la
+  perdita nativa del catalogo (accessori `gpkg_*`, stili) si legge una volta
+  in apertura per layer invece che a ogni lettore. Un catalogo accessorio non
+  leggibile rifiuta il layer in apertura (prima falliva la lettura). Il divieto
+  dei companion WAL/SHM/journal resta verificato anche alla lettura.
 
 ## 12.0.0 - 2026-12-02
 

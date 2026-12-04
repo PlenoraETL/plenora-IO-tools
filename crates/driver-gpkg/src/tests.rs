@@ -2435,7 +2435,7 @@ fn companion_comparso_durante_il_layer_impedisce_il_successo() {
         let schema = Arc::new(Schema::empty());
         let mut reader = GpkgReader {
             remaining: u64::MAX,
-            conn: apri_percorso_sqlite(&sqlite_path).unwrap(),
+            conn: Arc::new(std::sync::Mutex::new(apri_percorso_sqlite(&sqlite_path).unwrap())),
             sqlite_path,
             sql: "SELECT rowid FROM features WHERE (?1 IS NULL OR rowid > ?1) ORDER BY rowid LIMIT ?2".to_owned(),
             spatial_hint: None,
@@ -2999,5 +2999,9 @@ fn inspect_e_streaming_contano_le_aperture() {
         })
         .unwrap();
     while reader.next_batch().unwrap().is_some() {}
-    assert_eq!(count(), 2);
+    assert_eq!(
+        count(),
+        1,
+        "read: la connessione dell'apertura, nessuna riapertura"
+    );
 }

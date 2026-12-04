@@ -302,12 +302,13 @@ impl FormatDriver for GpkgDriver {
     #[allow(clippy::too_many_lines)]
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         let aperto = std::cell::RefCell::new(None);
-        let path = driver_common::structure::preflight_with(
+        driver_common::structure::preflight_with(
             self.descriptor(),
             source,
             &mut opts,
             |path, _| {
-                let conn = apri_percorso_sqlite(&percorso_sqlite(path)?)?;
+                let sqlite_path = percorso_sqlite(path)?;
+                let conn = apri_percorso_sqlite(&sqlite_path)?;
                 for query in [
                     "SELECT table_name,data_type,srs_id FROM gpkg_contents LIMIT 0",
                     "SELECT srs_id,definition FROM gpkg_spatial_ref_sys LIMIT 0",
@@ -318,11 +319,11 @@ impl FormatDriver for GpkgDriver {
                         )
                     })?;
                 }
-                *aperto.borrow_mut() = Some(conn);
+                *aperto.borrow_mut() = Some((sqlite_path, conn));
                 Ok(())
             },
         )?;
-        let conn = aperto
+        let (sqlite_path, conn) = aperto
             .into_inner()
             .ok_or_else(|| plenora_io_model::error_table::Situation::InvalidContent.error())?;
         let tables = feature_tables(&conn)?;
@@ -348,7 +349,14 @@ impl FormatDriver for GpkgDriver {
                         plenora_io_model::geometry::with_contract_version(schema),
                         None,
                     );
+                    let native_loss = schema::native_layer_loss(
+                        &conn,
+                        &table_meta.table,
+                        u64::from(layer_id.0),
+                        properties.is_some(),
+                    )?;
                     let meta = LayerRead {
+                        native_loss,
                         table: table_meta.table.clone(),
                         geom_col: String::new(),
                         rtree_table: None,
@@ -460,7 +468,14 @@ impl FormatDriver for GpkgDriver {
                 if let Some(error) = strict_error {
                     return Err(error);
                 }
+                let native_loss = schema::native_layer_loss(
+                    &conn,
+                    &table_meta.table,
+                    u64::from(layer_id.0),
+                    properties.is_some(),
+                )?;
                 let meta = LayerRead {
+                    native_loss,
                     rtree_table,
                     table: table_meta.table.clone(),
                     geom_col: table_meta.geom_col.clone(),
@@ -519,7 +534,8 @@ impl FormatDriver for GpkgDriver {
         plenora_io_core::with_read_budget(
             Box::new(GpkgDataset {
                 righe,
-                path,
+                sqlite_path,
+                conn: Arc::new(std::sync::Mutex::new(conn)),
                 layers,
                 metas,
                 rifiuti,
@@ -634,6 +650,9 @@ impl FormatDriver for GpkgDriver {
 
 struct LayerRead {
     properties: Option<plenora_io_core::property_plan::PropertyPlan>,
+    /// Perdita nativa del catalogo (accessori `gpkg_*`, stili) del layer, letta
+    /// una volta in apertura sulla stessa connessione.
+    native_loss: LossReport,
     table: String,
     geom_col: String,
     rtree_table: Option<String>,
@@ -646,7 +665,12 @@ struct LayerRead {
 
 struct GpkgDataset {
     righe: BTreeMap<u32, u64>,
-    path: PathBuf,
+    sqlite_path: PathBuf,
+    /// La connessione dell'apertura, riusata da ogni lettore: il file letto e'
+    /// quello che inspect ha verificato, non uno riaperto dal percorso.
+    /// `Connection` e' `Send` e non `Sync`; il mutex serializza i lettori di
+    /// uno stesso dataset, che il motore apre uno alla volta.
+    conn: Arc<std::sync::Mutex<Connection>>,
     layers: Vec<LayerContract>,
     metas: Vec<LayerRead>,
     /// Gli oggetti rifiutati per id conservano il posto e non emettono dati.
@@ -713,9 +737,10 @@ impl OpenDatasetHandle for GpkgDataset {
     ) -> Result<Box<dyn LayerReader>> {
         let idx = verified.index();
         let m = &self.metas[idx];
-        let sqlite_path = percorso_sqlite(&self.path)?;
+        // La stessa connessione dell'apertura; i companion WAL/SHM/journal
+        // restano vietati anche al momento della lettura.
+        let sqlite_path = self.sqlite_path.clone();
         controlla_companion(&sqlite_path)?;
-        let conn = apri_percorso_sqlite(&sqlite_path)?;
         let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
         let (selected, schema, layer) = project_gpkg_layer(m, verified);
         let attr_cols: Vec<String> = selected
@@ -767,15 +792,10 @@ impl OpenDatasetHandle for GpkgDataset {
                 None,
             ),
         };
-        let native_loss = schema::native_layer_loss(
-            &conn,
-            &m.table,
-            u64::from(request.layer.0),
-            m.properties.is_some(),
-        )?;
+        let native_loss = m.native_loss.clone();
         let reader: Box<dyn LayerReader> = Box::new(GpkgReader {
             sqlite_path,
-            conn,
+            conn: Arc::clone(&self.conn),
             sql,
             spatial_hint,
             schema: schema.clone(),
@@ -836,7 +856,7 @@ fn project_gpkg_layer(
 struct GpkgReader {
     remaining: u64,
     sqlite_path: PathBuf,
-    conn: Connection,
+    conn: Arc<std::sync::Mutex<Connection>>,
     sql: String,
     spatial_hint: Option<Bbox>,
     schema: SchemaRef,
@@ -900,9 +920,20 @@ impl GpkgReader {
     }
 }
 
+/// Il mutex della connessione e' avvelenato: un lettore e' uscito in panico
+/// con il lock preso. Nessun dato del file entra nel messaggio.
+fn connessione_non_disponibile<T>(_: std::sync::PoisonError<T>) -> PlenoraIoError {
+    err(&PublicMessage::Curated(
+        "connessione GeoPackage non disponibile",
+    ))
+}
+
 impl GpkgReader {
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "lo statement e le righe prendono in prestito il lock: si rilascia alla fine del blocco della pagina, non prima"
+    )]
     fn read_page(&mut self) -> Result<Option<RecordBatch>> {
-        let mut stmt = self.conn.prepare_cached(&self.sql).map_err(sql_err)?;
         let mut geom = BinaryBuilder::new();
         let mut attr_builders: Vec<ColBuilder> = self
             .attrs
@@ -919,65 +950,69 @@ impl GpkgReader {
         let limit =
             // Motivo fallback: Satura il limite SQL al massimo rappresentabile.
             i64::try_from((self.batch_sizer.rows() as u64).min(self.remaining)).unwrap_or(i64::MAX);
-        let mut rows = match self.spatial_hint {
-            Some(bbox) => stmt.query(rusqlite::params![
-                self.last_rowid,
-                limit,
-                bbox.minx,
-                bbox.maxx,
-                bbox.miny,
-                bbox.maxy,
-            ]),
-            None => stmt.query(rusqlite::params![self.last_rowid, limit]),
-        }
-        .map_err(sql_err)?;
-        while let Some(row) = rows.next().map_err(sql_err)? {
-            let rowid: i64 = row.get(0).map_err(sql_err)?;
-            // `Option::max` conserva il maggiore per confronto totale su i64.
-            max_rowid = Some(max_rowid.map_or(rowid, |current| current.max(rowid)));
-            let mut column = 1;
-            if self.include_geometry {
-                match row.get_ref(column).map_err(sql_err)? {
-                    ValueRef::Null => geom.append_null(),
-                    ValueRef::Blob(b) => {
-                        let header = parse_gpkg_header(b)?;
-                        // Finding #7: SRS discordante fra header per-feature
-                        // e dichiarazione di tabella e' un GeoPackage non
-                        // conforme: proseguire etichetterebbe le coordinate
-                        // con il CRS sbagliato. Fail-closed anche nel caso
-                        // simmetrico di layer con srs_id "undefined" (0/-1):
-                        // il file dichiara di essere consistente, se non lo
-                        // e' non spetta al reader inventare quale delle due
-                        // dichiarazioni sia autoritativa.
-                        if header.srs_id != self.layer_srs_id {
-                            // I due `srs_id` vengono entrambi dal file.
-                            return Err(err(&PublicMessage::Curated(
+        {
+            let conn = self.conn.lock().map_err(connessione_non_disponibile)?;
+            let mut stmt = conn.prepare_cached(&self.sql).map_err(sql_err)?;
+            let mut rows = match self.spatial_hint {
+                Some(bbox) => stmt.query(rusqlite::params![
+                    self.last_rowid,
+                    limit,
+                    bbox.minx,
+                    bbox.maxx,
+                    bbox.miny,
+                    bbox.maxy,
+                ]),
+                None => stmt.query(rusqlite::params![self.last_rowid, limit]),
+            }
+            .map_err(sql_err)?;
+            while let Some(row) = rows.next().map_err(sql_err)? {
+                let rowid: i64 = row.get(0).map_err(sql_err)?;
+                // `Option::max` conserva il maggiore per confronto totale su i64.
+                max_rowid = Some(max_rowid.map_or(rowid, |current| current.max(rowid)));
+                let mut column = 1;
+                if self.include_geometry {
+                    match row.get_ref(column).map_err(sql_err)? {
+                        ValueRef::Null => geom.append_null(),
+                        ValueRef::Blob(b) => {
+                            let header = parse_gpkg_header(b)?;
+                            // Finding #7: SRS discordante fra header per-feature
+                            // e dichiarazione di tabella e' un GeoPackage non
+                            // conforme: proseguire etichetterebbe le coordinate
+                            // con il CRS sbagliato. Fail-closed anche nel caso
+                            // simmetrico di layer con srs_id "undefined" (0/-1):
+                            // il file dichiara di essere consistente, se non lo
+                            // e' non spetta al reader inventare quale delle due
+                            // dichiarazioni sia autoritativa.
+                            if header.srs_id != self.layer_srs_id {
+                                // I due `srs_id` vengono entrambi dal file.
+                                return Err(err(&PublicMessage::Curated(
                                 "SRS per-feature discordante da quello del layer; GeoPackage non conforme",
                             )));
+                            }
+                            geom.append_value(header.payload);
                         }
-                        geom.append_value(header.payload);
+                        _ => {
+                            return Err(err(&PublicMessage::Curated(
+                                "colonna geometria non è un BLOB",
+                            )))
+                        }
                     }
-                    _ => {
-                        return Err(err(&PublicMessage::Curated(
-                            "colonna geometria non è un BLOB",
-                        )))
+                    column += 1;
+                }
+                for (i, b) in attr_builders.iter_mut().enumerate() {
+                    let Some(coercion) = b.append(row.get_ref(column + i).map_err(sql_err)?) else {
+                        continue;
+                    };
+                    let category = coercion.category();
+                    self.loss.record(category, 1);
+                    let name = self.attrs[i].0.clone();
+                    let esempio = self.esempio_di_coercizione(&name, category, coercion.detail());
+                    if self.reported.insert((name.clone(), category)) {
+                        self.loss.add_example(esempio);
                     }
                 }
-                column += 1;
+                count += 1;
             }
-            for (i, b) in attr_builders.iter_mut().enumerate() {
-                let Some(coercion) = b.append(row.get_ref(column + i).map_err(sql_err)?) else {
-                    continue;
-                };
-                let category = coercion.category();
-                self.loss.record(category, 1);
-                let name = self.attrs[i].0.clone();
-                let esempio = self.esempio_di_coercizione(&name, category, coercion.detail());
-                if self.reported.insert((name.clone(), category)) {
-                    self.loss.add_example(esempio);
-                }
-            }
-            count += 1;
         }
         if count == 0 {
             controlla_companion(&self.sqlite_path)?;
@@ -1799,6 +1834,7 @@ fn layer_rifiutato(layer_id: LayerId, table_meta: FeatureTable) -> (LayerContrac
         },
         LayerRead {
             properties: None,
+            native_loss: LossReport::default(),
             rtree_table: None,
             table: table_meta.table,
             geom_col: table_meta.geom_col,
