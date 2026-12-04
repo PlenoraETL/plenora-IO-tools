@@ -20878,3 +20878,16 @@ feature_scope = "lock completo incluse feature opzionali; non autorizza una nuov
 review_by = "2027-02-13"
 removal = "Rimuovere quando questo arco/identita non viola piu la baseline; migrare il genitore e riqualificare API, target, licenze e SBOM."
 upstream = "RACCOLTA.md appendici C/E/F; disponibilita successiva non verificata"
+[[references]]
+crate = "calamine"
+line = "0.38"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f431b67cba6122a1f7d26b7adafc71bbdf07026095fe811f5efc025d8748e1d8"
+
+[[references]]
+crate = "typed-path"
+line = "0.12"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
