@@ -435,8 +435,8 @@ jobs:
         workspaces: fuzz
     - name: Install pinned cargo-fuzz
       run: cargo install cargo-fuzz --locked --version 0.13.2
-    - name: Install distribution GDAL for the FileGDB target
-      if: matrix.bersaglio == 'filegdb_reader'
+    # Il workspace fuzz compila tutti i driver, quindi gdal-sys chiede gdal.pc per ogni bersaglio.
+    - name: Install distribution GDAL (the fuzz workspace links gdal-sys for every target)
       run: |
         for tentativo in 1 2 3; do
           sudo apt-get update && sudo apt-get install --yes libgdal-dev && break
