@@ -230,7 +230,7 @@ class SondeDelConfine(unittest.TestCase):
             registro[gate.CHIAVE_RINVIO] = {
                 "perche": "sonda",
                 "impronta_della_misura": "a" * 64,
-                "impronta_attesa": "b" * 64,
+                "valida_fino_a": "2099-12-31",
                 "non_promette": "sonda",
                 "quando": "sonda",
                 "comando": "bash scripts/asan-filegdb.sh",

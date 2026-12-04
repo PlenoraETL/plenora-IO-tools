@@ -286,6 +286,169 @@ jobs:
       run: |
         set -euo pipefail
         python3 scripts/audit_ignores.py --esegui
+  # Windows gira nel notturno e nel rilascio, non a ogni CI di PR (regola di
+  # famiglia del 05/12/2026): stesso gate, spostato dove il tempo del runner
+  # condiviso non raddoppia ogni PR.
+  windows:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+        fetch-depth: 0
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+    - name: Install pinned GDAL/OpenFileGDB
+      shell: pwsh
+      run: ./scripts/install-windows-gdal.ps1 -Destination "$env:RUNNER_TEMP\plenora-gdal" -CacheDirectory "$env:RUNNER_TEMP\plenora-osgeo4w-cache"
+        -ExportGitHubEnvironment
+    - name: Test FileGDB with native Windows GDAL
+      run: cargo test -p driver-filegdb --features gdal-backend --locked
+    - name: Test cross-volume publish rejection
+      shell: pwsh
+      run: |
+        $tempDrive = (Get-Item $env:TEMP).PSDrive.Root
+        $crossRoot = @($env:USERPROFILE, (Get-Location).Path) |
+          Where-Object {
+            (Test-Path $_) -and ((Get-Item $_).PSDrive.Root -ne $tempDrive)
+          } |
+          Select-Object -First 1
+        if ($null -eq $crossRoot) {
+          Write-Host "No second writable volume available; skipping cross-volume test."
+          exit 0
+        }
+        $env:PLENORA_CROSS_FS_TEST_ROOT = $crossRoot
+        cargo test -p plenora-io-core cross_filesystem_publish_is_rejected_before_any_output_is_visible --locked
+    - name: Gli avvisi di licenza dei crate, sul grafo Windows
+      run: python scripts/qualifica.py --solo-verifica --gate 'windows/Gli avvisi di licenza dei crate, sul grafo
+        Windows'
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version-file: .python-version
+    - run: python -m pip install --only-binary=":all:" pyarrow==25.0.1
+    - run: python scripts/contracts_checkout.py
+    - run: cargo test --workspace --all-targets --locked
+    - name: SDK Python con pyarrow su Windows
+      shell: pwsh
+      run: |
+        $env:PYTHONPATH = "sdk/python/src"
+        $env:PLENORA_IO_BIN = (Resolve-Path target/debug/plenora-io.exe).Path
+        # Con pyarrow ogni punto dell'inventario dei confini deve avere una
+        # prova eseguita: un punto provato solo da test saltati e' rosso.
+        $env:PLENORA_INVENTARIO_STRETTO = "1"
+        python -m unittest discover -s sdk/python/tests -p "test_*.py"
+    - name: Equivalenza delle tre superfici
+      env:
+        PLENORA_EQUIVALENZA_OUT: target/equivalenza/windows.json
+      run: cargo test -p plenora-io-tools --features gdal-backend --test equivalenza_superfici matrice_cli_sdk_rust --locked
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: equivalenza-windows
+        path: target/equivalenza/windows.json
+        if-no-files-found: error
+  equivalenza-linux:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+        fetch-depth: 0
+    - uses: ./.github/actions/setup-enumeration-python
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: 1.98.1
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+    - name: Install GDAL
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev gdal-bin && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Dipendenze Rust dal lock
+      run: cargo fetch --locked
+    - name: Dipendenze Python della qualifica
+      run: python3 -m pip install pyarrow==25.0.1 jsonschema==4.26.0 openpyxl==3.1.5 PyYAML==6.0.3
+    - name: Runtime GDAL fissato per il confronto fra piattaforme
+      run: |
+        prefix="$RUNNER_TEMP/equivalenza-gdal"
+        python scripts/install-linux-gdal.py --prefisso "$prefix" --lavoro "$RUNNER_TEMP/equivalenza-gdal-cache"
+        echo "GDAL_HOME=$prefix" >> "$GITHUB_ENV"
+        echo "GDAL_VERSION=$(python -c 'import json; print(json.load(open("scripts/linux-gdal-lock.json"))["gdal_version"])')" >> "$GITHUB_ENV"
+        echo "GDAL_DATA=$prefix/share/gdal" >> "$GITHUB_ENV"
+        echo "PROJ_DATA=$prefix/share/proj" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+        echo "$prefix/bin" >> "$GITHUB_PATH"
+    - name: Equivalenza delle tre superfici
+      env:
+        PLENORA_EQUIVALENZA_OUT: target/equivalenza/linux.json
+      run: cargo test -p plenora-io-tools --features gdal-backend --test equivalenza_superfici matrice_cli_sdk_rust --locked
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: equivalenza-linux
+        path: target/equivalenza/linux.json
+        if-no-files-found: error
+  equivalenza:
+    needs: [equivalenza-linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      with:
+        pattern: equivalenza-*
+        path: target/equivalenza
+        merge-multiple: true
+    - name: Confronta Linux e Windows
+      run: python scripts/confronta_equivalenza.py target/equivalenza/linux.json target/equivalenza/windows.json
+  profondita:
+    # Rimisura della profondita' dei target fuzz (regola di famiglia 05/12/2026):
+    # i rinvii nei registri hanno una scadenza, e il notturno rimisura comunque.
+    # La misura fresca si scarica dall'artefatto e si committa a mano; il gate
+    # in `--qualifica` qui sotto non accetta rinvii.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bersaglio: [wkt_parse, geojson_reader, shp_reader, filegdb_reader]
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-21
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ env.CANDIDATE_SHA }}
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: nightly-2026-07-21
+        components: llvm-tools
+        cache: false
+    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
+      with:
+        workspaces: fuzz
+    - name: Install pinned cargo-fuzz
+      run: cargo install cargo-fuzz --locked --version 0.13.2
+    - name: Install distribution GDAL for the FileGDB target
+      if: matrix.bersaglio == 'filegdb_reader'
+      run: |
+        for tentativo in 1 2 3; do
+          sudo apt-get update && sudo apt-get install --yes libgdal-dev && break
+          [ "$tentativo" -lt 3 ] || exit 1
+          echo "apt tentativo $tentativo fallito, riprovo"; sleep 20
+        done
+    - name: Misura della profondita' sui semi versionati
+      run: bash scripts/fuzz-profondita.sh ${{ matrix.bersaglio }}
+    - name: Il gate senza rinvii, sulla misura fresca
+      run: python3 scripts/check_profondita_fuzz.py ${{ matrix.bersaglio }} --qualifica
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: profondita-${{ matrix.bersaglio }}-${{ github.run_id }}
+        path: assurance/profondita-fuzz-*.json
 'on':
   schedule:
   - cron: 17 5 * * 1

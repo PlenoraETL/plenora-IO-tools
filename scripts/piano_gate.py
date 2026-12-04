@@ -119,18 +119,15 @@ EXTRA = [('guardia/scripts/check_profondita_fuzz.py/shp_reader',
  ('misura/asan',
   ['bash', 'scripts/asan-filegdb.sh'],
   'Clone LF e toolchain ASan Linux',
-  'Clone LF e toolchain ASan Linux'),
- ('rinvii/impronte-LF',
-  ['PY', 'scripts/check_profondita_fuzz.py', '--aggiorna-rinvii'],
-  'Solo in --rigenera su clone LF; WSL/CI/VM, mai una misura nuova',
-  'Solo in --rigenera su clone LF; WSL/CI/VM, mai una misura nuova')]
+  'Clone LF e toolchain ASan Linux')]
 
 # Rinvii per ambiente; matrici e provisioning restano nei workflow.
 AMBIENTI_CI = (
     '.github/workflows/ci.yml:qualifica[0]',
-    '.github/workflows/ci.yml:windows[0]',
+    '.github/workflows/notturno.yml:windows[0]',
     '.github/workflows/ci.yml:gdal[0]',
-    '.github/workflows/ci.yml:equivalenza[0]',
+    '.github/workflows/notturno.yml:equivalenza[0]',
+    '.github/workflows/notturno.yml:equivalenza-linux[0]',
     '.github/workflows/notturno.yml:fuzz[0]',
     '.github/workflows/notturno.yml:coverage[0]',
     '.github/workflows/notturno.yml:bench[0]',
@@ -139,6 +136,10 @@ AMBIENTI_CI = (
     '.github/workflows/notturno.yml:supply-chain[0]',
     '.github/workflows/notturno.yml:gdal-linux-matrix[0]',
     '.github/workflows/notturno.yml:gdal-linux-matrix[1]',
+    '.github/workflows/notturno.yml:profondita[0]',
+    '.github/workflows/notturno.yml:profondita[1]',
+    '.github/workflows/notturno.yml:profondita[2]',
+    '.github/workflows/notturno.yml:profondita[3]',
     '.github/workflows/release.yml:python-wheel-abi3[0]',
     '.github/workflows/release.yml:python-wheel-abi3[1]',
     '.github/workflows/release.yml:python-abi3-runtime[0]',
@@ -201,8 +202,6 @@ def piano(rigenera=False):
             ('check_gdal_fork.py', ['--aggiorna']),
         ]:
             add('rigenera/' + script, [py, 'scripts/' + script, *args])
-        add('rigenera/rinvii-LF', [py, 'scripts/check_profondita_fuzz.py', '--aggiorna-rinvii'],
-            deferred='Richiede clone LF in WSL/CI/VM' if sys.platform == 'win32' else None)
     add('contracts-checkout', [py, 'scripts/contracts_checkout.py'])
     add('workspace', ['cargo', 'test', '--workspace', '--all-targets', '--locked'])
     add('workspace-all-features', ['cargo', 'test', '--workspace', '--all-targets', '--all-features', '--locked', '--no-fail-fast'])

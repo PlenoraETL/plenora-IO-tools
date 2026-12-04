@@ -19,7 +19,20 @@ class Rilascio(unittest.TestCase):
         jobs = workflow['jobs']
         self.assertEqual(set(jobs['pubblicazione']['needs']),
                          {'identita', 'ci', 'notturno', 'costruzione', 'python-wheel-abi3', 'python-abi3-runtime'})
-        self.assertNotIn('if', jobs['pubblicazione'])
+        # ci e notturno possono essere riusati se gia' verdi sullo stesso SHA
+        # (regola di famiglia del 05/12/2026): la pubblicazione li accetta
+        # saltati, ma pretende il successo esplicito di ogni altro gate e
+        # nessun fallimento o annullamento.
+        condizione = jobs['pubblicazione']['if']
+        self.assertTrue(condizione.startswith('${{ !cancelled() &&'), condizione)
+        for job in ('ci', 'notturno'):
+            self.assertIn(f"needs.{job}.result != 'failure'", condizione)
+            self.assertIn(f"needs.{job}.result != 'cancelled'", condizione)
+            self.assertEqual(jobs[job]['needs'], ['identita', 'verdi'])
+            self.assertEqual(jobs[job]['if'], f"needs.verdi.outputs.{job} != 'true'")
+        for job in set(jobs['pubblicazione']['needs']) - {'ci', 'notturno'}:
+            self.assertIn(f"needs.{job}.result == 'success'", condizione)
+        self.assertEqual(jobs['verdi']['needs'], 'identita')
         for job in ('ci', 'notturno'):
             self.assertEqual(jobs[job]['uses'], f'./.github/workflows/{job}.yml')
             self.assertEqual(jobs[job]['with']['candidate_sha'], '${{ needs.identita.outputs.revisione }}')

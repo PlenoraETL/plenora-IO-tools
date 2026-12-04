@@ -89,6 +89,7 @@ solo posto in cui l'artefatto viene scritto.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -654,23 +655,36 @@ def osserva(
 # dei semi o del lock, e l'impronta non coincide piu'.
 #
 # Quando succede ci sono tre vie, e due sono sbagliate. Aggiornare l'impronta
-# farebbe dire alla misura vecchia che descrive l'albero nuovo, che e' la bugia
-# esatta che l'impronta esiste per impedire. Togliere il gate perderebbe anche
-# cio' che la misura continua a dire di vero. La terza e' dichiarare che la
-# misura **non e' piu' valida** e che la rimisura e' dovuta, dicendo quando.
+# della misura farebbe dire alla misura vecchia che descrive l'albero nuovo, che
+# e' la bugia esatta che l'impronta esiste per impedire. Togliere il gate
+# perderebbe anche cio' che la misura continua a dire di vero. La terza e'
+# dichiarare che la misura **non e' piu' valida** e che la rimisura e' dovuta,
+# dicendo entro quando.
 #
-# La dichiarazione costa: nomina le due impronte, e la seconda dev'essere quella
-# dell'albero corrente. Cosi' un albero che cambia ancora la rende stantia e il
-# gate torna rosso, invece di lasciarla buona per sempre. E non basta a
+# La dichiarazione nomina la misura che rinvia e porta una **scadenza**
+# (`valida_fino_a`), non l'impronta dell'albero: legarla all'albero costringeva
+# a ripinnarla a ogni modifica fuori dai target (sei volte il 04/12/2026) senza
+# dire niente di nuovo sulla distanza dichiarata. Scaduta, il gate torna rosso;
+# il notturno rimisura comunque (`notturno / profondita`). E non basta a
 # qualificare: `--qualifica` la rifiuta, ed e' la modalita' che gira sul
-# candidato finale.
+# candidato finale (regola di famiglia del 05/12/2026).
 
-CAMPI_RIMISURAZIONE = ("perche", "impronta_della_misura", "impronta_attesa",
+CAMPI_RIMISURAZIONE = ("perche", "impronta_della_misura", "valida_fino_a",
                        "non_promette", "quando", "comando")
 
 
+def scadenza_valida(testo: Any) -> datetime.date | None:
+    """La data AAAA-MM-GG di `valida_fino_a`, o None se non e' una data."""
+    if not isinstance(testo, str) or len(testo) != 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(testo)
+    except ValueError:
+        return None
+
+
 def rimisurazione_ben_dichiarata(
-    voce: Any, impronta_misura: Any, impronta_attesa: str
+    voce: Any, impronta_misura: Any, oggi: datetime.date
 ) -> list[str]:
     """I motivi per cui un rinvio non e' dichiarato come deve; vuoto se lo e'."""
     if not isinstance(voce, dict):
@@ -682,6 +696,25 @@ def rimisurazione_ben_dichiarata(
     ]
     if motivi:
         return motivi
+    if voce["impronta_della_misura"] != impronta_misura:
+        motivi.append(
+            "`rimisurazione_dovuta` parla di una misura con impronta "
+            f"«{voce['impronta_della_misura']}», l'artefatto ne porta "
+            f"«{impronta_misura}»: il rinvio non riguarda questa misura"
+        )
+    scadenza = scadenza_valida(voce["valida_fino_a"])
+    if scadenza is None:
+        motivi.append(
+            "`rimisurazione_dovuta.valida_fino_a` non e' una data AAAA-MM-GG: "
+            f"«{voce['valida_fino_a']}»"
+        )
+    elif oggi > scadenza:
+        motivi.append(
+            "`rimisurazione_dovuta` e' scaduta: valeva fino al "
+            f"{scadenza.isoformat()}, oggi e' il {oggi.isoformat()}. La rimisura "
+            f"dovuta non e' stata fatta: «{voce['comando']}»."
+        )
+    return motivi
     if voce["impronta_della_misura"] != impronta_misura:
         motivi.append(
             "`rimisurazione_dovuta` parla di una misura con impronta "
@@ -760,7 +793,7 @@ def verifica(
             )
         else:
             mal_dichiarato = rimisurazione_ben_dichiarata(
-                rinvio, misura.get("impronta_perimetro"), attesa
+                rinvio, misura.get("impronta_perimetro"), datetime.date.today()
             )
             if mal_dichiarato:
                 errori.extend(
@@ -778,7 +811,8 @@ def verifica(
                 rinvii.append(
                     f"DIFFERITO {bersaglio.nome}: misura NON valida per il "
                     f"perimetro corrente. {rinvio['non_promette']} "
-                    f"Rimisura dovuta {rinvio['quando']}, con «{rinvio['comando']}»."
+                    f"Rinvio valido fino al {rinvio['valida_fino_a']}; rimisura "
+                    f"dovuta {rinvio['quando']}, con «{rinvio['comando']}»."
                 )
 
     osservazioni = misura.get("requisiti")
@@ -956,8 +990,8 @@ def main(argv: list[str] | None = None) -> int:
     argomenti.add_argument("--registra", type=Path, help="l'export JSON di llvm-cov")
     argomenti.add_argument("--lcov", type=Path, help="il report lcov della stessa misura")
     argomenti.add_argument("--input", type=int, default=0, help="quanti input ha rigiocato")
-    argomenti.add_argument('--aggiorna-rinvii', action='store_true',
-                           help='ricalcola solo le impronte attese dei rinvii esistenti, su clone LF; non aggiorna misure')
+    argomenti.add_argument('--proroga-rinvii', metavar='AAAA-MM-GG',
+                           help='sposta la scadenza dei rinvii esistenti alla data indicata; non aggiorna misure')
     argomenti.add_argument(
         "--qualifica",
         action="store_true",
@@ -968,24 +1002,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     opzioni = argomenti.parse_args(argv)
 
-    if opzioni.aggiorna_rinvii:
+    if opzioni.proroga_rinvii:
         if opzioni.qualifica or opzioni.registra:
-            argomenti.error('aggiornare un rinvio non qualifica e non registra una misura')
-        aggiornamenti = []
+            argomenti.error('prorogare un rinvio non qualifica e non registra una misura')
+        scadenza = scadenza_valida(opzioni.proroga_rinvii)
+        if scadenza is None or scadenza < datetime.date.today():
+            argomenti.error('la proroga vuole una data AAAA-MM-GG non passata')
+        prorogati = 0
         for nome in ([opzioni.bersaglio] if opzioni.bersaglio else sorted(BERSAGLI)):
             target = BERSAGLI[nome]
             registro = leggi_registro(target)
-            percorsi, errori = percorsi_del_perimetro(target, registro)
-            digest, problemi = impronta_del_perimetro(percorsi)
-            if errori or problemi:
-                raise SystemExit('\n'.join(errori + problemi))
-            for key in ('rimisurazione_dovuta', 'rimisurazione_asan_dovuta'):
-                if key in registro:
-                    registro[key]['impronta_attesa'] = digest
-            aggiornamenti.append((target.registro, registro))
-        for path, registro in aggiornamenti:
-            path.write_text(json.dumps(registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
-        print('Rinvii aggiornati; nessuna nuova misura fuzz/ASan attestata.')
+            toccati = [k for k in ('rimisurazione_dovuta', 'rimisurazione_asan_dovuta') if k in registro]
+            for key in toccati:
+                registro[key]['valida_fino_a'] = scadenza.isoformat()
+            if toccati:
+                target.registro.write_text(json.dumps(registro, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+                prorogati += len(toccati)
+        print(f'Rinvii prorogati al {scadenza.isoformat()}: {prorogati}; nessuna nuova misura fuzz/ASan attestata.')
         return 0
 
     if opzioni.bersaglio is None:

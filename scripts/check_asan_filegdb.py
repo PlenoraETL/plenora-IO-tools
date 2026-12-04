@@ -91,6 +91,7 @@ il binario strumentato viene interrogato.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -423,7 +424,7 @@ def verifica(
                 )
             else:
                 mal_dichiarato = rimisurazione_ben_dichiarata(
-                    rinvio, misura.get("impronta_perimetro"), attesa
+                    rinvio, misura.get("impronta_perimetro"), datetime.date.today()
                 )
                 if mal_dichiarato:
                     errori.extend(

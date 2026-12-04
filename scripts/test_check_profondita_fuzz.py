@@ -27,6 +27,7 @@ except ImportError:
     import gate_support
 
 import contextlib
+import datetime
 import io
 import pathlib
 import tempfile
@@ -748,13 +749,14 @@ class SondeRimisurazioneDovuta(unittest.TestCase):
     """
 
     IMPRONTA_MISURA = "a" * 64
-    IMPRONTA_ALBERO = "b" * 64
+    OGGI = datetime.date(2026, 12, 5)
+    SCADENZA = "2027-01-31"
 
     def _rinvio(self, **sovrascritture):
         voce = {
             "perche": "il perimetro e' cambiato",
             "impronta_della_misura": self.IMPRONTA_MISURA,
-            "impronta_attesa": self.IMPRONTA_ALBERO,
+            "valida_fino_a": self.SCADENZA,
             "non_promette": "nessuna profondita' e' affermata sull'albero corrente",
             "quando": "sul candidato finale",
             "comando": "scripts/fuzz-profondita.sh wkt_parse",
@@ -762,11 +764,11 @@ class SondeRimisurazioneDovuta(unittest.TestCase):
         voce.update(sovrascritture)
         return voce
 
-    def _motivi(self, voce, misura=None, albero=None):
+    def _motivi(self, voce, misura=None, oggi=None):
         return gate.rimisurazione_ben_dichiarata(
             voce,
             self.IMPRONTA_MISURA if misura is None else misura,
-            self.IMPRONTA_ALBERO if albero is None else albero,
+            self.OGGI if oggi is None else oggi,
         )
 
     def test_un_rinvio_completo_e_coerente_e_accettato(self) -> None:
@@ -792,12 +794,19 @@ class SondeRimisurazioneDovuta(unittest.TestCase):
             any("non riguarda questa misura" in m for m in motivi), motivi
         )
 
-    def test_un_rinvio_stantio_torna_rosso(self) -> None:
+    def test_un_rinvio_scaduto_torna_rosso(self) -> None:
         # E' la proprieta' che impedisce di dichiarare una volta e dimenticare:
-        # se l'albero cambia ancora, il rinvio non descrive piu' la distanza che
-        # dichiarava, e il gate lo dice invece di lasciarlo buono per sempre.
-        motivi = self._motivi(self._rinvio(), albero="d" * 64)
-        self.assertTrue(any("stantia" in m for m in motivi), motivi)
+        # passata la scadenza il gate torna rosso invece di lasciare il rinvio
+        # buono per sempre. L'ultimo giorno vale ancora.
+        motivi = self._motivi(self._rinvio(), oggi=datetime.date(2027, 2, 1))
+        self.assertTrue(any("scaduta" in m for m in motivi), motivi)
+        self.assertEqual(self._motivi(self._rinvio(), oggi=datetime.date(2027, 1, 31)), [])
+
+    def test_una_scadenza_che_non_e_una_data_e_rifiutata(self) -> None:
+        for testo in ("presto", "2027-1-31", "31/01/2027", "2027-13-01"):
+            with self.subTest(testo=testo):
+                motivi = self._motivi(self._rinvio(valida_fino_a=testo))
+                self.assertTrue(any("non e' una data" in m for m in motivi), motivi)
 
     def test_un_rinvio_che_non_e_un_oggetto_e_rifiutato(self) -> None:
         self.assertTrue(self._motivi("piu' tardi"))
@@ -822,7 +831,7 @@ class SondeQualificaDellaProfondita(unittest.TestCase):
                 motivi = gate.rimisurazione_ben_dichiarata(
                     rinvio,
                     misura.get("impronta_perimetro"),
-                    rinvio.get("impronta_attesa"),
+                    datetime.date.today(),
                 )
                 self.assertEqual(motivi, [], motivi)
 
@@ -890,7 +899,7 @@ class SondeDelRinvioSuUnRegistroCostruito(unittest.TestCase):
         registro["rimisurazione_dovuta"] = {
             "perche": "costruito da questa prova: il perimetro e' cambiato",
             "impronta_della_misura": misura["impronta_perimetro"],
-            "impronta_attesa": self.ALBERO,
+            "valida_fino_a": "2099-12-31",
             "non_promette": (
                 "Nessuna profondita' e' affermata sull'albero corrente."
             ),

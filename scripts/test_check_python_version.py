@@ -23,7 +23,7 @@ class PythonPolicy(unittest.TestCase):
                 ('.python-version', '3.14', '3.13'),
                 ('sdk/python/pyproject.toml', '>=3.14', '>=3.13'),
                 ('crates/plenora-io-py/Cargo.toml', 'abi3-py314', 'abi3-py313'),
-                ('.github/workflows/ci.yml', 'python-version-file: .python-version', 'python-version: "3.14"'),
+                ('.github/workflows/notturno.yml', 'python-version-file: .python-version', 'python-version: "3.14"'),
                 ('Dockerfile.dev', 'RUN bash /tmp/plenora-python/install-python.sh', 'RUN true'),
                 ('Dockerfile.build-linux', '/opt/plenora-python/bin:${PATH}', '${PATH}'),
             ]:
