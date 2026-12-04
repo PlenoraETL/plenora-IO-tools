@@ -75,13 +75,30 @@ function Get-File {
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][string]$OutFile
     )
+    # Tre tentativi: sui runner `windows-2022` curl.exe e' caduto piu' volte con
+    # -1073741819 (access violation) a meta' di un download da conda-forge
+    # (04/12/2026, due run su due). Un crash del client non dice nulla sul
+    # file: si riprova, e all'ultimo tentativo si passa a Invoke-WebRequest.
     $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-    if ($curl) {
-        & $curl.Source --silent --show-error --fail --location --output $OutFile $Uri
-        if ($LASTEXITCODE -ne 0) { throw "Scaricamento fallito ($Uri): curl.exe $LASTEXITCODE" }
-    }
-    else {
-        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
+    $tentativi = 3
+    for ($tentativo = 1; $tentativo -le $tentativi; $tentativo++) {
+        if ($curl -and $tentativo -lt $tentativi) {
+            & $curl.Source --silent --show-error --fail --location --output $OutFile $Uri
+            if ($LASTEXITCODE -eq 0) { return }
+            Write-Host "[$(Get-Date -Format HH:mm:ss)] curl.exe $LASTEXITCODE su $Uri (tentativo $tentativo di $tentativi), riprovo"
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds (5 * $tentativo)
+            continue
+        }
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
+            return
+        }
+        catch {
+            if ($tentativo -ge $tentativi) { throw "Scaricamento fallito ($Uri): $($_.Exception.Message)" }
+            Write-Host "[$(Get-Date -Format HH:mm:ss)] Invoke-WebRequest fallito su $Uri (tentativo $tentativo di $tentativi), riprovo"
+            Start-Sleep -Seconds (5 * $tentativo)
+        }
     }
 }
 
