@@ -164,7 +164,18 @@ fn valida_metadati_del_footer(driver: &'static str, footer: &arrow_ipc::Footer<'
 /// formato che entra da una porta meno sorvegliata e' il modo normale in cui
 /// una difesa si aggira, e qui le due porte hanno la stessa serratura.
 pub fn valida_flusso_ipc(driver: &'static str, percorso: &Path) -> Result<()> {
-    valida_flusso_ipc_prefix(driver, percorso, None)
+    valida_flusso_ipc_prefix(driver, percorso, None).map(|_| ())
+}
+
+/// Lo schema Arrow dal flatbuffer gia' verificato da [`valida_schema`]: il
+/// chiamante lo riceve dalla stessa lettura, senza riaprire footer o flusso.
+fn schema_verificato(
+    driver: &'static str,
+    schema: arrow_ipc::Schema<'_>,
+) -> Result<arrow_schema::SchemaRef> {
+    arrow_ipc::convert::try_fb_to_schema(schema)
+        .map(std::sync::Arc::new)
+        .map_err(|_| errore(driver, "schema Arrow non convertibile"))
 }
 
 /// Validate only blocks needed for a row prefix.
@@ -175,7 +186,7 @@ pub fn valida_flusso_ipc_prefix(
     driver: &'static str,
     percorso: impl Into<plenora_io_core::SourceData>,
     row_limit: Option<u64>,
-) -> Result<()> {
+) -> Result<arrow_schema::SchemaRef> {
     let mut file = percorso.into().open()?;
     let dimensione = file.seek(SeekFrom::End(0))?;
     file.seek(SeekFrom::Start(0))?;
@@ -302,10 +313,14 @@ pub fn valida_flusso_ipc_prefix(
         }
     }
 
-    if byte_schema.is_none() {
+    let Some(byte_schema) = byte_schema else {
         return Err(errore(driver, "flusso Arrow senza messaggio di schema"));
-    }
-    Ok(())
+    };
+    let schema = root_as_message(&byte_schema)
+        .map_err(|_| errore(driver, "messaggio Arrow non decodificabile"))?
+        .header_as_schema()
+        .ok_or_else(|| errore(driver, "flusso Arrow senza messaggio di schema"))?;
+    schema_verificato(driver, schema)
 }
 
 /// Verifica un file Arrow IPC: schema del footer e coerenza di ogni messaggio.
@@ -317,7 +332,7 @@ pub fn valida_flusso_ipc_prefix(
 /// Restituisce `PlenoraIoError::format` se il contenitore, il footer, lo
 /// schema o i buffer dichiarati non sono conformi; propaga gli errori di I/O.
 pub fn valida_file_ipc(driver: &'static str, percorso: &Path) -> Result<()> {
-    valida_file_ipc_prefix(driver, percorso, None)
+    valida_file_ipc_prefix(driver, percorso, None).map(|_| ())
 }
 
 /// Validate only blocks needed for a row prefix.
@@ -327,7 +342,7 @@ pub fn valida_file_ipc_prefix(
     driver: &'static str,
     percorso: impl Into<plenora_io_core::SourceData>,
     row_limit: Option<u64>,
-) -> Result<()> {
+) -> Result<arrow_schema::SchemaRef> {
     let mut file = percorso.into().open()?;
     let dimensione = file.seek(SeekFrom::End(0))?;
 
@@ -400,7 +415,7 @@ pub fn valida_file_ipc_prefix(
             rows = rows.saturating_add(count);
         }
     }
-    Ok(())
+    schema_verificato(driver, schema)
 }
 
 /// Verifica un blocco: sta nel file, e i buffer che dichiara stanno nel corpo.

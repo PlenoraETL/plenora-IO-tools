@@ -1577,6 +1577,10 @@ fn inspect_e_streaming_contano_le_aperture() {
             rows += batch.num_rows();
         }
         assert_eq!(rows, 2);
-        assert_eq!(count(), 2, "read: aperture fisiche cumulative");
+        assert_eq!(
+            count(),
+            1,
+            "read: lo stesso handle dell'apertura, nessuna riapertura"
+        );
     }
 }

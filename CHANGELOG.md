@@ -1,5 +1,17 @@
 # Changelog
 
+## 12.1.0 - non rilasciata
+
+- Arrow IPC: un solo handle del sistema operativo per apertura e lettura. La
+  prevalidazione gira una volta e consegna lo schema che ha verificato (il
+  footer o il flusso non si rileggono per lo schema); il lettore decodifica
+  gli stessi byte, e un file sostituito sul disco dopo l'apertura non entra.
+  Solo una lettura oltre il prefisso prevalidato in apertura (`inspect` con
+  `row_limit`, poi `read` piu' ampia) prevalida di nuovo la parte mai
+  verificata. Il messaggio dello schema discorde fra prevalidazione e decoder
+  e' «schema IPC discorde dalla prevalidazione» (prima «cambiato alla
+  riapertura»); classe e codice invariati.
+
 ## 12.0.0 - 2026-12-02
 
 - **Incompatibile: ordine degli errori di apertura.** I formati testuali (CSV,

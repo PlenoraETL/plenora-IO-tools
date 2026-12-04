@@ -85,7 +85,7 @@ pub enum Serializzazione {
 }
 
 impl Serializzazione {
-    fn validate(self, source: &SourceData, row_limit: Option<u64>) -> Result<()> {
+    fn validate(self, source: &SourceData, row_limit: Option<u64>) -> Result<SchemaRef> {
         match self {
             Self::File => {
                 driver_common::prevalida_arrow::valida_file_ipc_prefix("arrow", source, row_limit)
@@ -113,19 +113,45 @@ impl Serializzazione {
 }
 
 /// Sorgente aperta e prevalidata, prima di ogni ingresso nel decoder Arrow.
+///
+/// L'handle del sistema operativo e' uno, pinnato qui: ogni lettura successiva
+/// -- schema, decoder, batch -- e' un cursore sugli stessi byte, e un file
+/// sostituito sul disco dopo l'apertura non entra. La prevalidazione gira una
+/// volta, su `row_limit` righe (tutte se `None`), e restituisce lo schema che
+/// ha verificato: il driver non riapre footer o flusso per leggerlo.
 struct IpcAperto {
     source: SourceData,
     serializzazione: Serializzazione,
+    schema: SchemaRef,
+    /// Il prefisso prevalidato, in righe; `None` e' il file intero.
+    righe_prevalidate: Option<u64>,
 }
 impl IpcAperto {
     fn new(source: &SourceData, row_limit: Option<u64>) -> Result<Self> {
         let source = source.clone().pin_with(apri_file)?;
         let serializzazione = serializzazione_del_file(&source)?;
-        serializzazione.validate(&source, row_limit)?;
+        // FZ-0: la conversione del flatbuffer in schema Arrow e' infallibile
+        // nel tipo e panica sull'input non conforme; i campi sono gia'
+        // verificati, la barriera resta come difesa in profondita'.
+        let schema = plenora_io_core::driver::leggendo_arrow("arrow", || {
+            serializzazione.validate(&source, row_limit)
+        })?;
         Ok(Self {
             source,
             serializzazione,
+            schema,
+            righe_prevalidate: row_limit,
         })
+    }
+
+    /// Le righe oltre il prefisso prevalidato, se la lettura le chiede:
+    /// l'unica ripetizione, dichiarata, e solo per la parte mai verificata.
+    const fn copre(&self, row_limit: Option<u64>) -> bool {
+        match (self.righe_prevalidate, row_limit) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(prevalidate), Some(richieste)) => richieste <= prevalidate,
+        }
     }
 }
 
@@ -138,31 +164,16 @@ impl FormatDriver for IpcDriver {
 
     fn open(&self, source: Source, mut opts: ReadOptions) -> Result<Box<dyn OpenDatasetHandle>> {
         let aperto = std::cell::RefCell::new(None);
-        let path = source
+        source
             .into_data_observed(self.descriptor(), &mut opts, |path, options| {
                 *aperto.borrow_mut() = Some(IpcAperto::new(path, options.row_limit)?);
                 Ok(())
             })
             .map_err(|error| driver_common::structure::con_formato_atteso("ipc", error))?;
-        // FZ-0: schema e buffer dichiarati vengono verificati **prima** che
-        // arrow li converta. `try_new` restituisce `Result`, ma la conversione
-        // dello schema e l'affettamento del corpo sono infallibili nel tipo e
-        // panicano sull'input non conforme; la barriera `leggendo_arrow` sotto
-        // resta come difesa in profondita', non come mitigazione.
-        let IpcAperto {
-            source,
-            serializzazione,
-        } = aperto
+        let aperto = aperto
             .into_inner()
             .ok_or_else(|| err(&PublicMessage::Curated("stato IPC aperto assente")))?;
-        let schema = plenora_io_core::driver::leggendo_arrow("arrow", || match serializzazione {
-            Serializzazione::File => FileReader::try_new(source.open()?, None)
-                .map(|lettore| lettore.schema())
-                .map_err(|_| err(&PublicMessage::Curated("Arrow IPC non valido"))),
-            Serializzazione::Flusso => StreamReader::try_new(BufReader::new(source.open()?), None)
-                .map(|lettore| lettore.schema())
-                .map_err(|_| err(&PublicMessage::Curated("flusso Arrow IPC non valido"))),
-        })?;
+        let schema = aperto.schema.clone();
         // Arrow Geometry Semantics 1.0, REJ-001/002: versione, vocabolario, CRS e
         // supporto nelle loro classi e nel loro ordine, prima di ogni altra lettura.
         plenora_io_model::vocabolario::verifica_schema(schema.as_ref())?;
@@ -202,7 +213,8 @@ impl FormatDriver for IpcDriver {
             })
             .transpose()?;
         let schema = plenora_io_model::primary::emit(&schema, primary.position(&schema))?;
-        let name = path
+        let name = aperto
+            .source
             .file_stem()
             .and_then(|s| s.to_str())
             // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
@@ -210,7 +222,7 @@ impl FormatDriver for IpcDriver {
             .to_owned();
         plenora_io_core::with_read_budget(
             Box::new(IpcDataset {
-                path,
+                aperto,
                 received_schema,
                 layers: vec![LayerContract {
                     id: LayerId(0),
@@ -293,7 +305,7 @@ impl FormatDriver for IpcDriver {
 }
 
 struct IpcDataset {
-    path: SourceData,
+    aperto: IpcAperto,
     received_schema: SchemaRef,
     layers: Vec<LayerContract>,
 }
@@ -318,12 +330,17 @@ impl OpenDatasetHandle for IpcDataset {
     ) -> Result<Box<dyn LayerReader>> {
         let (indices, layer) = verified.projection();
         let projection = request.projected_fields.as_ref().map(|_| indices);
-        // La riapertura di streaming valida e decodifica lo stesso handle:
-        // il percorso puo' essere stato sostituito dopo inspect.
-        let IpcAperto {
-            source: path,
-            serializzazione,
-        } = IpcAperto::new(&self.path, request.scope.row_limit())?;
+        // Lo stesso handle dell'apertura: il decoder legge i byte gia'
+        // prevalidati. Solo una lettura oltre il prefisso prevalidato in
+        // apertura (inspect con row_limit, poi read piu' ampia) prevalida di
+        // nuovo, per la parte mai verificata.
+        let path = self.aperto.source.clone();
+        let serializzazione = self.aperto.serializzazione;
+        if !self.aperto.copre(request.scope.row_limit()) {
+            plenora_io_core::driver::leggendo_arrow("arrow", || {
+                serializzazione.validate(&path, request.scope.row_limit())
+            })?;
+        }
         let reader = plenora_io_core::driver::leggendo_arrow("arrow", move || {
             match serializzazione {
                 Serializzazione::File => FileReader::try_new(path.open()?, None)
@@ -348,10 +365,12 @@ impl OpenDatasetHandle for IpcDataset {
             LettoreIpc::File { lettore, .. } => lettore.schema(),
             LettoreIpc::Flusso { lettore, .. } => lettore.schema(),
         };
+        // Stesso handle, stessi byte: il confronto resta come invariante del
+        // decoder rispetto alla prevalidazione, non come difesa dal disco.
         plenora_io_model::vocabolario::verifica_schema(&reopened)?;
         if reopened != self.received_schema {
             return Err(PlenoraIoError::schema_redatto(&PublicMessage::Curated(
-                "schema IPC cambiato alla riapertura",
+                "schema IPC discorde dalla prevalidazione",
             )));
         }
         Ok(Box::new(IpcReader {
