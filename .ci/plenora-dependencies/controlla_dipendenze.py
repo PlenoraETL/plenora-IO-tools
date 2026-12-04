@@ -128,10 +128,18 @@ def collect(policy, roots):
                 name, ver, source = p['name'], p['version'], p.get('source', 'path')
                 versioned = '@' in label(p)
                 iface = interfaces.get(name)
+                # Fork qualificato per repo ([[forks]]), senza cambiare gli altri
+                # consumatori: per quel repo l'identita attesa e' la copia path.
+                fork = next((f for f in policy.get('forks', [])
+                             if f['repo'] == repo and f['crate'] == name), None)
+                if source == 'path' and fork:
+                    iface = dict(fork, source='path') if iface else None
                 # Un path non ha linea semver, ma non puo' sostituire di nascosto
                 # una provenienza di registro deliberata per lo stesso nome.
                 ref = references.get((name, line(ver))) if versioned else next(
                     (r for r in policy['references'] if r['crate'] == name), None)
+                if source == 'path' and fork:
+                    ref = dict(fork, source='path')
                 def add(rule, **kw):
                     findings.append(finding(repo, file, rule, p, **kw))
                 if iface and (label(p) != identita_pacchetto(name, iface['version'], iface['source']) or source != iface['source']):
@@ -181,6 +189,8 @@ def collect(policy, roots):
                         allowed = [(root / f['source'].removeprefix('path:')).resolve()
                                    for f in policy.get('forks', []) if f['repo'] == repo and f['crate'] == name]
                         wrong_path = actual_path not in allowed
+                        if not wrong_path:
+                            iface = dict(iface, source='path')
                     if (identita_pacchetto(name, requirement, source) != identita_pacchetto(name, '=' + iface['version'], iface['source']) or source != iface['source'] or wrong_path):
                         findings.append(finding(repo, file, 'manifest_interface',
                             dict(name=name, version=requirement, source=source),
