@@ -93,12 +93,23 @@ const MSG_CHUNK_OLTRE_TETTO: &str =
 /// trentadue bit li esauriscono. Non e' una regola nostra.
 const MAX_BIT_WIDTH_INDICI: u8 = 32;
 
-/// Verifica il bit width degli indici a dizionario nei soli chunk selezionati da proiezione e
-/// pruning, usando lo snapshot di metadati della lettura.
+/// Verifica, sui soli chunk selezionati da proiezione e pruning e sullo
+/// snapshot di metadati della lettura, cio' che il decoder leggera': prima gli
+/// header di pagina del chunk (FZ-0.2), poi, nei chunk a dizionario o con
+/// livelli, indici e livelli dentro le pagine (FZ-0.1), una pagina per volta e
+/// senza trattenerla.
 ///
-/// Legge una pagina per volta senza
-/// trattenerla e rifiuta larghezze oltre 32 prima del decoder degli indici.
-fn valida_bit_width_dizionario(
+/// Un chunk si percorre una volta: gli header sono letti dalla sola
+/// `pagine::valida_chunk`, e le pagine di un chunk si aprono subito dopo i
+/// suoi header. Su un file con piu' difetti esce quindi il primo in ordine di
+/// file, non prima tutti gli header e poi tutti i corpi; nessuna pagina viene
+/// decompressa prima che gli header del **suo** chunk siano passati, che e' la
+/// garanzia di FZ-0.2.
+///
+/// # Errors
+///
+/// Il primo rifiuto, con il proprio messaggio statico.
+fn prevalida_cio_che_il_decoder_leggera(
     sorgente: &Arc<ParquetInput>,
     metadati: &parquet::file::metadata::ParquetMetaData,
     maschera: &ProjectionMask,
@@ -113,7 +124,6 @@ fn valida_bit_width_dizionario(
         Some(selezionati) => selezionati,
         None => &tutti,
     };
-
     for &indice_gruppo in gruppi {
         let blocco = metadati.row_groups().get(indice_gruppo).ok_or_else(|| {
             fmt_err(&PublicMessage::Curated(
@@ -124,30 +134,42 @@ fn valida_bit_width_dizionario(
             if !maschera.leaf_included(foglia) {
                 continue;
             }
+            // Gli offset e le lunghezze sono gia' passati da
+            // `valida_metadati_thrift`: non negativi, rappresentabili e dentro
+            // il file. Qui restano da convertire, non da verificare.
+            let non_rappresentabile = || {
+                fmt_err(&PublicMessage::Curated(
+                    "chunk di colonna Parquet non rappresentabile",
+                ))
+            };
+            let primo_byte =
+                u64::try_from(inizio_del_chunk(chunk)?).map_err(|_| non_rappresentabile())?;
+            let byte_compressi =
+                u64::try_from(chunk.compressed_size()).map_err(|_| non_rappresentabile())?;
+            let non_compressi = chunk.uncompressed_size();
+            // FZ-0.2: gli header di pagina, senza decomprimere. Precede
+            // `SerializedPageReader`, che alloca quanto l'header dichiara.
+            pagine::valida_chunk(
+                sorgente,
+                primo_byte,
+                byte_compressi,
+                non_compressi,
+                tetto_pagina,
+            )?;
             let descrittore = chunk.column_descr();
             let (max_rep, max_def) = (descrittore.max_rep_level(), descrittore.max_def_level());
-            // Filtro dai metadati: si apre un chunk solo se c'e' qualcosa da
-            // guardarci dentro.
-            //
-            // Erano i soli chunk a dizionario, e con la sola domanda sul bit
-            // width degli indici era il filtro giusto. Ora ce n'e' una seconda:
-            // i livelli, che stanno in ogni data page di una colonna annidata o
-            // nullable, a dizionario o no. Un chunk piatto e obbligatorio --
-            // livelli massimi entrambi a zero -- non ha ne' indici ne' livelli,
-            // e continua a non pagare niente.
-            //
-            // Il costo cambia, e va detto: un file di sole colonne nullable
-            // senza dizionario prima non faceva aprire una pagina, ora le legge
-            // tutte. E' il prezzo della domanda, non un'inefficienza: la domanda
-            // non si puo' rispondere dai metadati, perche' il difetto sta nei
-            // byte della sezione.
+            // Filtro dai metadati: si apre una pagina solo se c'e' qualcosa da
+            // guardarci dentro. Gli indici stanno nei chunk a dizionario; i
+            // livelli in ogni data page di una colonna annidata o nullable. Un
+            // chunk piatto e obbligatorio -- livelli massimi entrambi a zero,
+            // nessun dizionario -- non ha ne' indici ne' livelli e non paga
+            // niente oltre gli header.
             let ha_livelli = max_rep > 0 || max_def > 0;
             if !chunk.encodings().any(e_a_dizionario) && !ha_livelli {
                 continue;
             }
             // Tetto prima dell'allocazione: la decompressione avviene dentro
             // `get_next_page`, quindi il rifiuto deve precedere la chiamata.
-            let non_compressi = chunk.uncompressed_size();
             if !(0..=MAX_BYTE_CHUNK_ISPEZIONATO).contains(&non_compressi) {
                 return Err(fmt_err(&PublicMessage::Curated(MSG_CHUNK_OLTRE_TETTO)));
             }
@@ -156,28 +178,6 @@ fn valida_bit_width_dizionario(
                     "numero di righe del row group Parquet negativo",
                 ))
             })?;
-            // FZ-0.2: le dimensioni di **questo** chunk si verificano qui, non
-            // solo nel passaggio d'insieme che precede la costruzione del
-            // reader. Questa funzione legge le pagine con `get_next_page`, che
-            // alloca quanto l'header dichiara: dedurre la protezione dal
-            // chiamante e' esattamente cio' che FZ-0 ha mostrato non reggere,
-            // ed e' quello che il gate anti-chiamata-nuda verifica.
-            pagine::valida_chunk(
-                sorgente,
-                u64::try_from(inizio_del_chunk(chunk)?).map_err(|_| {
-                    fmt_err(&PublicMessage::Curated(
-                        "chunk di colonna Parquet non rappresentabile",
-                    ))
-                })?,
-                u64::try_from(chunk.compressed_size()).map_err(|_| {
-                    fmt_err(&PublicMessage::Curated(
-                        "chunk di colonna Parquet non rappresentabile",
-                    ))
-                })?,
-                non_compressi,
-                tetto_pagina,
-            )?;
-
             let mut lettore_pagine = parquet::file::serialized_reader::SerializedPageReader::new(
                 Arc::clone(sorgente),
                 chunk,
@@ -196,64 +196,6 @@ fn valida_bit_width_dizionario(
     Ok(())
 }
 
-/// Verifica gli header di tutti i chunk selezionati prima del decoder e di
-/// `valida_bit_width_dizionario`, che decomprime le pagine.
-///
-/// Restituisce `DataMapping` con messaggio
-/// statico se una pagina supera il tetto o i byte non compressi dichiarati dal chunk.
-///
-/// # Errors
-///
-/// `DataMapping` con messaggio statico se una pagina dichiara piu' byte non
-/// compressi del tetto o del proprio chunk.
-fn valida_dimensioni_pagine(
-    sorgente: &Arc<ParquetInput>,
-    metadati: &parquet::file::metadata::ParquetMetaData,
-    maschera: &ProjectionMask,
-    gruppi: Option<&[usize]>,
-    tetto_pagina: u64,
-) -> Result<()> {
-    let tutti: Vec<usize> = (0..metadati.num_row_groups()).collect();
-    let gruppi = match gruppi {
-        Some(selezionati) => selezionati,
-        None => &tutti,
-    };
-    for &indice_gruppo in gruppi {
-        let blocco = metadati.row_groups().get(indice_gruppo).ok_or_else(|| {
-            fmt_err(&PublicMessage::Curated(
-                "indice di row group Parquet fuori intervallo",
-            ))
-        })?;
-        for (foglia, chunk) in blocco.columns().iter().enumerate() {
-            if !maschera.leaf_included(foglia) {
-                continue;
-            }
-            // Gli offset e le lunghezze sono gia' passati da
-            // `valida_metadati_thrift`: non negativi, rappresentabili e dentro
-            // il file. Qui restano da convertire, non da verificare.
-            let inizio = inizio_del_chunk(chunk)?;
-            let primo_byte = u64::try_from(inizio).map_err(|_| {
-                fmt_err(&PublicMessage::Curated(
-                    "chunk di colonna Parquet non rappresentabile",
-                ))
-            })?;
-            let byte_compressi = u64::try_from(chunk.compressed_size()).map_err(|_| {
-                fmt_err(&PublicMessage::Curated(
-                    "chunk di colonna Parquet non rappresentabile",
-                ))
-            })?;
-            pagine::valida_chunk(
-                sorgente,
-                primo_byte,
-                byte_compressi,
-                chunk.uncompressed_size(),
-                tetto_pagina,
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Limita ogni pagina non compressa a metà della capacità di memoria effettiva, minimo fra pipeline
 /// e pool.
 ///
@@ -261,25 +203,6 @@ fn valida_dimensioni_pagine(
 /// fisica né dipende dal limite sui byte d’ingresso.
 fn tetto_pagina(context: &plenora_io_model::budget::PipelineContext) -> u64 {
     context.effective_memory_capacity() / 2
-}
-
-/// Verifica prima le dimensioni degli header, poi livelli e indici nelle pagine, sui chunk
-/// selezionati e sullo snapshot della lettura. Propaga il primo rifiuto con messaggio statico.
-///
-/// # Errors
-///
-/// Il primo rifiuto delle due, con il proprio messaggio statico.
-fn prevalida_cio_che_il_decoder_leggera(
-    sorgente: &Arc<ParquetInput>,
-    metadati: &parquet::file::metadata::ParquetMetaData,
-    maschera: &ProjectionMask,
-    gruppi: Option<&[usize]>,
-    tetto_pagina: u64,
-) -> Result<()> {
-    // FZ-0.2
-    valida_dimensioni_pagine(sorgente, metadati, maschera, gruppi, tetto_pagina)?;
-    // FZ-0.1
-    valida_bit_width_dizionario(sorgente, metadati, maschera, gruppi, tetto_pagina)
 }
 
 /// Restituisce l’offset della pagina di dizionario, se presente, altrimenti della prima pagina
@@ -656,35 +579,36 @@ pub const MSG_FOOTER_OLTRE_IL_TETTO: &str =
     plenora_io_model::quota::Quota::MemoryBytes.rule().message;
 
 fn valida_schema_arrow_incorporato(
-    file: ParquetInput,
+    file: &ParquetInput,
     dimensione: u64,
     tetto: u64,
 ) -> Result<Arc<parquet::file::metadata::ParquetMetaData>> {
     use base64::Engine as _;
-    use parquet::file::reader::FileReader as _;
 
     const CHIAVE: &str = "ARROW:schema";
 
-    valida_lunghezza_del_footer(&file, dimensione, tetto)?;
+    valida_lunghezza_del_footer(file, dimensione, tetto)?;
     let (budget, profondita) = opzioni_del_footer(tetto);
 
-    // `SerializedFileReader` legge il footer Thrift e si ferma li': non
+    // `ParquetMetaDataReader` legge il footer Thrift e si ferma li': non
     // costruisce lo schema Arrow ne' i lettori di colonna, quindi non
     // raggiunge ne' la conversione che panica ne' `byte_range`. E' l'unico
     // ingresso nella libreria che precede la prevalidazione, perche' **e'** la
-    // lettura dei metadati da validare; sta comunque sotto la barriera.
-    let lettore = plenora_io_core::driver::leggendo_arrow("parquet", || {
+    // lettura dei metadati da validare; sta comunque sotto la barriera. Il
+    // valore e' posseduto: lo stesso footer serve poi al lettore Arrow senza
+    // una seconda decodifica e senza copia.
+    let metadati = plenora_io_core::driver::leggendo_arrow("parquet", || {
         // Statico come gli altri messaggi della prevalidazione: il testo
         // dell'errore della libreria e' derivato dal file, e `message`
         // dichiara di non contenere payload.
-        let opzioni = parquet::file::serialized_reader::ReadOptionsBuilder::new()
-            .with_footer_memory_budget(budget)
-            .with_max_schema_depth(profondita)
-            .build();
-        parquet::file::reader::SerializedFileReader::new_with_options(file, opzioni)
+        let mut opzioni = parquet::file::metadata::ParquetMetaDataOptions::new();
+        opzioni.set_footer_memory_budget(budget);
+        opzioni.set_max_schema_depth(profondita);
+        parquet::file::metadata::ParquetMetaDataReader::new()
+            .with_metadata_options(Some(opzioni))
+            .parse_and_finish(file)
             .map_err(|_| fmt_err(&PublicMessage::Curated(MSG_FOOTER_NON_VALIDO)))
     })?;
-    let metadati = lettore.metadata();
     // Anche una tabella pura deve rispettare le codifiche qualificate del fork.
     // BIT_PACKED nel footer puo' descrivere i livelli legacy, non i valori.
     #[allow(deprecated)] // BIT_PACKED e' ammesso nei livelli dei file legacy.
@@ -718,10 +642,10 @@ fn valida_schema_arrow_incorporato(
         )));
     }
 
-    valida_metadati_thrift(metadati, dimensione)?;
+    valida_metadati_thrift(&metadati, dimensione)?;
 
     let Some(chiavi) = metadati.file_metadata().key_value_metadata() else {
-        return Ok(Arc::new(metadati.clone()));
+        return Ok(Arc::new(metadati));
     };
     let mut incorporati = Vec::new();
     for voce in chiavi {
@@ -752,7 +676,7 @@ fn valida_schema_arrow_incorporato(
         .map(|voce| voce.value.as_deref())
         .collect();
     geo_concordi(&del_footer, &incorporati)?;
-    Ok(Arc::new(metadati.clone()))
+    Ok(Arc::new(metadati))
 }
 
 /// Confronta byte per byte il geo del footer e quello dello schema incorporato, incluse chiavi

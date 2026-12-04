@@ -11,7 +11,7 @@ pub struct ParquetAperto {
 }
 impl ParquetAperto {
     pub(super) fn new(sorgente: ParquetInput, tetto: u64) -> Result<Self> {
-        let footer = valida_schema_arrow_incorporato(sorgente.clone(), sorgente.length(), tetto)?;
+        let footer = valida_schema_arrow_incorporato(&sorgente, sorgente.length(), tetto)?;
         let metadata = plenora_io_core::driver::leggendo_arrow("parquet", || {
             ArrowReaderMetadata::try_new(footer, opzioni_arrow_del_footer(tetto))
                 .map_err(|_| fmt_err(&PublicMessage::Curated("Parquet non valido")))

@@ -11,6 +11,13 @@
   verificata. Il messaggio dello schema discorde fra prevalidazione e decoder
   e' «schema IPC discorde dalla prevalidazione» (prima «cambiato alla
   riapertura»); classe e codice invariati.
+- GeoParquet: il footer si decodifica una volta in un valore posseduto
+  (`ParquetMetaDataReader` con tetto di memoria e profondita' dello schema),
+  senza la copia profonda dei metadati; la prevalidazione delle pagine
+  percorre ogni chunk una volta (header, poi indici e livelli dove servono)
+  invece di due passate. Su un file con piu' difetti esce il primo in ordine
+  di file; nessuna pagina si decomprime prima che gli header del suo chunk
+  siano passati. Messaggi, classi e codici invariati.
 
 ## 12.0.0 - 2026-12-02
 
