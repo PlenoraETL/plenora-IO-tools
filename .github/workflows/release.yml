@@ -22,6 +22,7 @@ jobs:
       id: tag
       env:
         RELEASE_TAG: ${{ github.ref_name }}
+        PROVA_A_SECCO: ${{ github.event_name == 'workflow_dispatch' }}
       run: python scripts/verifica_tag.py
   ci:
     needs: identita
@@ -60,12 +61,20 @@ jobs:
         pattern: wheel-abi3-*
         path: deliverable
         merge-multiple: true
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: github.event_name == 'workflow_dispatch'
+      with:
+        name: prova-a-secco-${{ needs.identita.outputs.versione }}
+        path: deliverable/
+        if-no-files-found: error
+        retention-days: 30
     - name: Pubblica gli artefatti di questo run
+      if: github.event_name == 'push'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
-        RELEASE_TAG: ${{ github.ref_name }}
+        RELEASE_TAG: v${{ needs.identita.outputs.versione }}
       run: |
         set -euo pipefail
         shopt -s nullglob
@@ -152,6 +161,7 @@ jobs:
         python -c "import plenora_io._native, plenora_io; assert plenora_io.__file__.find('site-packages') >= 0, plenora_io.__file__"
         python -m unittest discover -s . -p "test_*.py"
 'on':
+  workflow_dispatch: {}
   push:
     tags:
     - v*

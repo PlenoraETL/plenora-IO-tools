@@ -123,3 +123,12 @@ Ogni proprieta aggiuntiva deve avere la riga che fa rosso descritta in
 ENGINEERING, oppure appartenere alle classi escluse. I registri dei test e i
 runner del checkpoint S9 sono ritirati. I rinvii ambientali sono espliciti e
 non valgono come prove verdi al tag; la decisione di rilascio resta del titolare.
+
+## Prova a secco del rilascio
+
+`Rilascio dal tag` parte anche a mano (`workflow_dispatch`, dal ramo scelto):
+stessi job di identita', CI, controlli e costruzione, con la versione del
+workspace al posto del tag. Sul dispatch non si attesta e non si pubblica:
+gli asset composti restano nell'artefatto `prova-a-secco-<versione>` del run.
+E' il modo di provare il percorso di rilascio prima di spingere il tag; un
+rosso qui e' un difetto del processo trovato senza bruciare un tag.
