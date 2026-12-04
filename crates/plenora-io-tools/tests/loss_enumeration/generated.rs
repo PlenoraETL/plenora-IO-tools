@@ -989,14 +989,19 @@ fn generated_product_requires_operational_evidence() {
             )
         })
         .map(|r| {
+            // La causa viaggia con la cella: `reason` quando la cella non si e'
+            // potuta misurare, `failures` (osservato contro dichiarato) quando la
+            // misura non torna. Un rosso intermittente deve dire perche'.
             format!(
-                "{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}",
                 r["driver"],
                 r["direction"],
                 r["element"],
                 r["status"],
                 // Motivo fallback: Serializzazione o diagnostica non disponibile: rappresenta esplicitamente l assenza.
-                r.get("reason").unwrap_or(&Value::Null)
+                r.get("reason").unwrap_or(&Value::Null),
+                // Motivo fallback: Nessuna discrepanza registrata per la cella: la misura torna o non si e' fatta.
+                r.get("failures").unwrap_or(&Value::Null)
             )
         })
         .collect::<Vec<_>>();
