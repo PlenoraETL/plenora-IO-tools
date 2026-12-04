@@ -418,6 +418,7 @@ jobs:
         bersaglio: [wkt_parse, geojson_reader, shp_reader, filegdb_reader]
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-07-21
+      FUZZ_PROFONDITA_OUT: target/fuzz-profondita
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -425,7 +426,9 @@ jobs:
     - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
       with:
         toolchain: nightly-2026-07-21
-        components: llvm-tools
+        components: llvm-tools-preview
+        # La build strumentata di cargo-fuzz sceglie i propri flag: niente -D warnings ereditato.
+        rustflags: ''
         cache: false
     - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4
       with:
@@ -448,7 +451,9 @@ jobs:
       if: always()
       with:
         name: profondita-${{ matrix.bersaglio }}-${{ github.run_id }}
-        path: assurance/profondita-fuzz-*.json
+        path: |
+          assurance/profondita-fuzz-*.json
+          target/fuzz-profondita/
 'on':
   schedule:
   - cron: 17 5 * * 1
