@@ -46,8 +46,8 @@ geo-types = "=0.7.20"
 # geo-types attiverebbe serde e risolverebbe vecchi rstar/heapless nel lock.
 geojson = { version = "=1.0.0", default-features = false }
 csv = "=1.4.0"
-wkt = "=0.14.0"
-rusqlite = { version = "=0.41.1", features = ["bundled"] }
+wkt = "0.14.0"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
 # I tre fork governati (`shapefile`, `dxf`, `gdal`) sono dipendenze **dirette**
 # per percorso, con un nome di pacchetto proprio, e non piu' `[patch.crates-io]`.
 #
@@ -68,13 +68,13 @@ rusqlite = { version = "=0.41.1", features = ["bundled"] }
 # sezione `[patch]` ricompaia. Provenienza e delta: i registri
 # `assurance/registries/vendor-*-fork.json`.
 shapefile = { package = "plenora-fork-shapefile", version = "=0.9.0", path = "vendor/shapefile", features = ["geo-types"] }
-kml = { version = "=0.14.0", default-features = false, features = ["geo-types"] }
-quick-xml = { version = "=0.42.0", features = ["encoding"] }
+kml = { version = "0.14.0", default-features = false, features = ["geo-types"] }
+quick-xml = { version = "0.42.0", features = ["encoding"] }
 # RUSTSEC-2026-0436: parser CFB con limiti e controlli prima degli accessi.
 calamine = "=0.39.0"
-rust_xlsxwriter = "=0.100.0"
+rust_xlsxwriter = "0.100.0"
 # Pin alla 9.0.5, mantenendo solo deflate; supera i difetti della serie 8.x.
-zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 dxf = { package = "plenora-fork-dxf", version = "=0.6.1", path = "vendor/dxf" }
 gdal = { package = "plenora-fork-gdal", version = "=0.19.0", path = "vendor/gdal" }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -84,8 +84,8 @@ serde_json = "=1.0.154"
 # si risolvono **solo** da un registro in memoria costruito sugli schemi
 # fissati in `assurance/schemi/`. Uno schema che si scarica quando serve
 # non e' fissato: e' sperato.
-jsonschema = { version = "=0.56.0", default-features = false }
-base64 = "=0.23.1"
+jsonschema = { version = "0.56.0", default-features = false }
+base64 = "0.23.1"
 tempfile = "=3.27.0"
 # L'unico modo di collegare Ctrl+C al `CancellationToken` senza `unsafe` nel
 # nostro codice. `[workspace.lints.rust]` qui sotto mette `unsafe_code =
@@ -105,10 +105,10 @@ tempfile = "=3.27.0"
 # thread dedicato, che poi chiama la nostra chiusura. E' cio' che rende lecito
 # prendere un lock nel gestore, dove un handler vero ammetterebbe solo funzioni
 # async-signal-safe.
-ctrlc = "=3.5.2"
-libc = "=0.2.189"
-rustix = { version = "=1.1.6", features = ["fs"] }
-atomicwrites = "=0.4.4"
+ctrlc = "3.5.2"
+libc = "0.2.189"
+rustix = { version = "1.1.6", features = ["fs"] }
+atomicwrites = "0.4.4"
 # L'identita' nuova di ogni risultato runtime (`plenora.message.id`, UUID v4
 # canonico, RUNTIME-BINDING-1.0 §3). E' gia' nel grafo del prodotto con la
 # feature `v4` -- la porta il fork di `dxf` --, quindi entra come dipendenza
