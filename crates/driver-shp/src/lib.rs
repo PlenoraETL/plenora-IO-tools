@@ -2227,14 +2227,14 @@ fn valida_intestazione_aperta(
 
     valida_fine_del_dbf(&mut file, intestazione, utile, record)?;
 
-    let physical_limit = if row_limit.is_some()
-        || campi.iter().any(|campo| matches!(campo.tipo, b'D' | b'T'))
-    {
-        let count = valida_i_valori_temporali(&mut file, intestazione, record, &campi, row_limit)?;
-        row_limit.map(|_| count)
-    } else {
-        None
-    };
+    // I valori dei campi data e data-e-ora si verificano dove il record si
+    // legge (`DbfExactIntegerRows::next_physical`), in inferenza e in lettura:
+    // qui resta solo, con un limite di righe, il conteggio dei record fisici
+    // che contengono le prime `row_limit` righe vive, letto un marcatore per
+    // record.
+    let physical_limit = row_limit
+        .map(|limite| conta_record_fisici(&mut file, intestazione, record, limite))
+        .transpose()?;
     Ok((grezzi, utile, physical_limit))
 }
 
@@ -2295,9 +2295,7 @@ fn valida_fine_del_dbf(
 }
 
 struct CampoDaValidare {
-    tipo: u8,
     lunghezza: usize,
-    scostamento: usize,
 }
 
 fn leggi_campi_da_validare(
@@ -2309,7 +2307,6 @@ fn leggi_campi_da_validare(
         .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
 
     let mut campi = Vec::with_capacity(quanti);
-    let mut scostamento = DBF_DELETION_FLAG_SIZE;
     for _ in 0..quanti {
         let mut grezzo = [0_u8; DBF_FIELD_DESCRIPTOR_SIZE];
         file.read_exact(&mut grezzo)
@@ -2324,22 +2321,19 @@ fn leggi_campi_da_validare(
                 )));
             }
         }
-        campi.push(CampoDaValidare {
-            tipo,
-            lunghezza,
-            scostamento,
-        });
-        scostamento += lunghezza;
+        campi.push(CampoDaValidare { lunghezza });
     }
     Ok((campi, descrittori))
 }
 
-fn valida_i_valori_temporali(
+/// Quanti record fisici (vivi e cancellati) contengono le prime `limite`
+/// righe vive: e' il prefisso che la struttura `.shp` deve coprire quando la
+/// lettura e' limitata. Si legge un byte per record, il marcatore.
+fn conta_record_fisici(
     file: &mut FileAperto,
     intestazione: &[u8; DBF_HEADER_SIZE],
     lunghezza_record: usize,
-    campi: &[CampoDaValidare],
-    row_limit: Option<u64>,
+    limite: u64,
 ) -> Result<u64> {
     let primo = u64::from(u16::from_le_bytes([intestazione[8], intestazione[9]]));
     let quanti = u32::from_le_bytes([
@@ -2351,43 +2345,29 @@ fn valida_i_valori_temporali(
     if lunghezza_record == 0 {
         return Ok(0);
     }
-    file.seek(SeekFrom::Start(primo))
-        .map_err(|_| err(&PublicMessage::Curated("header DBF incompleto")))?;
-
-    let mut lettore = BufReader::new(file);
-    let mut record = vec![0_u8; lunghezza_record];
-    let mut active = 0_u64;
+    let passo = driver_common::saturating_u64(lunghezza_record);
+    let mut marcatore = [0_u8; 1];
+    let mut vive = 0_u64;
     let mut count = 0_u64;
-    for _ in 0..quanti {
-        if row_limit.is_some_and(|n| active >= n) {
+    for indice in 0..u64::from(quanti) {
+        if vive >= limite {
             break;
         }
-        if lettore.read_exact(&mut record).is_err() {
+        let posizione = primo
+            .checked_add(indice.saturating_mul(passo))
+            .ok_or_else(|| {
+                err(&PublicMessage::Curated(
+                    "dimensione dichiarata del DBF fuori intervallo",
+                ))
+            })?;
+        if file.seek(SeekFrom::Start(posizione)).is_err()
+            || file.read_exact(&mut marcatore).is_err()
+        {
             return Ok(count);
         }
         count += 1;
-        if record[0] != b'*' {
-            active += 1;
-        }
-
-        for temporale in campi
-            .iter()
-            .filter(|campo| matches!(campo.tipo, b'D' | b'T'))
-        {
-            let ultimo = temporale.scostamento + temporale.lunghezza;
-            let Some(byte) = record.get(temporale.scostamento..ultimo) else {
-                continue;
-            };
-            if temporale.tipo == b'D' && data_non_interpretabile(byte) {
-                return Err(err(&PublicMessage::Curated(
-                    "campo data DBF che il lettore non puo' interpretare",
-                )));
-            }
-            if temporale.tipo == b'T' && data_e_ora_non_convertibili(byte) {
-                return Err(err(&PublicMessage::Curated(
-                    "campo data-e-ora DBF fuori dall'intervallo convertibile",
-                )));
-            }
+        if marcatore[0] != b'*' {
+            vive += 1;
         }
     }
     Ok(count)
@@ -2449,6 +2429,36 @@ fn read_dbf_layout_aperto(
     ))
 }
 
+/// I campi data (`D`) e data-e-ora (`T`) di un record, sui byte grezzi, prima
+/// che `dbase` li affetti: un valore che il decoder non sa interpretare e' un
+/// rifiuto tipizzato, non un panico. Vale anche per i record cancellati, che
+/// portano gli stessi byte.
+fn valida_i_campi_temporali_del_record(record: &[u8], campi: &[DbfFieldLayout]) -> Result<()> {
+    for campo in campi
+        .iter()
+        .filter(|campo| matches!(campo.field_type, b'D' | b'T'))
+    {
+        let Some(byte) = campo
+            .offset
+            .checked_add(campo.width)
+            .and_then(|fine| record.get(campo.offset..fine))
+        else {
+            continue;
+        };
+        if campo.field_type == b'D' && data_non_interpretabile(byte) {
+            return Err(err(&PublicMessage::Curated(
+                "campo data DBF che il lettore non puo' interpretare",
+            )));
+        }
+        if campo.field_type == b'T' && data_e_ora_non_convertibili(byte) {
+            return Err(err(&PublicMessage::Curated(
+                "campo data-e-ora DBF fuori dall'intervallo convertibile",
+            )));
+        }
+    }
+    Ok(())
+}
+
 struct DbfExactIntegerRows {
     reader: BufReader<FileAperto>,
     layout: DbfLayout,
@@ -2496,6 +2506,7 @@ impl DbfExactIntegerRows {
             .read_exact(&mut self.buffer)
             .map_err(|_| err(&PublicMessage::Curated("record DBF incompleto")))?;
         self.records_read += 1;
+        valida_i_campi_temporali_del_record(&self.buffer, &self.layout.fields)?;
         match self.buffer[0] {
             DBF_RECORD_CANCELLATO => return Ok(Some(DbfPhysicalRow::Deleted)),
             b' ' => {}

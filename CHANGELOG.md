@@ -25,6 +25,11 @@
   in apertura per layer invece che a ogni lettore. Un catalogo accessorio non
   leggibile rifiuta il layer in apertura (prima falliva la lettura). Il divieto
   dei companion WAL/SHM/journal resta verificato anche alla lettura.
+- Shapefile: i campi data e data-e-ora del DBF si verificano nella passata che
+  legge i record (inferenza e lettura), non in una passata propria in
+  apertura; con un limite di righe l'apertura conta i record fisici del
+  prefisso leggendo un byte per record. Stessi messaggi, stessa classe; su un
+  file con piu' difetti puo' cambiare quale esce per primo (ordine di file).
 
 ## 12.0.0 - 2026-12-02
 
