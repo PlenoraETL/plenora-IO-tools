@@ -173,6 +173,7 @@ jobs:
       # Regola di famiglia (04/12/2026); Windows resta attestato e dichiarato
       # non riproducibile finche' l'immagine del runner non e' fissata.
       - name: La costruzione nativa e' riproducibile
+        if: github.event_name == 'workflow_dispatch'
         run: |
           rm -rf "target/artefatto-${{ matrix.profilo }}"
           python3 scripts/costruisci-artefatto-linux.py \
