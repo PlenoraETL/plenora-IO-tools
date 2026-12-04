@@ -56,33 +56,33 @@
       "id": "driver.schema",
       "segmenti": [
         "driver_shp",
-        "infer_shp_schema"
+        "infer_schema_aperto"
       ],
-      "perche": "lo schema si inferisce dal file: e' il punto in cui header e tabella smettono di essere byte e diventano colonne."
+      "perche": "lo schema si inferisce dal file: e' il punto in cui header e tabella smettono di essere byte e diventano colonne. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     },
     {
       "id": "driver.geometria-inferita",
       "segmenti": [
         "driver_shp",
-        "infer_geometry_info"
+        "infer_geometria_aperta"
       ],
-      "perche": "il tipo geometrico viene dall'header, e qui passa anche il confronto anticipato dei conteggi."
+      "perche": "il tipo geometrico viene dall'header, e qui passa anche il confronto anticipato dei conteggi. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     },
     {
       "id": "driver.dbf-layout",
       "segmenti": [
         "driver_shp",
-        "read_dbf_layout"
+        "read_dbf_layout_aperto"
       ],
-      "perche": "il layout della tabella e' cio' che il driver usa per mappare i campi; leggerlo e' il primo atto sul `.dbf`."
+      "perche": "il layout della tabella e' cio' che il driver usa per mappare i campi; leggerlo e' il primo atto sul `.dbf`. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     },
     {
       "id": "driver.crs",
       "segmenti": [
         "driver_shp",
-        "resolve_crs"
+        "risolvi_crs"
       ],
-      "perche": "il `.prj` e' un fratello come gli altri, e la sua assenza e' un percorso quanto la sua presenza."
+      "perche": "il `.prj` e' un fratello come gli altri, e la sua assenza e' un percorso quanto la sua presenza. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     },
     {
       "id": "dbf.intestazione",
@@ -171,21 +171,20 @@
     {
       "id": "shx.indice",
       "segmenti": [
-        "shapefile",
-        "reader",
-        "read_index_file"
+        "driver_shp",
+        "aperto",
+        "Sorgenti",
+        "apri"
       ],
-      "perche": "il `.shx` viene letto davvero. Senza, la parte del bundle che lo porta sarebbe scritta e mai usata."
+      "perche": "il `.shx` viene aperto e la sua intestazione letta dal driver stesso (12.1.0: una apertura per sorgente), non piu' dal lettore `shapefile`. Senza, la parte del bundle che lo porta sarebbe scritta e mai usata."
     },
     {
       "id": "shp.conteggio-delle-forme",
       "segmenti": [
-        "shapefile",
-        "reader",
-        "ShapeReader",
-        "shape_count"
+        "driver_shp",
+        "valida_struttura_aperta"
       ],
-      "perche": "Il conteggio fornito dall'indice viene ancora consultato nell'inferenza. Il rifiuto dei conteggi incoerenti avviene gia' nella prevalidazione della catena SHP."
+      "perche": "il numero delle forme non e' piu' chiesto all'indice tramite `shape_count`: lo stabilisce la passata strutturale sui record fisici dello .shp, che lo confronta con il DBF e con lo .shx (12.1.0). `conta_record_fisici` conta i soli record DBF entro un limite di righe e il replay senza limite non lo attraversa."
     },
     {
       "id": "drenaggio.batch",
@@ -209,9 +208,9 @@
       "id": "prevalidazione.struttura",
       "segmenti": [
         "driver_shp",
-        "valida_struttura_shp"
+        "valida_struttura_aperta"
       ],
-      "perche": "la verifica strutturale di `.shp` e `.shx`. Non basta che esista: se i semi non la attraversassero, il target misurerebbe il reader senza la difesa che gli sta davanti."
+      "perche": "la verifica strutturale di `.shp` e `.shx`. Non basta che esista: se i semi non la attraversassero, il target misurerebbe il reader senza la difesa che gli sta davanti. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     },
     {
       "id": "prevalidazione.contenuto-del-record",
@@ -225,17 +224,17 @@
       "id": "prevalidazione.indice",
       "segmenti": [
         "driver_shp",
-        "valida_indice_shx"
+        "valida_record_indicizzato"
       ],
-      "perche": "l'indice viene riletto da noi prima che `shapefile` lo usi per cercare: e' il percorso che il seme senza `.shx` non esercita."
+      "perche": "ogni voce dell'indice viene riletta e confrontata col record prima che il lettore la usi per cercare: e' il percorso che il seme senza `.shx` non esercita."
     },
     {
       "id": "prevalidazione.dbf",
       "segmenti": [
         "driver_shp",
-        "valida_intestazione_dbf"
+        "valida_intestazione_aperta"
       ],
-      "perche": "l'intestazione, i descrittori e -- quando ci sono campi temporali -- i valori del `.dbf`."
+      "perche": "l'intestazione, i descrittori e -- quando ci sono campi temporali -- i valori del `.dbf`. Funzione rinominata nel lotto 12.1.0 (una apertura per driver)."
     }
   ],
   "righe": [
@@ -302,13 +301,13 @@
     {
       "id": "rifiuto.indice-dentro-un-record",
       "file": "crates/driver-shp/src/lib.rs",
-      "ancora": "\"lunghezza del record diversa da quella dichiarata nell'indice\",",
+      "ancora": "\"lunghezza del record diversa da quella dichiarata nell'indice\", // profondita: indice dentro un record",
       "perche": "uno scostamento che sta dentro il file puo' cadere in mezzo a un record, dove otto byte qualunque diventano una testa. E' il ramo che la sola catena sequenziale non vede."
     },
     {
       "id": "rifiuto.data-non-interpretabile",
       "file": "crates/driver-shp/src/lib.rs",
-      "ancora": "if temporale.tipo == b'D' && data_non_interpretabile(byte) {",
+      "ancora": "if campo.field_type == b'D' && data_non_interpretabile(byte) {",
       "perche": "il valore di un campo `D` viene affettato per indice di byte, senza guardare lunghezza ne' confini di carattere."
     },
     {

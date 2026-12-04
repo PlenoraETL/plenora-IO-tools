@@ -2002,7 +2002,7 @@ fn valida_record_indicizzato(
     let parole = i64::from(i32::from_be_bytes([testa[4], testa[5], testa[6], testa[7]]));
     if parole != parole_dichiarate {
         return Err(err(&PublicMessage::Curated(
-            "lunghezza del record diversa da quella dichiarata nell'indice",
+            "lunghezza del record diversa da quella dichiarata nell'indice", // profondita: indice dentro un record
         )));
     }
 
@@ -2120,8 +2120,8 @@ fn valida_struttura_aperta(
     let dichiarati = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     if row_limit.is_none_or(|n| u64::from(count) < n) && count != dichiarati {
         return Err(err(&PublicMessage::Curated(
-            "numero di geometrie diverso dal numero di record DBF",
-        ))); // profondita: conteggi strutturali
+            "numero di geometrie diverso dal numero di record DBF", // profondita: conteggi strutturali
+        )));
     }
     if let Some((_, quanti)) = indice {
         if row_limit.is_none_or(|n| u64::from(count) < n) && i64::from(count) != quanti {
