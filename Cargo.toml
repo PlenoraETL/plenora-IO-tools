@@ -71,10 +71,10 @@ shapefile = { package = "plenora-fork-shapefile", version = "=0.9.0", path = "ve
 kml = { version = "=0.14.0", default-features = false, features = ["geo-types"] }
 quick-xml = { version = "=0.42.0", features = ["encoding"] }
 # RUSTSEC-2026-0436: parser CFB con limiti e controlli prima degli accessi.
-calamine = "=0.38.0"
+calamine = "=0.39.0"
 rust_xlsxwriter = "=0.100.0"
 # Pin alla 9.0.5, mantenendo solo deflate; supera i difetti della serie 8.x.
-zip = { version = "=9.0.5", default-features = false, features = ["deflate"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 dxf = { package = "plenora-fork-dxf", version = "=0.6.1", path = "vendor/dxf" }
 gdal = { package = "plenora-fork-gdal", version = "=0.19.0", path = "vendor/gdal" }
 serde = { version = "=1.0.229", features = ["derive"] }

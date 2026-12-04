@@ -363,7 +363,12 @@ fn zip64_con_dimensioni_dichiarate(voci: [(u64, u64); 2]) -> Vec<u8> {
 
 /// Un caso della tabella di overflow: il nome, le due voci dell'archivio
 /// come `(compressa, decompressa)`, e il messaggio che deve arrivare.
-type CasoDiOverflow = (&'static str, [(u64, u64); 2], &'static str);
+type CasoDiOverflow = (
+    &'static str,
+    [(u64, u64); 2],
+    plenora_io_model::ErrorCategory,
+    &'static str,
+);
 
 /// I due `checked_add` di `validate_archive_ratio` sono raggiungibili, **uno
 /// per volta**, e la somma delle dimensioni dichiarate fallisce chiusa.
@@ -408,34 +413,45 @@ fn n1_le_dimensioni_dichiarate_in_zip64_non_sommano_in_silenzio() {
         );
 
     // Un accumulatore per volta: `(compressa, decompressa)` per ciascuna
-    // delle due voci, e il messaggio che deve arrivare.
+    // delle due voci, e l'esito che deve arrivare. Dalla 9.9 il crate `zip`
+    // rifiuta da se' una voce la cui dimensione **compressa** dichiarata
+    // supera l'archivio, prima che la somma arrivi al nostro accumulatore:
+    // quel caso e' un formato non valido (la voce non puo' esistere), e lo
+    // dice la classe. La dimensione **decompressa** non e' vincolata dal
+    // file: la somma trabocca da noi, ed e' un limite.
     let casi: [CasoDiOverflow; 2] = [
-        ("compressi", [(u64::MAX, 2), (1, 3)], "decompression_ratio"),
+        (
+            "compressi",
+            [(u64::MAX, 2), (1, 3)],
+            plenora_io_model::ErrorCategory::DataMapping,
+            "voce XLSX non valida",
+        ),
         (
             "decompressi",
             [(2, u64::MAX), (3, 1)],
+            plenora_io_model::ErrorCategory::ResourceLimit,
             "decompression_ratio",
         ),
     ];
 
-    for (nome, voci, atteso) in casi {
+    for (nome, voci, categoria, atteso) in casi {
         let percorso = dir.path().join(format!("{nome}.xlsx"));
         std::fs::write(&percorso, zip64_con_dimensioni_dichiarate(voci)).unwrap();
         let Err(errore) = validate_archive_ratio(&(&percorso).into(), opzioni.budget()) else {
             panic!(
-                    "Â«{nome}Â»: la somma di u64::MAX e 1 deve traboccare; se passa, il crate                      `zip` sta normalizzando le dimensioni dichiarate e il ramo va                      riclassificato"
-                );
+                "\u{ab}{nome}\u{bb}: la somma di u64::MAX e 1 deve traboccare o la voce essere rifiutata; se passa, il crate `zip` sta normalizzando le dimensioni"
+            );
         };
         assert_eq!(
-            errore.category,
-            plenora_io_model::ErrorCategory::ResourceLimit,
-            "Â«{nome}Â»: un overflow di conteggio e' un limite, non un formato non valido"
+            errore.category, categoria,
+            "\u{ab}{nome}\u{bb}: classe inattesa, messaggio \u{ab}{}\u{bb}",
+            errore.message
         );
         assert!(
-                errore.message.contains(atteso),
-                "Â«{nome}Â»: atteso Â«{atteso}Â», arrivato Â«{}Â». Un messaggio generico non                  distinguerebbe i due accumulatori, ed e' il difetto che questo caso esiste                  per escludere",
-                errore.message
-            );
+            errore.message.contains(atteso),
+            "\u{ab}{nome}\u{bb}: atteso \u{ab}{atteso}\u{bb}, arrivato \u{ab}{}\u{bb}",
+            errore.message
+        );
     }
 }
 

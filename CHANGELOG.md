@@ -33,6 +33,13 @@
 - XLSX: con un limite di righe, il prefisso della cartella si scrive
   dall'archivio ZIP gia' analizzato in apertura, senza rileggere la directory
   centrale. Nessun cambiamento osservabile.
+- Dipendenze: `calamine` 0.39.0 (RUSTSEC-2026-0628: i parser `.xls`, `.xlsb` e
+  `.ods`, che IO non usa; letto solo `.xlsx`) e `zip` 9.9.0, con la politica
+  comune della famiglia aggiornata dallo strumento di allineamento. Dalla 9.9
+  `zip` rifiuta da se' una voce la cui dimensione compressa dichiarata supera
+  l'archivio: quel caso esce come «voce XLSX non valida» (formato) prima del
+  nostro limite sulla somma, che resta per le dimensioni decompresse
+  (`decompression_ratio`).
 
 ## 12.0.0 - 2026-12-02
 
