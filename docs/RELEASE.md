@@ -44,9 +44,9 @@ corretto e il tag scelto dal titolare: una corsa verde di un altro commit non
 sostituisce la CI richiesta. Una release già esistente fa fallire la creazione:
 non viene sovrascritta implicitamente.
 
-I rinvii di profondità fuzz e confine ASan, con ragioni e impronte, restano
+I rinvii di profondità fuzz e confine ASan, con ragioni e scadenze, restano
 documenti nei registri `assurance/registries/profondita-fuzz-*.json`; le campagne già
-eseguite restano in `assurance/evidence/` e `assurance/campagne-copertura.json`.
+eseguite restano in `assurance/evidence/`.
 Non sono un'autorizzazione né un obbligo di rimisura sul tag. `prove-release.json`
 resta la policy dei semi e del corpus consumata dal replay settimanale.
 Il checkpoint manuale S9 e ritirato; il comando locale e `python scripts/qualifica.py --solo-verifica`.

@@ -364,36 +364,27 @@ class SondeMatrice(unittest.TestCase):
         )
 
 
-    def test_lo_stato_non_precede_più_la_macchina_di_qualifica(self) -> None:
-        """Un registro storico non deve descrivere come futura una prova già eseguita.
-
-        Costruttori, verificatori e gate sono diventati verdi senza che la
-        testata della matrice e il paragrafo Windows venissero aggiornati. È il
-        verso pessimista dello stale state: non autorizza troppo, ma rende il
-        registro inaffidabile e nasconde il blocco vero, che è la qualifica
-        finale sullo SHA congelato."""
-        testata = " ".join(
-            str(self.matrice[campo])
-            for campo in ("stato", "descrizione", "non_significa")
-        ).lower()
-        for frase_stantia in (
-            "nessun artefatto prodotto",
-            "gate che li verifica non esiste",
-            "nessuno smoke e' stato eseguito",
-        ):
-            self.assertNotIn(frase_stantia, testata)
-        self.assertIn(
-            self.matrice["stato_della_costruzione"]["ultima_corsa_verde"], testata
-        )
-        self.assertIn("qualifica", testata)
-
+    def test_la_matrice_non_porta_cronaca(self) -> None:
+        """Il registro e' un contratto, non un diario (regola di famiglia del
+        05/12/2026): stato delle corse, ultima corsa verde, ordine di lavoro e
+        note di stato dei verificatori vivono nei referti delle corse. Un
+        diario dentro il contratto invecchia per primo e rende inaffidabile
+        anche la parte che non invecchia."""
+        for campo in ("stato", "non_significa", "stato_della_costruzione", "ordine_di_lavoro"):
+            self.assertNotIn(campo, self.matrice)
+        self.assertNotRegex(self.matrice["descrizione"], r"\b[0-9a-f]{7,40}\b")
+        for piattaforma in self.matrice["piattaforme"]:
+            self.assertNotIn("stato", piattaforma)
+        for verificatore in self.matrice["verificatori_nativi"].values():
+            if isinstance(verificatore, dict):
+                self.assertNotIn("stato", verificatore)
+                self.assertNotIn("che_cosa_ha_trovato_la_prima_corsa", verificatore)
         windows = next(
             origine
             for origine in self.matrice["contratto_gdal"]["origini"]
             if origine["piattaforma"] == "windows-x86_64"
         )
         self.assertIn("verificat", windows["stato"])
-        self.assertNotIn("mai materializzato", windows["stato"])
 
     def test_la_firma_non_pretende_piu_developer_id(self) -> None:
         """Developer ID, notarizzazione e stapling sono usciti con macOS.

@@ -1,8 +1,6 @@
 {
   "schema_version": 1,
-  "stato": "macchina di qualifica eseguita in canale prova; qualifica finale assente",
-  "descrizione": "La matrice di distribuzione e il contratto del runtime GDAL. I costruttori nativi, i verificatori e il gate sono stati eseguiti sui quattro artefatti del perimetro; l'ultima distribuzione verde e' `d9bc47d`.",
-  "non_significa": "la corsa verde era in canale prova, con `non_release: true`, e non e' sullo SHA corrente. Dimostra la macchina di qualifica, non qualifica una candidate 2.0.0.",
+  "descrizione": "La matrice di distribuzione e il contratto del runtime GDAL: piattaforme, profili, nomi degli archivi, layout installato, che cosa il gate rifiuta. E' un contratto, non un diario: lo stato delle corse sta nei referti delle corse (regola di famiglia del 05/12/2026).",
   "versione_del_prodotto": {
     "sorgente": "Cargo.toml del workspace",
     "nota": "la versione non e' ricopiata qui: due copie divergono. Il costruttore la legge da Cargo.toml e la scrive nel manifesto dell'artefatto."
@@ -26,7 +24,6 @@
       ],
       "perche_non_si_deduce": "l'immagine di sviluppo e' Debian 12 (glibc 2.36), e dedurre da li' la soglia darebbe 2.36 -- cioe' escluderebbe Ubuntu 22.04 per un accidente dell'ambiente di lavoro, non per una proprieta' del prodotto. Il limite che la CI misura su 22.04 riguarda la **GDAL di sistema**, e il profilo distribuito porta la propria. Se la chiusura del lock pretendera' davvero una glibc successiva, a dimostrarlo sara' il controllo dei simboli, non un'immagine.",
       "estensione_archivio": "tar.gz",
-      "stato": "costruita e verificata in canale prova",
       "stato_costruzione": "costruita",
       "contenitore": "tar.gz"
     },
@@ -44,7 +41,6 @@
       ],
       "che_cosa_dimostra_lo_smoke": "lo smoke gira su Windows Server 2022 e dimostra **quello**. Windows 10 e 11 sono dichiarati sulla compatibilita' dell'ABI Win32 e sull'assenza di API riservate al server, non su una prova eseguita: finche' non esiste un runner client, la dichiarazione e' un'affermazione di compatibilita' e va letta come tale.",
       "estensione_archivio": "zip",
-      "stato": "costruita e verificata in canale prova",
       "stato_costruzione": "costruita",
       "contenitore": "zip"
     }
@@ -239,13 +235,6 @@
     "uno smoke non eseguito, eseguito su qualcosa che non sia l'artefatto **installato**, o che non abbia scritto e riletto un FileGDB sul profilo che lo dichiara",
     "una piattaforma dichiarata in questa matrice per cui non esista un artefatto verde"
   ],
-  "ordine_di_lavoro": [
-    "1. questo contratto (fatto)",
-    "2. il lock di Linux, e il costruttore che lo verifica (fatto)",
-    "3. Linux da zero a fine: build sulla base fissata, archivio, installazione in directory vuota, checksum, SBOM, provenance locale **non-release**, smoke sull'installato -- FileGDB scritto e riletto, simboli GLIBC controllati -- e prima sezione del runbook",
-    "4. l'impianto comune estratto da Linux e il job nativo su `windows-2022` con gli smoke sul runner (fatto)",
-    "5. il gate che rifiuta cio' che e' elencato sopra (fatto)"
-  ],
   "artefatti_di_prova": {
     "regola": "durante lo sviluppo si producono soltanto artefatti di prova, e si vede dal nome",
     "come": "`MANIFEST.json` porta `canale: \"prova\"` e la provenance dichiara `non_release: true`. Un artefatto di prova non entra in nessuna evidenza qualificata, e il gate lo rifiuta come candidate."
@@ -282,16 +271,13 @@
   "verificatori_nativi": {
     "linux": {
       "script": "scripts/check-linux-gdal-runtime.py",
-      "domande": "chiusura DT_NEEDED, DT_NEEDED assoluti, soglia GLIBC, percorsi cotti, RPATH radicato in $ORIGIN",
-      "stato": "eseguito su artefatti veri"
+      "domande": "chiusura DT_NEEDED, DT_NEEDED assoluti, soglia GLIBC, percorsi cotti, RPATH radicato in $ORIGIN"
     },
     "windows": {
       "script": "scripts/check-windows-runtime.py",
       "domande": "architettura x86-64, chiusura degli import **e dei delay-import**, DLL fuori dall'albero contro l'insieme atteso esatto, percorsi del prefisso di costruzione cercati sia in ASCII sia in UTF-16",
-      "stato": "eseguito in modo verifica su `windows-2022`, su entrambi i profili; ultima distribuzione verde `d9bc47d`",
       "che_cosa_e_provato": "le sonde dimostrano che il verificatore legge import e delay-import di un PE; le corse native hanno inoltre confrontato gli artefatti veri con il contratto derivato dalla discovery e hanno eseguito il relocation smoke.",
-      "perche_i_delay_import": "sono risolti alla prima chiamata invece che all'avvio: una DLL che comparisse solo li' sfuggirebbe a chi guardasse la sola import table, e si manifesterebbe molto dopo -- in esecuzione, su una macchina che non ce l'ha.",
-      "che_cosa_ha_trovato_la_prima_corsa": "che il profilo `base` importa `vcruntime140.dll` senza spedirla. Il runner la possiede perche' ci gira Visual Studio; una macchina di destinazione pulita potrebbe non averla. Era un'ipotesi ereditata da Linux -- li' il profilo base non spedisce librerie perche' `libgcc_s` e `libm` sono garantite dal sistema -- e su Windows non regge: il runtime C ridistribuibile non e' un componente del sistema operativo. Il contratto lo diceva gia', «il runtime C si affronta spedendo cio' che serve», e il codice non lo faceva."
+      "perche_i_delay_import": "sono risolti alla prima chiamata invece che all'avvio: una DLL che comparisse solo li' sfuggirebbe a chi guardasse la sola import table, e si manifesterebbe molto dopo -- in esecuzione, su una macchina che non ce l'ha."
     },
     "perche_separati": "`DT_NEEDED` e `GLIBC_*` non esistono su Windows, e un PE ha due tabelle di import invece di una lista di nomi. Un verificatore solo vorrebbe dire verificare il minimo comune ovunque, cioe' verificare meno dappertutto. Comune e' la **forma del risultato**, perche' il gate finale non puo' leggere quattro formati."
   },
@@ -386,12 +372,6 @@
     "la_controprova_dove_ha_senso": "rinominare `share/gdal` e pretendere il fallimento vale per il profilo che quelle radici le usa. Il base non le legge, e la controprova sarebbe verde per una ragione che non ha a che vedere con cio' che dovrebbe provare -- che e' peggio di non farla."
   },
   "blocchi_aperti_nota": "vuoto non significa «niente da fare»: significa che nessuna piattaforma del perimetro e' **non costruita**. Cio' che resta aperto sulla distribuzione non e' una piattaforma o un certificato mancante, ma la corsa `candidate` sullo SHA finale; vive nel bloccante `distribuzione.artefatti-qualificati` del contratto di release.",
-  "stato_della_costruzione": {
-    "al": "2026-09-02",
-    "che_cosa_e_stato_costruito": "quattro artefatti -- due piattaforme per due profili -- in canale `prova`, ciascuno con sei referti: runtime, licenze, smoke sull'artefatto installato, relocation, digest del manifesto sull'albero estratto, provenance. Il job `gate` li riconta contro questa matrice e ne pretende ventiquattro.",
-    "ultima_corsa_verde": "d9bc47d",
-    "che_cosa_non_dimostra": "che l'artefatto che si consegnera' sia qualificato. Le corse registrate sono sul canale `prova`; la release pretende ancora una corsa `candidate` sullo SHA finale, con i deliverable riscaricati e verificati. La firma non fa parte della promessa della 2.0.0."
-  },
   "classi_di_artefatto": {
     "nota": "gli obblighi di un artefatto dipendono da **che cosa e'**, non da un elenco uguale per tutti. Fino al 2026-09-05 la matrice conosceva una classe sola -- l'albero nativo -- e il gate poteva permettersi di trattare le verifiche come universali. Con la wheel e la sdist non piu': pretendere da un pacchetto Python puro un referto di chiusura `DT_NEEDED` produrrebbe un documento che parla di ELF dove non ce ne sono, cioe' un **falso referto** -- e un referto che mente e' peggio di uno che manca, perche' il gate lo conta.",
     "nativo": {

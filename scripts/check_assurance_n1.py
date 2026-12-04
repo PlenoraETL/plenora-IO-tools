@@ -79,7 +79,9 @@ DISPOSIZIONI_APERTE = {"test_tabellare", "fixture", "seme_fuzz", "parziale"}
 DISPOSIZIONI_CHIUSE = {"strutturale", "difensivo", "chiuso"}
 DISPOSIZIONI = DISPOSIZIONI_APERTE | DISPOSIZIONI_CHIUSE
 
-CAMPI = {"gruppo", "file", "righe", "raggiunto_da_replay", "disposizione", "nota"}
+# Niente conteggi nel registro: righe e raggiungimento li misura la copertura
+# del notturno, qui restano la disposizione e la sua ragione (05/12/2026).
+CAMPI = {"gruppo", "file", "disposizione", "nota"}
 
 # Le disposizioni che devono dichiarare i propri residui, e quelle che non li
 # ammettono.
@@ -318,8 +320,7 @@ def main() -> int:
         )
         for voce in aperti:
             print(
-                f"  {voce['gruppo']:56s} {voce['disposizione']:14s} "
-                f"righe={voce['righe']}",
+                f"  {voce['gruppo']:56s} {voce['disposizione']:14s} {voce['file']}",
                 file=sys.stderr,
             )
         print(

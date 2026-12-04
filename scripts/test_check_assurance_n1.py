@@ -18,16 +18,12 @@ from scripts import check_assurance_n1 as gate
 APERTO = {
     "gruppo": "driver-x::f",
     "file": "scripts/check_assurance_n1.py",
-    "righe": 3,
-    "raggiunto_da_replay": 0,
     "disposizione": "test_tabellare",
     "nota": "ramo mai eseguito",
 }
 CHIUSO = {
     "gruppo": "driver-x::g",
     "file": "scripts/check_assurance_n1.py",
-    "righe": 2,
-    "raggiunto_da_replay": 0,
     "disposizione": "strutturale",
     "nota": "markup",
 }
@@ -36,8 +32,6 @@ CHIUSO = {
 CHIUSO_CON_PROVA = {
     "gruppo": "driver-x::h",
     "file": "crates/driver-filegdb/src/lib.rs",
-    "righe": 4,
-    "raggiunto_da_replay": 0,
     "disposizione": "chiuso",
     "nota": "coperto da una tabella",
     "prova": [
@@ -95,7 +89,7 @@ class SondeN1(unittest.TestCase):
         self.assertTrue(any("non esiste piu'" in e for e in errori), errori)
 
     def test_un_campo_mancante_e_rosso(self) -> None:
-        voce = {k: v for k, v in APERTO.items() if k != "righe"}
+        voce = {k: v for k, v in APERTO.items() if k != "file"}
         errori = gate.integrita([voce])
         self.assertTrue(any("campi mancanti" in e for e in errori), errori)
 
@@ -145,8 +139,6 @@ class SondeProva(unittest.TestCase):
         base = {
             "gruppo": "driver-x::f",
             "file": self.FILE,
-            "righe": 3,
-            "raggiunto_da_replay": 0,
             "disposizione": "chiuso",
             "nota": "coperto da test",
         }

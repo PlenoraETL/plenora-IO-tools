@@ -1,13 +1,10 @@
 {
   "contratto": "plenora-assurance-n1",
-  "origine": "diagnostica differenziale del checkpoint su 8e64965, incrociata con la copertura da replay su 5e7378d",
-  "baseline_differenziale": "effc4abe3f74ade083dbed72c94c286748809d9f",
+  "nota": "Ogni gruppo porta la disposizione dichiarata e la sua ragione; i conteggi di righe e di raggiungimento non si fotografano qui, li misura la copertura del notturno (regola di famiglia del 05/12/2026).",
   "gruppi": [
     {
       "gruppo": "driver-shp::topology_from_wkb",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 25,
-      "raggiunto_da_replay": 16,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella che nomina **quale** rifiuto arriva per **quale** input: SRID incorporato, i tre vuoti (MultiPoint, MultiLineString, MultiPolygon), la LineString sotto le due coordinate, la parte di MultiLineString sotto le due, GeometryCollection, i tipi estesi, e i rifiuti che arrivano dai delegati. Il replay del fuzzer raggiungeva gia' questi rami -- reachability e panic-safety erano provate -- ma nessuna prova diceva la ragione, e un rifiuto giusto per il motivo sbagliato manda chi legge l'errore a correggere la cosa sbagliata. TRE bracci `_ =>` restano **irraggiungibili per costruzione**, e non per supposizione: `take_child` confronta `child.geometry_type()` con il tipo atteso, e `geometry_type()` e' un match totale sul valore, quindi dopo un `take_child` riuscito il valore **non puo'** essere di un altro tipo. La guardia che rifiuta per prima e' quel confronto, e i tre casi «membro di tipo sbagliato» della tabella lo dimostrano: arriva l'errore di `take_child`, non quello del braccio difensivo. La sonda dell'accettazione sta accanto a quella dei rifiuti perche' senza di lei una funzione che rifiutasse tutto supererebbe la tabella dei negativi.",
       "prova": [
@@ -28,8 +25,6 @@
     {
       "gruppo": "driver-xls::infer_layout",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 25,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso separando le venticinque righe in quattro classi invece di coprirle in blocco, perche' una tabella unica avrebbe dichiarato «coperto» anche cio' che nessun input raggiunge. RIFIUTI PROPRI E RAGGIUNGIBILI: la larghezza oltre la quota e l'altezza oltre la quota, provati passando da `open` con `--max-columns` e `--max-rows`, e non chiamando la funzione a mano: la quota arriva da `ReadOptions`, e l'entry point verifica anche che ci arrivi. Accanto sta il controllo positivo, senza il quale un `open` che fallisse per qualunque altra ragione renderebbe verde la tabella dei rifiuti. RIFIUTO PROPRIO MA NON RAGGIUNGIBILE DA `open`: «foglio vuoto». `observed_cells` conta celle, non righe, e `for_each_dense_row` visita comunque la riga d'intestazione, dove `resolve_geometry` deve riuscire per prima; se il flusso di celle e' vuoto ogni intestazione e' la stringa vuota, quindi l'unico `wkt_column` che vi si troverebbe e' `\"\"` -- e `\"\"` non arriva, perche' `ValoreAmmesso::Testo` esige testo non vuoto e il validatore centrale delle `format_options` lo ferma in fase Validate. Le due meta' stanno nella stessa sonda: la chiamata diretta mostra che il controllo funziona, il passaggio da `open` mostra che la strada e' chiusa altrove -- e per questo la prova e' registrata `irraggiungibile` e non `coperto`, perche' la riga si esegue solo costruendo cio' che l'entry point rifiuta. PROPAGAZIONI: le restanti righe sono `?` su helper con un gruppo proprio (`resolve_geometry`, `for_each_dense_row`, `encode_geometry_cell`, `BoundedSpoolWriter::{geometry,data,finish}`) oppure gia' provati (`LettoreCelleSorvegliato::dimensioni`, `data_row_width`, `data_row_count`, `check_cancelled`, `ensure_active`); non sono contate qui, altrimenti la stessa riga risulterebbe coperta due volte senza che nessuna delle due prove dica dove. IRRAGGIUNGIBILI: quattro rifiuti in sette occorrenze, divisi in due sonde perche' le guardie che li precedono sono due e una prova sola non direbbe quale; la guardia viene eseguita, non argomentata. «intestazione XLSX assente» e «geometria XLSX non configurata» cadono perche' `data_row_count` rifiuta `start.0 > end.0`, quindi il ciclo visita sempre almeno la riga d'intestazione, che assegna `headers` e `geom` o propaga. «troppe colonne XLSX» e «indice colonna XLSX fuori intervallo» cadono per aritmetica: `data_row_width` fa `end.1 - start.1 + 1` in `u32`, quindi rifiuta gia' la riga larga quanto l'intero spazio delle colonne, e la larghezza massima accettata e' `u32::MAX` con offset massimo `u32::MAX - 1`; i due estremi del formato sono verificati, non supposti. IL RESIDUO E' CHIUSO, e chiudendolo e' emerso un difetto: la creazione dello spool passava da `NamedTempFile::new()`, che usa la directory temporanea di sistema e **ignora** `PLENORA_SPILL_DIR`. `ENGINEERING.md` dichiara che quella variabile sceglie dove vive lo spill; chi la impostava per mettere lo spill su un volume capiente vedeva lo spool XLSX finire altrove lo stesso, e se ne accorgeva a disco pieno. Ora la directory arriva da `plenora-io-core::driver::spool::spill_directory`, resa pubblica per questo, e la creazione sta in `crea_lo_spool`, che la prende come argomento: il fallimento d'ambiente si prova passando una directory inesistente, senza toccare le variabili del processo -- che gli altri test condividono. La sonda verifica **dove** nasce l'inode, non solo che nasca: con la creazione precedente sarebbe stata verde lo stesso, e il difetto sarebbe rimasto.",
       "prova": [
@@ -74,8 +69,6 @@
     {
       "gruppo": "driver-shp::read_dbf_layout",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 24,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso misurando **quale** delle due funzioni che leggono l'header rifiuta per prima. `valida_intestazione_dbf` e `read_dbf_layout` guardano lo stesso header e si sovrappongono di proposito: la prima esiste per chiudere i punti in cui `dbase` panica invece di tornare, quindi corre prima, e per prima rifiuta l'header troncato, il backlink Visual FoxPro piu' lungo dell'header e l'offset del primo record piu' corto dell'intestazione. Le righe omonime dentro `read_dbf_layout` restano come difesa di una lettura che non e' piu' isolata, e non hanno input: sono registrate irraggiungibili con la sonda che ne prova la **precedenza**, cosi' un cambio d'ordine la rende rossa invece di passare inosservato. Cio' che `read_dbf_layout` decide da se' e' quello che l'altra tronca invece di rifiutare -- un numero di byte di descrittori che non e' multiplo di trentadue -- e la lunghezza di record dichiarata che non torna con la somma dei campi, l'unica che riguarda i record e non l'header. Le fixture partono dal writer vero e ritoccano **un campo solo** del `.dbf`: `.shp` e `.shx` restano di un produttore conforme, e l'unico motivo per cui la lettura puo' fallire e' il byte cambiato. IL RESIDUO E' CHIUSO, e la rilettura ha cambiato la diagnosi: il confronto fra i due conteggi **non** e' ridondante. `leggi_descrittori_dbf` scorre un descrittore per nome decodificato, quindi con due numeri diversi il lettore si fermerebbe a meta' dei trentadue byte di un descrittore, e il controllo sul terminatore che segue leggerebbe un byte qualunque: il rifiuto tiene allineate le due letture prima che si disallineino. Non essendo producibile da un file -- dipende da come `dbase` interpreta l'header, cioe' da un contratto con la dipendenza e non da un input -- e' stato estratto in `descrittori_concordi`, dove i due conteggi sono argomenti e la logica del rifiuto si prova senza doverla far accadere. La sonda fissa anche **quale** numero esce: quello decodificato, che e' nostro, e non quello letto dall'header.",
       "prova": [
@@ -104,8 +97,6 @@
     {
       "gruppo": "driver-shp::from_options",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 20,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso su quattro messaggi che separano quattro errori diversi di chi scrive le opzioni a mano: un limite che non e' un numero, un limite fuori intervallo, una policy senza il campo a cui si applica, e una policy che non esiste. «Configurazione non valida» li coprirebbe tutti e non aiuterebbe nessuno. Il caso che vale di piu' e' la policy senza campo: non e' un valore sbagliato ma una **coppia** incompleta, e senza il rifiuto la policy verrebbe ignorata in silenzio -- chi l'ha scritta crederebbe di aver redatto una chiave che invece non viene nemmeno emessa. Il simmetrico e' registrato accanto: un campo chiave **senza** policy e' anch'esso rifiutato, perche' il tipo dichiara che non esiste una policy implicita e l'assenza cade sul braccio `_`. I due confini del limite stanno uno accanto all'altro, rifiuto fuori e accettazione dentro, perche' con una meta' sola non si saprebbe se l'intervallo sia chiuso o aperto. Ogni rifiuto verifica anche categoria e fase: e' una configurazione sbagliata, e va fermata **prima** di leggere il file. Le accettazioni fissano due proprieta' che nessun messaggio esprime: senza opzioni la chiave e' assente e non esiste un default che compaia dal nulla, e l'indice del valore numerico grezzo si popola solo per i campi `N`/`F` -- una risposta che viene dal layout DBF mentre l'esistenza del campo viene dalle colonne, due fonti distinte che una fixture sola non distinguerebbe.",
       "prova": [
@@ -120,8 +111,6 @@
     {
       "gruppo": "driver-shp::native_coordinate",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 18,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella che nomina **quale** ordinata manca. La dimensionalita' non e' una proprieta' del singolo vertice: viene dal tipo di shape dichiarato nell'header e vale per tutto il layer, quindi un vertice che non la rispetta e' un file incoerente con la propria intestazione. I cinque messaggi distinti servono a chi ripara il dato -- deve sapere se aggiungere la quota o la misura -- e «geometria non valida» non glielo direbbe. Il caso piu' sottile e' il dataset ShapeZ dichiarato XYZ che porta una misura **valida**: non e' un dato assente ma un dato in piu', e accettarlo lo butterebbe via in silenzio; il confronto e' con `NO_DATA`, perche' nel formato la misura assente e' un valore e non l'assenza del campo. Il braccio `_` e' raggiunto da tre direzioni distinte -- XY con quota, XY con misura, XYM con quota -- e non da una sola, perche' un braccio catch-all provato da un punto solo non dice che cosa altro ci finisca dentro. La sonda implementa `NativePoint` su un vertice costruito a mano: `Point`, `PointM` e `PointZ` hanno le ordinate fissate dal tipo, e da loro non si ottiene un ShapeZ senza quota, che e' proprio il caso che i rifiuti esistono per prendere. Le cinque accettazioni verificano le ordinate restituite, non solo `is_ok`: una funzione che le scartasse passerebbe una tabella che guardasse il solo esito.",
       "prova": [
@@ -136,8 +125,6 @@
     {
       "gruppo": "driver-shp::spawn_parser",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 18,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "la nota precedente era invecchiata: diceva che il parsing di `.shp`/`.dbf` non avesse alcun fuzz target. Il target `shp_reader` esiste, ha i propri semi versionati, e la sua profondita' e' registrata in `assurance/profondita-fuzz-shapefile.json` con 35/35 requisiti raggiunti. Il gruppo resta aperto per un'altra ragione, e va detta com'e': le difese della funzione sorvegliano un disallineamento fra geometrie e record che `infer_geometry_info` rifiuta gia' all'apertura, quindi da un file non hanno input. Per eseguirle serve costruire `ShpParserInput` direttamente -- il tipo e' privato del modulo, quindi si puo' -- con `expected_active_rows` e `expected_shape_type` deliberatamente diversi da cio' che il bundle contiene. E' la strada di chiusura, e non e' stata ancora percorsa. CHIUSO costruendo `ShpParserInput` direttamente, che e' l'unico modo di raggiungere la difesa: dal driver non ha input, perche' `infer_geometry_info` confronta geometrie e record all'apertura e rifiuta prima. Resta nel parser perche' fra l'apertura e la lettura il file puo' cambiare, e allora e' l'ultima cosa che sta fra un troncamento e una riga con gli attributi di un'altra. La fixture non costruisce byte a mano: prende il `.shp` e lo `.shx` da un bundle corto e il `.dbf` da uno lungo, entrambi scritti dal writer vero, cosi' l'unica incoerenza e' quella voluta. I due contatori «fuori intervallo u64» non hanno input e non serve una guardia per dirlo: il ciclo gira al piu' `record_count` volte, e `record_count` e' un `u32` letto dall'header. La difesa simmetrica -- i record che finiscono prima delle geometrie -- e' chiusa altrove, dalle due guardie che rendono impossibile la divergenza fra le due letture del `.dbf`. Il controllo positivo legge un bundle allineato fino in fondo e conta le righe: senza, «fallisce sempre» supererebbe la prova.",
       "prova": [
@@ -160,8 +147,6 @@
     {
       "gruppo": "driver-shp::infer_shp_schema",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 16,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso come irraggiungibilita' **misurata**, non supposta: le difese della funzione sorvegliano una divergenza fra le sue due letture del `.dbf` -- il lettore raw degli interi esatti e l'iteratore di `dbase` -- che due guardie diverse impediscono. Entrambe le letture sono guidate dallo stesso conteggio nell'header, quindi per farle divergere bisogna far fermare `dbase` prima, e `dbase` si ferma in due modi soli. Le due strade sono state percorse, non argomentate. Un `.dbf` troncato non arriva alla divergenza: il lettore raw pretende i byte del record e rifiuta con «record DBF incompleto». Un marcatore di fine file messo dove `dbase` lo leggerebbe come tale cade sul flag di cancellazione, e il lettore raw ammette solo lo spazio e l'asterisco: rifiuta con «marcatore di record DBF non valido». Entrambi i tentativi sono nella sonda, con il messaggio atteso: se una delle due guardie cedesse, la sonda diventa rossa e la classificazione va rifatta. La difesa simmetrica -- `dbase` con **piu'** record del conteggio -- e' chiusa altrove: `infer_geometry_info` confronta le geometrie con il conteggio dichiarato e corre prima del ciclo. Restano senza input «numero di record DBF fuori intervallo u64» -- il conteggio e' un `u32` e la conversione a `u64` e' infallibile, `From` e non `TryFrom`: che la riga compili e' la prova, e vale piu' di un'asserzione su un valore che il compilatore conosce gia' -- e le due «schema DBF senza accumulatore per un campo dichiarato», che sorvegliano una mappa costruita **dagli stessi** descrittori su cui poi si cerca: perche' un campo non vi si trovasse servirebbero due descrittori omonimi, e `leggi_descrittori_dbf` li rifiuta prima -- anche quando differiscono solo per le maiuscole, come la sonda esegue qui accanto. Il controllo positivo verifica che uno schema si inferisca davvero: senza, «rifiuta sempre» supererebbe la prova.",
       "prova": [
@@ -178,8 +163,6 @@
     {
       "gruppo": "driver-shp::leggi_descrittori_dbf",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 16,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso su una tabella in memoria, senza file: la funzione riceve un `impl Read` e i nomi gia' decodificati da `dbase`, e quella separazione e' proprio cio' che rende provabile il rifiuto sui nomi senza costruire un `.dbf`. Il caso che vale di piu' e' il nome duplicato, e il rifiuto non e' pignoleria: il DBF confronta i nomi **senza distinguere maiuscole**, quindi due colonne omonime finirebbero nella stessa chiave e chi legge perderebbe una colonna senza che nulla lo dica -- il file si aprirebbe, il conteggio dei campi tornerebbe, e mancherebbe un dato. La coppia `Nome`/`NOME` e' provata accanto a `NOME`/`NOME` perche' la normalizzazione e' la parte che si perde per prima in un ritocco. Il nome vuoto e la larghezza zero sono la stessa famiglia: un campo senza nome o senza byte non e' una colonna, e accettarlo sposterebbe tutti gli offset successivi. Ogni messaggio porta l'**indice** e non il nome, perche' l'indice e' prodotto dalla nostra enumerazione mentre il nome viene dal file. L'accettazione verifica le tre quantita' che la funzione calcola e che nessun errore esprime: gli offset accumulati a partire dal deletion flag, la lunghezza di record come offset finale, e lo slot di intero esatto assegnato solo ai campi `N` senza decimali larghi almeno dieci -- con i tre casi che **non** lo meritano elencati accanto ai due che lo meritano. IRRAGGIUNGIBILE l'overflow della lunghezza record: la larghezza sta in un byte (al piu' 255) e il numero di descrittori e' limitato dalla lunghezza dell'header, che sta in un `u16`; il massimo di formato e' circa mezzo milione, quindici ordini di grandezza sotto `usize::MAX`. Non c'e' una guardia da eseguire, c'e' un limite di formato, ed e' verificato invece che argomentato.",
       "prova": [
@@ -202,8 +185,6 @@
     {
       "gruppo": "driver-xls::resolve_geometry",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 16,
-      "raggiunto_da_replay": 5,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella che nomina **quale** colonna manca per **quale** configurazione. Il replay raggiungeva gia' cinque di queste righe -- reachability e panic-safety erano provate -- ma nessuna prova diceva la ragione, e i tre messaggi esistono proprio perche' mandano chi legge a correggere cose diverse: un `wkt_column` che non trova l'intestazione, un'ascissa che non la trova, un'ordinata che non la trova. Il quarto messaggio copre tre precondizioni distinte -- nessuna opzione, la sola ascissa, la sola ordinata -- e la tabella le tiene separate: nessuna regola incrociata ferma una coppia a meta' prima del driver, quindi tutte e tre arrivano davvero qui. Le colonne restituite sono verificate come **assolute**: `start_column` nella tabella e' cinque, e con uno zero al suo posto la sparizione della somma non si vedrebbe. Sono fissati anche il rifiuto di `wkt_column` insieme a una delle due coordinate -- una configurazione che dichiara due geometrie, e che prima si risolveva in silenzio dando la precedenza al WKT -- e il fatto che l'insieme delle colonne consumate non ripeta, perche' `infer_layout` dimensiona gli accumulatori su `width - resolved_columns.len()` e una lista con ripetizioni li manderebbe fuori indice. Le accettazioni stanno accanto ai rifiuti perche' senza di loro una funzione che rifiutasse tutto supererebbe la tabella dei negativi. Una seconda sonda passa da `open` e verifica che il messaggio esca dal driver invariato: e' l'unica cosa che la chiamata diretta non puo' dire. Le tre combinazioni dentro `index` (`position`, `try_from`, `checked_add`) non sono rami distinti: collassano tutte sullo stesso `ok_or_else`, gia' eseguito dalla tabella.",
       "prova": [
@@ -224,8 +205,6 @@
     {
       "gruppo": "driver-shp::next_physical",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 15,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso su tre rifiuti che vengono da tre fonti diverse. «record DBF incompleto» e «marcatore di record DBF non valido» sono raggiungibili da un file, e sono provati dalle fixture del gruppo `infer_shp_schema`, dove sono proprio le due guardie che rendono impossibile la divergenza fra le due letture del `.dbf`. «campo DBF fuori dal record» invece non ha input da un file: il metodo indicizza il buffer del record con gli offset del layout, e quei due valori arrivano da posti diversi -- il buffer e' lungo `record_length`, gli offset vengono dai descrittori -- ma `read_dbf_layout` li rende coerenti per costruzione, perche' `record_length` **e'** l'offset finale calcolato dai descrittori e non quello dichiarato nell'header. La sonda esegue la riga costruendo il layout incoerente direttamente (il tipo e' privato del modulo, quindi non finge di passare da un'API che non lo permette) e accanto verifica che un layout **letto davvero** abbia ogni campo dentro il record: e' la meta' che rende interpretabile la prima. Irraggiungibile anche l'overflow dell'offset, per lo stesso limite di formato registrato in `leggi_descrittori_dbf`: larghezza in un byte, numero di descrittori limitato da un `u16`.",
       "prova": [
@@ -248,8 +227,6 @@
     {
       "gruppo": "driver-shp::infer_geometry_info",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 13,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sul rifiuto che tiene insieme i due file del bundle. Uno Shapefile e' due file che si contano a vicenda -- il `.shp` porta le geometrie, il `.dbf` gli attributi, e la riga n e' la coppia dei due record n-esimi -- quindi se i conteggi non coincidono non esiste un allineamento giusto: non si sa quale dei due abbia la riga in piu', e leggere comunque accoppierebbe attributi con geometrie di un'altra riga. E' la perdita silenziosa che il rifiuto esiste per evitare, e il messaggio lo dice invece di «file corrotto». Il disallineamento e' provato in entrambi i versi -- meno record delle geometrie e piu' record delle geometrie -- e non da un lato solo, perche' il confronto e' un'uguaglianza e una fixture sola ne proverebbe una disuguaglianza sola. Un terzo caso passa dal file invece che dal parametro: il conteggio ritoccato nell'header del `.dbf`, cosi' il rifiuto arriva da un dato e non da un argomento di prova. Il controllo positivo verifica anche le due quantita' inferite -- tipo di shape e dimensionalita' -- che nessun errore esprime, e la propagazione dalla validazione della struttura chiude il caso del `.shp` assente. Le altre righe sono propagazioni: `header_geometry` ha il proprio gruppo, gia' chiuso.",
       "prova": [
@@ -264,8 +241,6 @@
     {
       "gruppo": "driver-shp::finish",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 11,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sul conteggio dei byte dello staging, che precede la pubblicazione. Non e' un dettaglio d'ordine: un tetto controllato dopo avrebbe gia' scritto i file, e «superato il limite» sarebbe una constatazione invece di un rifiuto -- la sonda verifica infatti che nessuna delle quattro parti esista sul disco dopo il rifiuto. Il tetto vale sull'insieme, non su ciascuna parte: e' il set a essere l'unita' pubblicata. Il valore del tetto e' **misurato** da una corsa di riferimento con lo stesso lotto e poi abbassato di un byte, perche' un tetto scelto a caso rischia di far scattare la validazione della scrittura -- che deriva il proprio tetto dall'input osservato -- invece del conteggio di `finish`; quella corsa di riferimento e' anche il controllo positivo. IRRAGGIUNGIBILI «writer gia' chiuso» e «staging mancante»: `finish` prende `self: Box<Self>` e consuma lo stato, quindi non esiste una seconda chiamata che possa trovarli gia' presi. La guardia e' il tipo, non un controllo. IL RESIDUO E' CHIUSO estraendo la somma in `byte_dello_staging`, che prende le dimensioni gia' misurate invece di leggerle dal filesystem: l'overflow si prova con `u64::MAX` e uno. Il tetto sull'output vale sull'insieme delle quattro parti, e un totale che ricominciasse da zero lo farebbe passare -- il set verrebbe pubblicato dichiarando meno byte di quanti ne occupa, che e' peggio di un rifiuto.",
       "prova": [
@@ -286,8 +261,6 @@
     {
       "gruppo": "driver-xls::valida_riferimenti_cella",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 11,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso, e la chiusura ha trovato un **fail-open**. La selezione del perimetro passava da `archive.by_index(indice).ok()?` dentro un `filter_map`: quel `?` trasformava qualunque errore di apertura in «parte ignorata», quindi una parte con central directory leggibile e header locale irraggiungibile spariva dal perimetro e la funzione restituiva `Ok`. In una funzione il cui contratto dice che «non c'e' un ramo che, non riuscendo a controllare, prosegua lo stesso». Il `by_name` successivo non lo riparava, perche' cercava fra i nomi **gia' filtrati**. La regressione e' stata scritta **prima** della correzione e osservata rossa: un archivio con due parti XML vere, costruito con il crate `zip` e poi ritoccato in un campo solo -- il relative offset dell'header locale nel central directory. Costruirlo a mano avrebbe messo in gioco anche la correttezza della fixture, e un rifiuto non avrebbe piu' distinto le due cause; accanto c'e' il controllo che lo stesso archivio non corrotto passa. La correzione: `name_for_index` decide il perimetro leggendo dal central directory gia' in memoria, `by_index` apre **solo** le voci scelte propagando l'errore, e l'ispezione avviene su quella `ZipFile` invece di raccogliere i nomi e riaprirli. Il tetto sui membri ha ora i due confini: 4096 passa, 4097 no, con nomi realmente distinti -- `zip` 8.6 conserva le voci in una mappa indicizzata per nome e i duplicati si sovrascriverebbero, provando un tetto piu' basso di quello dichiarato. La costante e' stata rinominata `MAX_MEMBRI_ARCHIVIO`: contava gia' ogni voce dell'archivio e non le sole parti XML, e il vecchio nome diceva l'altra cosa. **Rischio residuo dichiarato**: il conteggio avviene dopo `ZipArchive::new`, quindi limita cio' che si ispeziona ma non la memoria gia' spesa per caricare il central directory.",
       "prova": [
@@ -308,8 +281,6 @@
     {
       "gruppo": "driver-shp::create",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 10,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso distinguendo tre autorita' diverse. La colonna geometria manca nel **contratto**, cioe' in cio' che il piano dichiara. La destinazione occupata e' lo stato del **disco**, e il no-clobber vale sull'intero set: un `.shp` che non esiste ma con un `.dbf` accanto e' comunque una pubblicazione che sovrascriverebbe -- le quattro estensioni compagne sono provate una per una, perche' sono quattro rami dello stesso ciclo e una fixture sola non direbbe che le altre tre sono guardate. Le due forme di pubblicazione hanno il proprio rifiuto: la directory che esiste, e il set sciolto con un compagno presente. IRRAGGIUNGIBILE: il nome campo che il DBF non sa portare. La sonda lo prova e misura che il rifiuto **non** arriva da `create` ma dal capability-check, che conosce il tetto sui nomi dal descrittore e lo applica a ogni driver allo stesso modo, con `CapabilityReason::FieldNameTooLong` dichiarata. La costruzione del `FieldName` in `create` resta come difesa di tipo e non ha input. Stessa sorte per «Shapefile: un solo layer per file», gia' fermato da `validate_write` come nel gruppo omologo di `driver-xls`.",
       "prova": [
@@ -332,8 +303,6 @@
     {
       "gruppo": "driver-shp::write_shape",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 10,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "il `match` e' totale perche' `Shape` e' un enum totale, e i suoi due rifiuti sono difese di tipo: `NullShape` e Multipatch non arrivano mai da `ShpWriter::write`. La strada e' chiusa due volte: la geometria assente e' rifiutata come `shapefile.null_geometry_unsupported` prima che una shape venga costruita, e il Multipatch come `shapefile.geometry_type_unsupported` guardando `shape_tag`. In mezzo c'e' una terza chiusura: `shape_from_wkb` non produce mai `NullShape`, verificato su tutte le coppie costruibili nel gruppo omonimo. La sonda esegue entrambe le meta' -- i due rifiuti chiamati direttamente, e i due tag su cui `write` li ferma prima -- perche' provare solo la prima direbbe che sono raggiungibili e solo la seconda lascerebbe i due rami non eseguiti. Le dodici traduzioni riuscite e il loro `map_err` comune sono attraversati da ogni prova di scrittura del crate.",
       "prova": [
@@ -356,8 +325,6 @@
     {
       "gruppo": "driver-xls::for_each_dense_row",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 10,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso con una fixture che nessuna libreria conforme produce, perche' i due rifiuti difendono proprio da quello: la funzione trasforma celle sparse in righe dense fidandosi di due cose che il file **dichiara** -- che le celle arrivino in ordine di riga crescente, e che stiano dentro le dimensioni dichiarate -- e senza quei controlli `values[offset]` scriverebbe fuori dal vettore della riga. La fixture sostituisce **solo** `xl/worksheets/sheet1.xml` dentro un `.xlsx` scritto da `rust_xlsxwriter`: tipi di contenuto, relazioni e workbook restano quelli di una libreria conforme, cosi' un rifiuto non puo' venire da una parte malformata che non c'entra, e la sostituzione e' verificata unica perche' se il writer rinominasse la parte la prova starebbe guardando un altro file. Le tre precondizioni sono tenute separate: colonna oltre l'ultima dichiarata, colonna prima della prima -- le due meta' della stessa condizione, che una sola fixture non distinguerebbe -- e una riga che torna indietro, che la funzione non puo' recuperare perche' tiene una sola cella in attesa. `for_each_dense_row` e' chiamata direttamente con un visitatore che restituisce sempre `Ok(true)`, cosi' l'esito viene dalla funzione e non dal chiamante. Il controllo positivo fissa anche che il valore restituito conti **celle** e non righe: e' l'unita' su cui `infer_layout` decide se il foglio sia vuoto, e una riga sparsa lo mostra. Resta una riga irraggiungibile, «indice colonna XLSX non rappresentabile»: l'offset e' un `u32`, e la conversione a `usize` fallisce solo dove `usize` e' piu' stretto di trentadue bit. Non c'e' una guardia a monte da eseguire -- la guardia e' il bersaglio di compilazione -- e per questo la verifica sta in un blocco `const`: su una piattaforma dove `usize` non copre `u32` il crate non compila, invece di far fallire un test che qualcuno potrebbe non eseguire. E' anche il momento in cui il ramo andrebbe riclassificato da irraggiungibile a coperto.",
       "prova": [
@@ -380,8 +347,6 @@
     {
       "gruppo": "driver-xls::validate_archive_ratio",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 9,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso, e la parte che restava aperta e' stata **misurata** invece che supposta. La nota precedente diceva: i due `checked_add` sommano le dimensioni DICHIARATE nel central directory, «potenzialmente raggiungibili con un ZIP64 artefatto», e non erano dichiarabili difensivi perche' non era stato misurato se il crate `zip` le rifiuti prima. Con ZIP32 l'overflow non e' raggiungibile per **aritmetica**: le dimensioni stanno in campi `u32` -- al piu' 4 294 967 295 ciascuna -- e il conteggio delle voci nell'EOCD e' un `u16`, al piu' 65 535, quindi la somma massima e' circa 2,8 x 10^14, cinque ordini di grandezza sotto `u64::MAX`. Con ZIP64 i due campi diventano `u64`, e la sonda costruisce a mano un central directory che dichiara dimensioni senza contenerle -- non uno ZIP64 pienamente conforme, ma la superficie su cui la funzione lavora, perche' somma cio' che le voci dichiarano senza aprirle: il crate `zip` restituisce cio' che il central directory dichiara, la somma trabocca, e il rifiuto e' `ResourceLimit`. **Due casi e non uno.** Gli accumulatori sono due e il primo che trabocca ferma la funzione: con la stessa coppia di valori su compresso e decompresso -- come faceva la prima stesura -- fallisce sempre la somma dei compressi, e il ramo dei decompressi resta scoperto mentre la sonda e' verde. Ogni caso carica l'overflow su un accumulatore e tiene innocuo l'altro, e l'asserzione nomina il messaggio specifico: «overflow nel conteggio dei byte» da solo non distingue i due. La sonda verifica **prima** che lo stesso archivio con dimensioni piccole passi: senza quel controllo un rifiuto non distinguerebbe «la somma trabocca» da «il central directory costruito dalla sonda non e' accettato da `ZipArchive::new`». L'overflow del prodotto `compressed * decompression_ratio` resta coperto da `n1_il_rapporto_di_decompressione_non_trabocca_in_silenzio`.",
       "prova": [
@@ -402,8 +367,6 @@
     {
       "gruppo": "driver-shp::polygon_wkb",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 7,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sui due rifiuti e sulla gerarchia che li spiega. Nel formato Shapefile gli anelli sono una sequenza piatta e la gerarchia esiste solo nell'ordine: un anello interno appartiene all'ultimo esterno visto. Un file che apre con un interno non descrive un buco in niente, e la funzione non ha modo di indovinare a chi appartenga -- accettarlo significherebbe scegliere un contenitore a caso. Il secondo rifiuto e' l'insieme vuoto di anelli. Le due accettazioni fissano proprio la gerarchia, che nessun messaggio d'errore esprime: un esterno con un interno diventa **un** poligono di due anelli, due esterni diventano **due** poligoni; senza, uno scambio fra i due rami del `match` non romperebbe nulla. E' provata anche la propagazione da `native_coordinates`: un vertice incoerente con la dimensionalita' ferma la conversione invece di perdere l'ordinata.",
       "prova": [
@@ -418,8 +381,6 @@
     {
       "gruppo": "driver-xls::create",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso in ASSURANCE-N1 tranche 1, e ristretto dalla 4.0.0. Il gruppo aveva tre rami: uno coperto (il rifiuto di una destinazione senza estensione `.xlsx`) e due irraggiungibili dall'API pubblica. Il primo **non esiste piu'**: D10 ha stabilito che quel controllo era una convenzione e non un requisito del formato -- dopo di esso l'estensione non veniva usata per niente -- e toglierlo ha tolto il ramo, non la sua copertura. Non e' un ramo che ha smesso di essere provato: e' un ramo che non c'e'.\n\nRestano i due irraggiungibili, e non per supposizione. Il piano con un numero di layer diverso da uno (ora 389-391) e' fermato da `validate_write` nel core con code=Capability; un `geometry_encoding` non ammesso (ora 408-415) e' fermato da `valida_opzioni` con il token dell'opzione rifiutata. I due test di precedenza asseriscono la firma di CHI rifiuta, non la sola categoria: la prima stesura asseriva solo `Unsupported`, passava, e la misura di copertura mostro' che il ramo restava scoperto. Era un test verde che provava un'altra cosa.\n\nIl vincolo sul percorso di destinazione non e' sparito ovunque: resta dove e' del formato -- `gpkg` per la specifica GeoPackage, `shp` per i file companion -- e li' ha i suoi rami e le sue prove.",
       "prova": [
@@ -444,8 +405,6 @@
     {
       "gruppo": "driver-xls::open",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 7,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso in ASSURANCE-N1 tranche 1. Tutti e tre i rami negativi sono coperti, verificato per misura LCOV: `.xls` non instradato (308-312), foglio dichiarato per nome (324), `assume_crs` mancante con geometria (329-332). Il test sull'assume_crs porta la controprova positiva -- lo stesso file con il CRS deve aprirsi -- senza la quale proverebbe solo che qualcosa fallisce.",
       "prova": [
@@ -466,8 +425,6 @@
     {
       "gruppo": "driver-shp::publish_mode",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 6,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella su **otto** casi: le sei combinazioni fra i due suffissi supportati -- `*.shp.d` e `*.shp` -- e i tre stati dell'opzione `publish_mode` (assente, `directory-dataset`, `loose-set`), piu' due classi di destinazione invalida: un'estensione estranea e un percorso senza estensione. Non e' «ogni coppia possibile»: e' l'enumerazione chiusa di quelle due dimensioni piu' i due modi in cui la destinazione stessa non e' ammissibile. Il gruppo era censito come «mai eseguito da nulla»; da allora la forma sciolta e' diventata un opt-in esplicito e tre sonde ne provano i rifiuti attraverso `create`, ma chiamare la funzione direttamente e' cio' che copre anche le combinazioni che l'API non sa produrre.",
       "prova": [
@@ -482,8 +439,6 @@
     {
       "gruppo": "driver-shp::__fuzz_wkb_roundtrip",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 5,
-      "raggiunto_da_replay": 1,
       "disposizione": "chiuso",
       "nota": "e' l'entry point del target del fuzzer, e la sua utilita' dipende da una cosa sola: che i rifiuti vengano dalla catena vera -- decodifica WKB, conversione nella shape ESRI, ritorno a WKB -- e non da un controllo scritto nel target. Una sonda che guardasse solo «non va in panico» non distinguerebbe un target che legge davvero da uno che rifiuta tutto all'ingresso, ed e' esattamente l'errore che il replay senza crash puo' nascondere. La tabella prende quindi tre punti diversi della catena: byte che non sono WKB (rifiuto dalla decodifica), una `GeometryCollection` che WKB rappresenta e Shapefile no (rifiuto dalla conversione), e un punto XY che attraversa e torna, con la lunghezza restituita maggiore di zero -- un contatore a zero sarebbe indistinguibile da un giro che non ha prodotto niente. Resta irraggiungibile il rifiuto «la conversione di una geometria ha prodotto NullShape»: `shape_to_wkb` restituisce `None` solo per `NullShape`, e `shape_from_wkb` non ne produce mai, come la sonda del suo gruppo verifica su tutte le sedici coppie costruibili.",
       "prova": [
@@ -506,8 +461,6 @@
     {
       "gruppo": "driver-shp::polygon_rings",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 5,
-      "raggiunto_da_replay": 5,
       "disposizione": "chiuso",
       "nota": "chiuso dalla stessa tabella, che copre i tre rifiuti -- nessun anello, anello sotto le quattro coordinate, anello non chiuso -- sia direttamente su `Polygon` sia attraverso `MultiPolygon`, dove il delegato viene chiamato in un punto diverso. Accanto, l'unica affermazione positiva della funzione: il **primo** anello e' l'esterno e gli altri no. Senza quella, marcare tutti gli anelli allo stesso modo lascerebbe verdi tutti i rifiuti.",
       "prova": [
@@ -528,8 +481,6 @@
     {
       "gruppo": "driver-shp::shapefile_source_path",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 5,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sui due rifiuti che una **directory** puo' produrre, tenuti distinti: «non e' un dataset» quando il suffisso non e' `*.shp.d`, e «dataset senza data.shp» quando lo e' ma manca il marker. Accanto, i due casi che la funzione non tocca -- un file e un percorso inesistente passano cosi' come sono -- e il verso positivo, dove un dataset completo risolve al proprio `data.shp`. Senza quest'ultimo, una funzione che rifiutasse ogni directory supererebbe la sonda.",
       "prova": [
@@ -544,8 +495,6 @@
     {
       "gruppo": "driver-filegdb::create",
       "file": "crates/driver-filegdb/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da `create_without_gdal_feature_is_typed` (5500b74): ramo semantico negativo, non strutturale ne' dipendente dall'ambiente.",
       "prova": [
@@ -560,8 +509,6 @@
     {
       "gruppo": "driver-shp::finish_batch",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sull'unico rifiuto della funzione. Mette insieme tre cose che arrivano da posti diversi -- lo schema del contratto, i costruttori delle colonne e il numero di righe osservate -- e Arrow pretende che concordino: un disaccordo qui produrrebbe un batch che il chiamante crede conforme al contratto e non lo e', cioe' esattamente la classe di difetto che il contratto esiste per escludere. Il caso provato e' uno schema che dichiara una colonna in piu' di quelle costruite. Il controllo positivo sta accanto e verifica le due quantita' che nessun errore esprime: il numero di righe, che viene dal conteggio osservato e non dalla lunghezza degli array, e il numero di colonne.",
       "prova": [
@@ -576,8 +523,6 @@
     {
       "gruppo": "driver-shp::open",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "l'entry point non decide quasi niente da se': la sua parte e' mettere in fila le validazioni e comporre il contratto, e ogni rifiuto e' una propagazione. Percio' e' chiuso su due proprieta' che le prove dei singoli gruppi non possono dare. La prima: i messaggi **escono** invariati invece di essere riscritti o inghiottiti lungo la strada -- provata su due catene diverse, le opzioni di diagnostica e l'inferenza dello schema, perche' passano da punti diversi della funzione. La seconda: il nome del layer e' il gambo del file, un dettaglio che nessun errore esprime e che chi legge il contratto vede per primo; senza fissarlo, un letterale al suo posto non romperebbe nulla. Le validazioni a monte hanno i propri gruppi, gia' chiusi: `shapefile_source_path`, `resolve_crs`, `from_options`, `infer_shp_schema`.",
       "prova": [
@@ -592,8 +537,6 @@
     {
       "gruppo": "driver-shp::write",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso su cinque cause che sono diverse per chi ripara il dato -- geometria assente, WKB non decodificabile, forma che Shapefile non rappresenta, tipo diverso da quello che il file ha gia', cella che il DBF non sa portare -- e su una proprieta' che nessun messaggio esprime: il rifiuto arriva **prima** di scrivere. `write` prepara tutte le righe e le consegna al writer solo se nessuna e' stata rifiutata, perche' un file con dentro meta' batch sarebbe peggio di nessun file. FINDING DEL GRUPPO: tre delle difese di `ShpWriter::write` non hanno input, e non per costruzione interna ma perche' `plenora-io-core::with_write_validation` avvolge il writer e decide prima. Byte che non sono WKB non arrivano al driver: la validazione li rifiuta come `conversion.invalid_geometry`, e la causa `shapefile.invalid_geometry` resta senza input. Un lotto con la colonna geometria di tipo Arrow diverso non passa il confronto con il contratto dichiarato, e «colonna geometria non binaria» resta senza input. La sonda misura **quale** causa arriva davvero invece di supporla, e la riga accanto mostra dove il driver decide da se': una `GeometryCollection` e' WKB valido, e solo Shapefile sa di non saperla rappresentare. IRRAGGIUNGIBILE anche «writer chiuso»: `finish` consuma `self: Box<Self>`, quindi dopo la chiusura non esiste un `write` da chiamare. IL RESIDUO E' CHIUSO, e chiudendolo e' emerso un ordine sbagliato: il conteggio delle righe stava **dopo** il ciclo che scrive le shape, quindi un lotto che avesse fatto traboccare il contatore sarebbe stato rifiutato a scrittura fatta. Lo staging viene comunque buttato e nessun dato esce, ma un limite che si constata invece di fermare e' un limite piu' debole. Il calcolo e' ora in `righe_dopo_il_lotto` e precede la scrittura, e due sonde lo dicono: una prova l'aritmetica con dei numeri, l'altra costruisce lo stato con il contatore a `u64::MAX` e verifica che il file di staging **non sia cresciuto** dopo il rifiuto. La conversione della cardinalita' del lotto resta senza input -- e' una `usize` verso `u64`, infallibile sui bersagli supportati -- e la sonda lo mostra con la conversione stessa invece che con un'asserzione.",
       "prova": [
@@ -628,8 +571,6 @@
     {
       "gruppo": "driver-xls::cell_at",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sui due modi in cui una colonna puo' non esistere, che sono difetti diversi: una colonna **prima** dell'inizio dichiarato non produce nemmeno un offset -- `checked_sub` fallisce -- mentre una oltre la fine produce un offset che la riga non contiene. La sonda assevera i due messaggi separatamente; confonderli manderebbe chi legge a cercare il difetto nel posto sbagliato. Accanto, le tre colonne dentro le dimensioni, con il valore atteso: senza, un `cell_at` che rifiutasse tutto supererebbe la tabella dei rifiuti.",
       "prova": [
@@ -644,8 +585,6 @@
     {
       "gruppo": "driver-xls::read_spool_data",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella che tiene separate le quattro ragioni di rifiuto, perche' dicono cose diverse a chi legge il log: un tag sconosciuto e' uno spool scritto da un'altra versione, un booleano che non e' ne' zero ne' uno e' un byte corrotto, un testo non UTF-8 e' un payload corrotto, un troncamento e' un file incompleto. I troncamenti sono provati su ogni ramo che legge un payload -- tag, intero, numero, booleano, lunghezza del testo, testo -- e non su uno solo: sono `read_spool_exact` distinti, e una fixture sola ne coprirebbe uno. Le sei accettazioni stanno accanto ai rifiuti perche' senza di loro una funzione che rifiutasse tutto supererebbe la tabella dei negativi. Resta irraggiungibile `usize::try_from(u32)` sulla lunghezza del testo, per la stessa ragione del gruppo `read_spool_geometry`: e' la larghezza dei tipi del bersaglio, verificata in un blocco `const`.",
       "prova": [
@@ -668,8 +607,6 @@
     {
       "gruppo": "driver-xls::read_spool_geometry",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella sui byte che lo spool puo' restituire. Il formato e' **nostro** -- scritto e riletto nella stessa operazione -- e il primo istinto sarebbe fidarsene; non si puo', perche' sta su disco, e un file temporaneo troncato (disco pieno, processo ucciso fra la scrittura e la rilettura) e' l'unico modo in cui la geometria di una riga puo' arrivare a meta'. I tre troncamenti sono tenuti separati -- nemmeno la lunghezza, lunghezza a meta', payload piu' corto del dichiarato -- perche' cadono su due `read_spool_exact` diversi e una sola fixture ne eserciterebbe uno solo. Le accettazioni fissano la distinzione che il campo di quattro byte porta da sola: `u32::MAX` e' l'assenza, zero e' una geometria vuota, e confonderle darebbe una colonna dove ogni riga senza geometria ne ha una vuota. Resta irraggiungibile `usize::try_from(u32)`: nessuna guardia a monte la ferma, e' la larghezza dei tipi del bersaglio a deciderlo, quindi la verifica sta in un blocco `const` e una piattaforma dove non vale non compila.",
       "prova": [
@@ -692,8 +629,6 @@
     {
       "gruppo": "driver-xls::write",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "`BoundedSpoolWriter::write`, chiuso distinguendo i tre rifiuti che mandano a fare cose diverse: la quota si alza con `--max-input-bytes`, l'overflow del contatore e' un difetto nostro, e l'errore di scrittura e' il disco. Un messaggio solo per tutti e tre manderebbe chi legge a cambiare l'opzione sbagliata. La quota e' provata sul confine inclusivo e sul byte successivo. L'overflow del contatore si raggiunge solo da uno stato che l'uso normale non produce, e la sonda lo costruisce direttamente -- il tipo e i suoi campi sono privati del modulo -- con la quota a `u64::MAX`, cosi' il controllo sul limite non puo' scattare per primo e il rifiuto misurato e' davvero quello del `checked_add`. L'errore del disco si produce con un descrittore aperto in sola lettura: la scrittura di un byte riesce perche' `BufWriter` accumula, e l'errore arriva allo svuotamento, il che esegue anche il `flush` di `BoundedSpoolWriter::finish`. DIFETTO TROVATO E CORRETTO IN QUESTO GRUPPO: la funzione chiedeva una prenotazione di spill per ogni fetta, compresa quella vuota, e `lease_spill(0)` e' un errore nel modello di budget. Un `.xlsx` conforme con una cella `<c t=\"inlineStr\"><is><t></t></is></c>` -- che `calamine` consegna come `Data::String(\"\")` -- veniva rifiutato con `ResourceLimit` e il messaggio «una lease deve essere maggiore di zero», mandando chi legge ad alzare una quota che non c'entrava. Ora una fetta vuota non prenota e non conta: zero byte scritti sono zero byte contati, e `write_all(&[])` era gia' senza effetto. La regressione passa da un file vero, non solo dal tipo. Resta irraggiungibile `u64::try_from(usize)`: e' la larghezza dei tipi del bersaglio, verificata in un blocco `const`.",
       "prova": [
@@ -722,8 +657,6 @@
     {
       "gruppo": "driver-xls::write_cell",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 4,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso su due fronti: le propagazioni, che sono raggiungibili, e i due rami difensivi del `match`, che non lo sono. Raggiungibili: un tipo Arrow senza resa JSON senza perdita non diventa una cella approssimata ma un `Unsupported`, e una stringa oltre il tetto per cella non viene troncata ma rifiutata dal formato -- con la **classe** dell'errore al posto del `Display` della dipendenza, che e' la ragione per cui `xls_err` esiste. Irraggiungibili: il braccio `other` e il rifiuto «numero non rappresentabile come f64 in XLSX». Per entrambi la guardia e' la stessa funzione, `driver-common::json_from_array`, che restituisce solo `Null`, `Bool`, `Number` o `String` oppure fallisce -- non esiste un percorso che consegni a `write_cell` un array o un oggetto JSON -- e i soli `Number` che costruisce vengono da `i64`, `u64` o `f64` finito, tutti convertibili con `as_f64`. Le due precondizioni sono eseguite, non argomentate: un aggregato Arrow viene rifiutato da `json_from_array`, e i tre estremi costruibili (`u64::MAX`, `i64::MIN`, `f64::MAX`) hanno `as_f64` pieno. Se una delle due cedesse, la sonda diventa rossa e i due rami vanno riclassificati.",
       "prova": [
@@ -746,8 +679,6 @@
     {
       "gruppo": "driver-shp::header_geometry",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso da una tabella sui **quattordici** `ShapeType` che un header puo' dichiarare: tredici traduzioni asserite valore per valore -- etichetta e tipi geometrici -- e il solo Multipatch rifiutato. Enumerarli tutti invece del solo rifiuto non e' zelo: un `header_geometry` che traducesse `PolygonZ` in `MultiLineString` lascerebbe verde una sonda puntata sul Multipatch, e produrrebbe un contratto di layer sbagliato su ogni poligono 3D letto.",
       "prova": [
@@ -762,8 +693,6 @@
     {
       "gruppo": "driver-shp::resolve_crs",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sui quattro incroci dei due assi -- il `.prj` c'e' o no, `--assume-crs` c'e' o no -- piu' il caso che li distingue: con il `.prj` presente l'identificatore puo' arrivare dall'opzione **o** dal WKT, e se non arriva da nessuno dei due il rifiuto e' `CrsUnresolved`, che e' un codice diverso da quello del caso senza `.prj`. La sonda assevera il codice, non la sola presenza di un errore, e verifica anche che il WKT del `.prj` resti conservato accanto all'identificatore: e' la fonte, e perderla renderebbe il CRS non piu' ricostruibile.",
       "prova": [
@@ -778,8 +707,6 @@
     {
       "gruppo": "driver-shp::shape_from_wkb",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso sull'unico rifiuto proprio della funzione -- la dimensionalita' ignota, che non ha una shape ESRI corrispondente -- e sulle sedici coppie (dimensionalita', topologia) che invece hanno una traduzione. Le sedici non sono un contorno: da loro dipende l'irraggiungibilita' registrata nel gruppo `driver-shp::__fuzz_wkb_roundtrip`, perche' ogni braccio costruisce una shape **concreta** e nessuno produce `NullShape`. La sonda esegue quella proprieta' invece di argomentarla: se un braccio futuro restituisse `NullShape`, diventa rossa. Le propagazioni da `point_m` e `point_z` erano gia' provate da `declared_dimensions_without_required_ordinates_are_rejected` e non sono contate qui.",
       "prova": [
@@ -794,8 +721,6 @@
     {
       "gruppo": "driver-shp::take_child",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 3,
       "disposizione": "chiuso",
       "nota": "chiuso dai tre casi annidati della tabella: membro con SRID proprio, membro con dimensioni diverse da quelle del padre, membro di tipo diverso da quello atteso. Sono le tre condizioni della guardia, una per ciascuna, e la terza e' anche cio' che rende difensivi i bracci `_ =>` di `topology_from_wkb`.",
       "prova": [
@@ -810,16 +735,12 @@
     {
       "gruppo": "driver-xls::classe_xlsx",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "difensivo",
       "nota": "il ramo `_ => \"altro\"` del vocabolario: raggiungibile solo se rust_xlsxwriter aggiunge varianti. Non e' morto, e' difensivo."
     },
     {
       "gruppo": "driver-xls::data",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "`BoundedSpoolWriter::data`, chiuso su una tabella che verifica il tag scritto per ogni variante di `calamine::Data` **e** la rileggibilita' di cio' che ha scritto: scrittura e rilettura sono due meta' dello stesso formato, e provarne una sola lascerebbe passare un tag rinumerato da una parte sola. Solo Empty diventa null. Float non finiti, date e durate native ed errori Excel sono rifiutati prima della consegna: le sonde valori verificano tutte le varianti di Data, anche attraverso workbook esterni nei calendari 1900 e 1904. Le tre varianti testuali (`String`, `DateTimeIso`, `DurationIso`) sono elencate una per una perche' condividono un braccio del `match` e una sola non direbbe che le altre due ci passano. IL RESIDUO E' CHIUSO estraendo la conversione in `lunghezza_dello_spool`, che prende la lunghezza come **argomento**: dove stava, provare il rifiuto su il testo avrebbe richiesto di allocare quattro gibibyte, e adesso si prova con un numero. Il confine e' verificato dai due lati -- `u32::MAX` byte entrano, il successivo no -- ed e' l'unico modo di sapere se sia incluso. Il messaggio resta distinto per i due chiamanti, perche' chi legge deve sapere se a non entrare sia una geometria o un testo: le due cose si riducono in modi diversi.",
       "prova": [
@@ -846,8 +767,6 @@
     {
       "gruppo": "driver-xls::geometry",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 3,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "`BoundedSpoolWriter::geometry`, chiuso sul giro completo invece che sui soli byte prodotti: una tabella che guardasse solo cio' che il codificatore scrive direbbe che e' coerente con se stesso, mentre qui ogni caso passa da `geometry` e torna da `read_spool_geometry`. Se i due si separassero -- una lunghezza scritta con l'ampiezza sbagliata, il marcatore rinumerato da una parte sola -- e' il giro a rompersi, non un'attesa scritta a mano. La distinzione provata e' quella che il campo di quattro byte porta da solo: `u32::MAX` per l'assenza, la lunghezza altrimenti; confonderle darebbe una colonna dove ogni riga senza geometria ne ha una vuota, che nel contratto non e' la stessa cosa. Il caso «geometria vuota» ha fatto emergere il difetto della prenotazione a lunghezza zero, corretto nel gruppo `driver-xls::write`. IL RESIDUO E' CHIUSO estraendo la conversione in `lunghezza_dello_spool`, che prende la lunghezza come **argomento**: dove stava, provare il rifiuto su la geometria avrebbe richiesto di allocare quattro gibibyte, e adesso si prova con un numero. Il confine e' verificato dai due lati -- `u32::MAX` byte entrano, il successivo no -- ed e' l'unico modo di sapere se sia incluso. Il messaggio resta distinto per i due chiamanti, perche' chi legge deve sapere se a non entrare sia una geometria o un testo: le due cose si riducono in modi diversi.",
       "prova": [
@@ -868,16 +787,12 @@
     {
       "gruppo": "driver-gpkg::la_classe_sqlite_traduce_ogni_variante_costruibile",
       "file": "crates/driver-gpkg/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "strutturale",
       "nota": "markup dentro un test verde: righe `use` e parentesi che LCOV nomina ma che non sono rami."
     },
     {
       "gruppo": "driver-shp::declare_input_total",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "**irraggiungibile**, e non per supposizione: il censimento lo dava chiudibile con un test parametrico, e scritto quel test il messaggio che arriva non e' quello del driver ma quello del wrapper comune, che confronta il layer con il `WritePlan` prima di delegare. Il rifiuto del driver -- «Shapefile supporta un solo layer» -- non e' raggiungibile dall'API pubblica, e `ShpWriter` non e' costruibile da fuori. La sonda assevera la firma di CHI rifiuta e pretende **l'assenza** del messaggio del driver: se un giorno la guardia del piano smettesse di precederlo, diventerebbe rossa invece di continuare a dichiarare un'irraggiungibilita' finita. E' la stessa lezione di `driver-xls::create`: un test che si accontenta di `is_err()` dichiara coperto un ramo asserendo il rifiuto di qualcun altro.",
       "prova": [
@@ -894,8 +809,6 @@
     {
       "gruppo": "driver-shp::shape_to_wkb",
       "file": "crates/driver-shp/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso separando l'assenza dal rifiuto. `NullShape` e' l'assenza di geometria **dichiarata dal formato**, non un errore: diventa `Ok(None)`, che a valle e' una riga senza geometria. Il Multipatch invece e' una forma che WKB non sa rappresentare in modo univoco -- le sue parti hanno una semantica di superficie che il modello piatto non porta -- e tradurlo comunque significherebbe scegliere una delle letture possibili senza dirlo. Le due cose escono dalla stessa funzione con lo stesso tipo di ritorno, e confonderle darebbe una riga senza geometria dove il file ne dichiarava una che non sappiamo scrivere. Il controllo positivo verifica anche che la dimensionalita' dichiarata sopravviva alla traduzione.",
       "prova": [
@@ -910,8 +823,6 @@
     {
       "gruppo": "driver-xls::encode_geometry_cell",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso separando due esiti che si somigliano e non lo sono. Una cella WKT vuota, o una coppia x/y con entrambe le coordinate assenti, dicono «questa riga non ha geometria» e producono `Ok(false)`, che a valle diventa un nullo. Una sola delle due coordinate e' invece un dato incompleto: accettarlo significherebbe inventare l'altra meta' o buttare via quella presente, e il rifiuto esiste per non fare ne' l'una ne' l'altra cosa. Le due meta' incomplete sono provate separatamente perche' cadono sullo stesso braccio `_` da due direzioni: con una fixture sola, invertire i due `coordinate_cell` non romperebbe nulla. La cella di soli spazi e' elencata accanto a quella vuota perche' e' il caso che una colonna «pulita a mano» produce piu' spesso del vuoto, e passa da `trim`, non da un confronto con la stringa vuota. Le accettazioni verificano che il buffer WKB venga davvero riempito: un `Ok(true)` con buffer vuoto passerebbe una tabella che guardasse solo il booleano.",
       "prova": [
@@ -926,8 +837,6 @@
     {
       "gruppo": "driver-xls::finish",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "il nome copre due funzioni omonime, e sono chiuse entrambe. `XlsWriterState::finish` ha tre rifiuti che dicono cose diverse a chi ha costruito il piano: manca la colonna geometria, la colonna c'e' ma non e' WKB, la colonna e' WKB ma contiene qualcosa che due numeri non descrivono. Il terzo e' il piu' facile da confondere con una perdita accettabile -- «scrivo il centroide» -- e il rifiuto e' la scelta opposta: l'encoding `xy` si chiede esplicitamente, e chiederlo su una LineString e' un piano sbagliato, non un dato sbagliato. Il caso della colonna non binaria e' costruito con **gli stessi metadati** della colonna vera e un tipo Arrow diverso: e' cio' che un piano costruito a mano puo' produrre, ed e' esattamente il `downcast` a doverlo fermare. Due accettazioni stanno accanto ai rifiuti -- un lotto WKB scritto su file vero, e lo stesso punto XY con encoding `xy` -- perche' senza di loro un `finish` che rifiutasse ogni geometria supererebbe la tabella. `BoundedSpoolWriter::finish` ha un solo ramo, lo svuotamento del buffer, ed e' eseguito dalla sonda del gruppo `driver-xls::write`: la scrittura di un byte riesce perche' `BufWriter` accumula, e l'errore arriva al `flush` su un descrittore aperto in sola lettura. Le due chiamate sono separate apposta, perche' un'asserzione «almeno una delle due fallisce» non avrebbe detto quale.",
       "prova": [
@@ -948,16 +857,12 @@
     {
       "gruppo": "driver-xls::la_classe_xlsx_traduce_ogni_variante_costruibile",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 0,
       "disposizione": "strutturale",
       "nota": "come sopra: markup dentro un test verde."
     },
     {
       "gruppo": "driver-xls::valida_valore_riferimento",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 2,
-      "raggiunto_da_replay": 2,
       "disposizione": "chiuso",
       "nota": "chiuso sul contratto che la funzione ha davvero, che **non** e' la conformita' del riferimento: e' un pre-filtro lessicale contro l'overflow di `calamine` (FZ-0). Ferma sia forme che non sa tokenizzare come lettere-poi-cifre, sia token che eccedono i massimi lessicali del formato -- tre lettere e sette cifre. L'overflow di `u32` diventa possibile soltanto a sette lettere o dieci cifre: non ogni valore rifiutato traboccherebbe, e la garanzia corretta e' che un riferimento conforme non viene rifiutato **per la sola lunghezza**. La sonda ha sbagliato in entrambi i versi prima di trovare questo confine: prima pretendeva il rifiuto di `AA`, poi lo chiamava riferimento valido; `AA` non e' uno `ST_CellRef`, ma e' innocuo per l'accumulatore e viene delegato al parser. La terza sezione censisce anche valori non conformi o dipendenti dal tipo dell'attributo -- fra cui `12`, `$A$1`, liste, `A:A`, `1:1`, `XFE1` e `A1048577` -- senza affermare che il driver li accetti: prova soltanto che oggi il pre-filtro li inoltra. `row@r`, `c@r`, `dimension@ref` e ogni altro attributo non qualificato chiamato `r` o `ref` arrivano dallo stesso punto senza il nome dell'elemento, quindi la grammatica specifica non e' esigibile qui. Portare quel contesto e fermare prima un valore oggi delegato sarebbe una modifica deliberata del confine, non una correzione implicita della sonda.",
       "prova": [
@@ -972,8 +877,6 @@
     {
       "gruppo": "driver-xls::dimensioni",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 1,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso insieme a `driver-xls::prossima_cella`: sono la stessa guardia, ripetuta sulle due vie di lettura di `LettoreCelleSorvegliato`. Il tipo promette che «dopo un fallimento il lettore viene scartato» sia una proprieta' del **tipo** e non una convenzione da ricordare: al primo errore il lettore cade e ogni chiamata successiva trova `None`. Nessun percorso del driver ci prova, perche' tutti propagano -- ed e' esattamente per questo che la riga non era mai stata eseguita: e' li' per un ciclo che non esiste ancora. La sonda costruisce lo stato invalidato direttamente: e' l'unico modo di raggiungerla senza far panicare `calamine` davvero, il tipo e il campo sono privati del modulo, e la prova vive accanto a cio' che prova invece di fingere di passare da un'API che non lo permette. Cio' che la sonda **non** prova, e che una prima stesura della nota affermava: che la guardia non sia a consumo. Partendo da `None` un `take()` e un `as_mut()` si comportano identicamente, quindi la ripetizione osserva che il rifiuto e' stabile, non quale forma abbia la guardia. Distinguerli vorrebbe partire da un lettore vivo e invalidarlo, cioe' far fallire `calamine` davvero.",
       "prova": [
@@ -988,8 +891,6 @@
     {
       "gruppo": "driver-xls::prossima_cella",
       "file": "crates/driver-xls/src/lib.rs",
-      "righe": 1,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "chiuso insieme a `driver-xls::dimensioni`: sono la stessa guardia, ripetuta sulle due vie di lettura di `LettoreCelleSorvegliato`. Il tipo promette che «dopo un fallimento il lettore viene scartato» sia una proprieta' del **tipo** e non una convenzione da ricordare: al primo errore il lettore cade e ogni chiamata successiva trova `None`. Nessun percorso del driver ci prova, perche' tutti propagano -- ed e' esattamente per questo che la riga non era mai stata eseguita: e' li' per un ciclo che non esiste ancora. La sonda costruisce lo stato invalidato direttamente: e' l'unico modo di raggiungerla senza far panicare `calamine` davvero, il tipo e il campo sono privati del modulo, e la prova vive accanto a cio' che prova invece di fingere di passare da un'API che non lo permette. Cio' che la sonda **non** prova, e che una prima stesura della nota affermava: che la guardia non sia a consumo. Partendo da `None` un `take()` e un `as_mut()` si comportano identicamente, quindi la ripetizione osserva che il rifiuto e' stabile, non quale forma abbia la guardia. Distinguerli vorrebbe partire da un lettore vivo e invalidarlo, cioe' far fallire `calamine` davvero.",
       "prova": [
@@ -1004,8 +905,6 @@
     {
       "gruppo": "plenora-io-tools::installa_gestore_dei_segnali",
       "file": "crates/plenora-io-tools/src/lib.rs",
-      "righe": 1,
-      "raggiunto_da_replay": 0,
       "disposizione": "chiuso",
       "nota": "la `std::process::exit` del secondo Ctrl+C. La **decisione** che ci porta -- primo segnale annulla, successivo esce -- e' provata da tre sonde su `reagisci_al_segnale`, verificate per controprova. Resta va la chiamata a `exit`, e chiuderla ha richiesto due tentativi. IL PRIMO TENTATIVO E' STATO RITIRATO: la barriera che rendeva deterministica la sonda era una riga di conferma scritta dal gestore su `stderr`. Funzionava, e rompeva il contratto -- `stderr` porta **un solo documento JSON**, e chi lo legge con un parser sull'intero flusso trovava una riga di testo davanti. Peggio: la sonda che avrebbe dovuto accorgersene era stata riscritta per analizzare soltanto l'ultima riga, cioe' resa compatibile con la riga di troppo invece di rifiutarla. E' la compensazione che questo censimento esiste per escludere, e a trovarla e' stata una revisione. IL SECONDO TENTATIVO paga la barriera su un canale **privato della sonda**: un file il cui percorso il figlio riceve in una variabile d'ambiente sua. Nessun flusso pubblico lo vede. Il figlio e' il binario di test rieseguito con il filtro della funzione fixture, e il gestore che installa e' lo **stesso** della CLI, perche' `src/segnali.rs` e' incluso da `main.rs` e dalla sonda -- lo stesso file, non una copia, che sarebbe potuta divergere lasciando la sonda a provare un gestore inesistente. Nessun binario nuovo entra negli artefatti: un `src/bin` finirebbe nella release, e una fixture di test non ci va. IL FIGLIO NON HA UNA PIPELINE: aspetta e basta. Quindi il primo segnale non lo puo' far uscire, e se il processo muore e' perche' il secondo ha preso il ramo dell'uscita -- e' cio' che rende il risultato una proprieta' invece di una corsa, insieme all'asserzione esplicita che fra i due segnali il figlio e' vivo. Verificata per controprova (un figlio che esce da solo al primo segnale la rende rossa, con il messaggio che nomina la proprieta') e su dieci corse consecutive. Il replay del fuzzer non raggiunge questo ramo per costruzione: i target non eseguono la CLI. AGGIORNAMENTO: il ramo del gestore non installabile stampava un avviso **testuale** su `stderr`. Non era raggiungibile da un uso normale -- la CLI installa una volta sola -- ma se lo fosse stato avrebbe messo una riga davanti alla busta, rompendo il contratto del documento unico proprio nel caso in cui l'avviso conta di piu': quando il comando fallisce e lo staging resta sul disco. Ora e' un rifiuto **tipizzato** e il comando non parte; il costo -- la CLI si rifiuta di lavorare dove i segnali non si armano -- e' dichiarato, e la strada alternativa, se un giorno servisse, e' una diagnostica pubblica versionata e non il ritorno alla riga di testo. Il ramo e' ora **coperto**: la sonda lo raggiunge installando due volte, perche' `ctrlc` ammette un gestore per processo e il secondo tentativo e' l'unico modo di far fallire `set_handler` senza una piattaforma che non lo supporti.",
       "prova": [

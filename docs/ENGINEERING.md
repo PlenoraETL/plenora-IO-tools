@@ -302,10 +302,7 @@ per volta:
 
 **Sono cinque, e la quinta è quella che si dimentica**: `asan-filegdb.json`
 porta la stessa impronta del perimetro FileGDB, quindi resta rossa da sola dopo
-che le quattro profondità sono tornate verdi. Se la sua corsa cambia
-`contatori_di_copertura`, il valore va allineato anche in
-`assurance/current-state.json` (`chiuso.fuzz_filegdb`), perché
-`stato.fonti-legate` pretende che i due coincidano.
+che le quattro profondità sono tornate verdi.
 
 Le misure si rifanno **dopo** aver finito ogni modifica al codice, non durante:
 gli artefatti registrano anche la riga di ciascun simbolo, quindi invecchiano
@@ -816,11 +813,9 @@ I file strutturati conservati esprimono politiche, pin o evidenze:
 
 | Percorso | Contenuto | Gate |
 |---|---|---|
-| `assurance/current-state.json` | riepilogo storico delle campagne | documento, non autorizza release |
 | `assurance/registries/dependency-exceptions.json` | advisory accettati, con condizione di chiusura | `audit_ignores.py`, CI |
 | `assurance/registries/vendor-{dxf,gdal}-fork.json` | provenienza dei fork | `check_{dxf,gdal}_fork.py` |
 | `assurance/registries/assurance-n1-copertura-negativa.json` | rami negativi | `check_assurance_n1*.py` |
-| `assurance/campagne-copertura.json` | il verbale della dimostrazione di riproducibilità della copertura | nessuno: è un fatto passato, non una fonte |
 | `assurance/registries/distribuzione-matrice.json` | piattaforme, profili, layout e contratto del runtime GDAL | nessuno ancora: il gate nasce con il primo artefatto |
 | `release/cli-protocol-v2.json` | le sei buste della CLI | suite Rust/SDK, CI |
 | `assurance/evidence/checkpoint-<sha>.json` | campagne già eseguite | documenti storici |
@@ -845,7 +840,7 @@ ridotto lascerebbe la riconciliazione a dichiarare passi di cui non resta
 traccia. `coverage_diff.log` ne fa parte, quindi la diagnostica differenziale è
 obbligatoria per qualificare: un'evidenza descrive una corsa completa.
 
-L'evidenza citata da `current-state.json` è verificata **nella propria coerenza
+L'evidenza di un checkpoint è verificata **nella propria coerenza
 interna** prima di essere usata come fonte: una sola revisione fra inizio e
 fine, una sola impronta, conteggi dei passi che tornano fra loro e con un esito
 superato, misure che non lo contraddicono, e digest degli artefatti ricalcolato
