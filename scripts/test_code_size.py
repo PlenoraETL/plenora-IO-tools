@@ -32,6 +32,26 @@ class IlConteggioDiUnFile(unittest.TestCase):
     def test_un_file_senza_prove_e_tutto_prodotto(self) -> None:
         self.assertEqual(self.conta("fn a() {}\nfn b() {}\n"), (2, 0))
 
+    def test_vuote_e_commenti_non_sono_codice(self) -> None:
+        """Dal 06/12/2026 il prodotto si misura in righe di codice: la
+        documentazione non deve pesare sul tetto, altrimenti il tetto la
+        scoraggia. Le prove restano in righe fisiche."""
+        prodotto, prove = self.conta(
+            "//! modulo\n"
+            "\n"
+            "/// documentazione\n"
+            "fn a() {}\n"
+            "    // commento indentato\n"
+            "fn b() {} // commento in coda: la riga e' codice\n"
+            "#[cfg(test)]\n"
+            "mod sonde {\n"
+            "\n"
+            "    // commento\n"
+            "    fn c() {}\n"
+            "}\n"
+        )
+        self.assertEqual((prodotto, prove), (2, 6))
+
     def test_il_modulo_di_prove_non_e_prodotto(self) -> None:
         prodotto, prove = self.conta(
             "fn a() {}\n"
@@ -42,7 +62,7 @@ class IlConteggioDiUnFile(unittest.TestCase):
             "    fn c() {}\n"
             "}\n"
         )
-        self.assertEqual((prodotto, prove), (2, 5))
+        self.assertEqual((prodotto, prove), (1, 5))
 
     def test_cio_che_segue_il_modulo_torna_prodotto(self) -> None:
         """Un file con le prove **in mezzo** non perde la coda.
