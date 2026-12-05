@@ -66,7 +66,7 @@ FUORI_DAL_PRODOTTO = {"plenora-bench", "plenora-fuzz"}
 #: L'attributo che apre un modulo di prove. Si accettano le forme con
 #: `cfg(test)` e `cfg(all(test, ...))`, che e' come sono scritte quelle
 #: condizionate a una feature.
-APRE_LE_PROVE = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
+APRE_LE_PROVE = re.compile(r"^\s*#\[cfg\((?:all\(|any\()?test\b")
 
 #: Una riga vuota o di solo commento (`//`, `///`, `//!`): non e' codice.
 NON_CODICE = re.compile(r"^\s*(?://|$)")

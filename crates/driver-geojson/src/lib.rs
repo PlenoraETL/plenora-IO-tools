@@ -20,7 +20,10 @@ use serde_json::Value as JsonValue;
 use plenora_io_model::diagnostics::DiagnosticCause;
 pub(crate) mod geometry;
 
-pub use geometry::{wkb_from_gj_value, write_geo_geojson};
+// Convertitore e scrittore usati da prove e fuzzer, non dal prodotto.
+#[cfg(any(test, feature = "sonde"))]
+#[doc(hidden)]
+pub mod sonde_geo;
 // La deserializzazione limitata durante il parse (S12): usata da qui,
 // non esposta. Il confine pubblico resta la lettura del dataset.
 pub(crate) mod geometria_progressiva;
@@ -45,8 +48,8 @@ use serde::de::{
 use serde::Deserialize;
 
 use driver_common::{
-    classify_i64, classify_u64, geometry_field, geometry_index, ColType, InferredColumnBuilder,
-    ObservedValueClass, ValidatedArray, OGC_CRS84,
+    classify_i64, classify_u64, geometry_field, ColType, InferredColumnBuilder, ObservedValueClass,
+    ValidatedArray, OGC_CRS84,
 };
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
@@ -135,12 +138,7 @@ impl FormatDriver for GeoJsonDriver {
             ))),
             Some(geometria),
         );
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&path);
         plenora_io_core::with_read_budget(
             Box::new(GeoJsonDataset {
                 path,
@@ -165,22 +163,13 @@ impl FormatDriver for GeoJsonDriver {
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
-        let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("GeoJSON: un solo layer per file nella v1"),
-            ));
-        }
-        let staging = StagedFile::new(
-            &path,
-            opts.durable,
-            opts.max_output_bytes(),
-            opts.budget().context(),
-        )?
-        .for_dataset(*DESCRIPTOR.files())?;
+        let path = self.destinazione_a_un_layer(
+            sink,
+            plan,
+            true,
+            "GeoJSON: un solo layer per file nella v1",
+        )?;
+        let staging = StagedFile::per_dataset(&path, opts, &DESCRIPTOR)?;
         let mut writer = BufWriter::new(staging.reopen()?);
         writer.write_all(b"{\"type\":\"FeatureCollection\",\"features\":[")?;
         with_write_validation(
@@ -234,15 +223,7 @@ impl OpenDatasetHandle for GeoJsonDataset {
         let (indices, layer) = verified.projection();
         let include_geometry = indices.binary_search(&0).is_ok();
         let property_names = self.cols.iter().map(|(name, _)| name.clone()).collect();
-        let cols = indices
-            .iter()
-            .filter_map(|&index| {
-                index
-                    .checked_sub(1)
-                    .and_then(|column_index| self.cols.get(column_index))
-                    .cloned()
-            })
-            .collect();
+        let cols = verified.colonne_proiettate(1, &self.cols);
         let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let mut quote = self.quote;
         if let plenora_io_core::ReadScope::AcceptedRows(n) = request.scope {
@@ -1753,18 +1734,8 @@ struct GeoJsonWriter {
 
 impl FormatWriter for GeoJsonWriter {
     fn write(&mut self, batch: &RecordBatch) -> Result<()> {
-        let cells = ValidatedArray::columns(batch.columns())?;
-        let schema = batch.schema();
-        let geom_idx = geometry_index(&schema).ok_or_else(|| {
-            err(&PublicMessage::Curated(
-                "nessuna colonna geometria geoarrow.wkb",
-            ))
-        })?;
-        let geom_col = batch
-            .column(geom_idx)
-            .as_any()
-            .downcast_ref::<BinaryArray>()
-            .ok_or_else(|| err(&PublicMessage::Curated("colonna geometria non binaria")))?;
+        let (cells, schema, geom_idx, geom_col) =
+            driver_common::celle_con_geometria(batch, "geojson")?;
         let limits = self.wkb_limits;
         let w = self
             .writer
@@ -1794,13 +1765,7 @@ impl FormatWriter for GeoJsonWriter {
             plenora_io_core::loss_table::NativeDriver::GeoJson,
             self.staging.path()?,
         )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(self.loss)
     }
 }
 

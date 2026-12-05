@@ -575,7 +575,7 @@ fn check_wkb(data: &[u8]) -> Result<(), String> {
 /// geo → `write_geo_geojson` → `geojson::Geometry` → `wkb_from_gj_value` → geo.
 fn geojson_geom_roundtrip(g: &Geometry<f64>) -> Result<(), String> {
     let mut json: Vec<u8> = Vec::new();
-    if driver_geojson::write_geo_geojson(&mut json, g).is_err() {
+    if driver_geojson::sonde_geo::write_geo_geojson(&mut json, g).is_err() {
         return Ok(()); // Err legittimo (es. Z/M): niente da verificare
     }
     let geom: geojson::Geometry = serde_json::from_slice(&json).map_err(|e| {
@@ -585,7 +585,7 @@ fn geojson_geom_roundtrip(g: &Geometry<f64>) -> Result<(), String> {
         )
     })?;
     let mut wkb = Vec::new();
-    driver_geojson::wkb_from_gj_value(&geom.value, &mut wkb, LIM.max_cell_bytes)
+    driver_geojson::sonde_geo::wkb_from_gj_value(&geom.value, &mut wkb, LIM.max_cell_bytes)
         .map_err(|e| format!("wkb_from_gj_value fallisce sul nostro output: {e}"))?;
     let g2 = from_wkb(&wkb, &LIM)
         .map_err(|e| format!("WKB da wkb_from_gj_value non decodificabile: {e}"))?;
@@ -608,7 +608,7 @@ fn geojson_geom_roundtrip(g: &Geometry<f64>) -> Result<(), String> {
 fn check_gj_value(v: &geojson::GeometryValue) -> Result<(), String> {
     let mut wkb = Vec::new();
     // Se produce WKB (Ok), dev'essere decodificabile; Err = rifiuto pulito.
-    if driver_geojson::wkb_from_gj_value(v, &mut wkb, LIM.max_cell_bytes).is_ok() {
+    if driver_geojson::sonde_geo::wkb_from_gj_value(v, &mut wkb, LIM.max_cell_bytes).is_ok() {
         from_wkb(&wkb, &LIM)
             .map_err(|e| format!("wkb_from_gj_value produce WKB indecodificabile: {e}"))?;
     }

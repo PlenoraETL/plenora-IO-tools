@@ -796,12 +796,7 @@ fn open_arrow_parquet(
     let schema = plenora_io_model::primary::emit(schema, primary)?;
     let contract = plenora_io_model::contract::DataContract::new(schema, geometry);
     let out_schema = contract.schema.clone();
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-        .unwrap_or("layer")
-        .to_owned();
+    let name = driver_common::nome_del_layer(path);
     plenora_io_core::with_read_budget(
         Box::new(GeoParquetDataset {
             righe,
@@ -912,12 +907,7 @@ impl FormatDriver for GeoParquetDriver {
             &contract.schema,
         );
         let out_schema = contract.schema.clone();
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&path);
         let layer = LayerContract {
             id: LayerId(0),
             name,
@@ -954,12 +944,12 @@ impl FormatDriver for GeoParquetDriver {
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
-        let path = self.prepare_sink(sink)?;
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("GeoParquet: un solo layer per dataset nella v1"),
-            ));
-        }
+        let path = self.destinazione_a_un_layer(
+            sink,
+            plan,
+            false,
+            "GeoParquet: un solo layer per dataset nella v1",
+        )?;
         let layer = &plan.layers[0];
         let schema = layer.contract.schema.clone();
         let geom_idx = plenora_io_core::capabilities::write_geometry_index(&layer.contract)?;
@@ -1026,13 +1016,7 @@ impl FormatDriver for GeoParquetDriver {
                 None,
             )
         };
-        let staging = StagedFile::new(
-            &path,
-            opts.durable,
-            opts.max_output_bytes(),
-            opts.budget().context(),
-        )?
-        .for_dataset(*DESCRIPTOR.files())?;
+        let staging = StagedFile::per_dataset(&path, opts, &DESCRIPTOR)?;
         // Row group da 64k righe: statistiche min/max abbastanza granulari da
         // rendere efficace il row-group pruning in lettura (Fase 2C).
         let props = WriterProperties::builder()
@@ -1938,13 +1922,7 @@ impl FormatWriter for GeoParquetWriter {
             NativeDriver::GeoParquet,
             self.staging.path()?,
         )?;
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(loss)
     }
 }
 

@@ -30,7 +30,10 @@ DICHIARAZIONE = re.compile(
     re.M,
 )
 
-E_DI_PROVA = re.compile(r"#\[cfg\((?:all\()?test\b")
+# `cfg(test)`, `cfg(all(test, ...))` e `cfg(any(test, feature = "..."))`: un
+# modulo compilato solo nelle prove o in uno strumento di misura (il fuzzer, con
+# una feature) non e' prodotto (regola del 06/12/2026).
+E_DI_PROVA = re.compile(r"#\[cfg\((?:all\(|any\()?test\b")
 
 def _file_del_modulo(genitore: pathlib.Path, nome: str) -> pathlib.Path | None:
     """Dove vive `mod nome;` dichiarato dentro `genitore`.

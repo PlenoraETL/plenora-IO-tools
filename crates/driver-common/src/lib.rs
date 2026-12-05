@@ -21,16 +21,17 @@ mod wkt_progressivo;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use arrow_array::builder::{BooleanBuilder, Float64Builder, Int64Builder, StringBuilder};
 use arrow_array::{
-    Array, ArrayRef, BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array, StringArray,
-    Time32MillisecondArray, Time32SecondArray, Time64MicrosecondArray, Time64NanosecondArray,
-    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
-    TimestampSecondArray,
+    Array, ArrayRef, BinaryArray, BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array,
+    RecordBatch, StringArray, Time32MillisecondArray, Time32SecondArray, Time64MicrosecondArray,
+    Time64NanosecondArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray,
 };
-use arrow_schema::{DataType, Field, Schema, TimeUnit};
+use arrow_schema::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use serde_json::{Number, Value as JsonValue};
 
 use plenora_io_model::geometry::{
@@ -612,6 +613,74 @@ pub fn colonna_per_nome<S: AsRef<str>>(intestazione: &[S], nome: &str) -> Colonn
 }
 
 /// Indice della prima colonna dichiarata come geometria `GeoArrow` WKB.
+/// Celle verificate, schema e colonna geometria (indice e array) se il contratto la porta.
+pub type CelleEGeometria<'b> = (
+    Vec<ValidatedArray>,
+    SchemaRef,
+    Option<usize>,
+    Option<&'b BinaryArray>,
+);
+/// Come [`CelleEGeometria`], con la geometria obbligatoria.
+pub type CelleConGeometria<'b> = (Vec<ValidatedArray>, SchemaRef, usize, &'b BinaryArray);
+
+/// Le celle verificate di un batch in scrittura, con la colonna geometria se il
+/// contratto la porta: la testa di ogni `write` che serializza riga per riga.
+/// `formato` e' il tag del driver nel messaggio d'errore.
+/// # Errors
+/// Celle non valide, o colonna geometria che non e' un `BinaryArray`.
+pub fn celle_e_geometria<'b>(
+    batch: &'b RecordBatch,
+    formato: &'static str,
+) -> Result<CelleEGeometria<'b>> {
+    let cells = ValidatedArray::columns(batch.columns())?;
+    let schema = batch.schema();
+    let geom_idx = geometry_index(&schema);
+    let geom_col = geom_idx
+        .map(|index| {
+            batch
+                .column(index)
+                .as_any()
+                .downcast_ref::<BinaryArray>()
+                .ok_or_else(|| {
+                    PlenoraIoError::formato_redatto(
+                        formato,
+                        &PublicMessage::Curated("colonna geometria non binaria"),
+                    )
+                })
+        })
+        .transpose()?;
+    Ok((cells, schema, geom_idx, geom_col))
+}
+
+/// Come [`celle_e_geometria`], per i formati che senza geometria non scrivono.
+/// # Errors
+/// Quelli di [`celle_e_geometria`], piu' l'assenza della colonna geometria.
+pub fn celle_con_geometria<'b>(
+    batch: &'b RecordBatch,
+    formato: &'static str,
+) -> Result<CelleConGeometria<'b>> {
+    let (cells, schema, geom_idx, geom_col) = celle_e_geometria(batch, formato)?;
+    match (geom_idx, geom_col) {
+        (Some(index), Some(column)) => Ok((cells, schema, index, column)),
+        _ => Err(PlenoraIoError::formato_redatto(
+            formato,
+            &PublicMessage::Curated("nessuna colonna geometria geoarrow.wkb"),
+        )),
+    }
+}
+
+/// Il nome del layer di un dataset a file singolo: lo stem del percorso.
+/// Motivo fallback: nome diagnostico stabile quando la sorgente non offre un
+/// nome leggibile.
+#[must_use]
+pub fn nome_del_layer(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        // Motivo fallback: nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
+        .unwrap_or("layer")
+        .to_owned()
+}
+
 #[must_use]
 pub fn geometry_index(schema: &Schema) -> Option<usize> {
     schema

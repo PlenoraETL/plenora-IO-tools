@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arrow_array::builder::BinaryBuilder;
-use arrow_array::{Array, ArrayRef, BinaryArray, RecordBatch};
+use arrow_array::{Array, ArrayRef, RecordBatch};
 use arrow_schema::{Field, Schema, SchemaRef};
 use calamine::{open_workbook_from_rs, Data, Reader, Xlsx, XlsxCellReader};
 use rust_xlsxwriter::Workbook;
@@ -35,8 +35,7 @@ use driver_common::geometry_field;
 use driver_common::tabular_geometry::{self, TabularGeometry};
 use driver_common::wkt_lossless::{format_wkt, parse_wkt_bounded};
 use driver_common::{
-    classify_i64, geometry_index, ColType, InferredColumnBuilder, ObservedValueClass,
-    ValidatedArray,
+    classify_i64, ColType, InferredColumnBuilder, ObservedValueClass, ValidatedArray,
 };
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
@@ -858,20 +857,8 @@ impl FormatWriter for XlsWriterState {
         let mut empty_cells = BTreeSet::new();
 
         for batch in &self.batches {
-            let cells = ValidatedArray::columns(batch.columns())?;
-            let schema = batch.schema();
-            let geom_idx = geometry_index(&schema);
-            let geom_col = geom_idx
-                .map(|index| {
-                    batch
-                        .column(index)
-                        .as_any()
-                        .downcast_ref::<BinaryArray>()
-                        .ok_or_else(|| {
-                            err(&PublicMessage::Curated("colonna geometria non binaria"))
-                        })
-                })
-                .transpose()?;
+            let (cells, schema, geom_idx, geom_col) =
+                driver_common::celle_e_geometria(batch, "xls")?;
 
             if !wrote_header {
                 let mut col: u16 = 0;

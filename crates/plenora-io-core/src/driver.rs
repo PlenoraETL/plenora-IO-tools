@@ -645,6 +645,31 @@ pub trait FormatDriver: Send + Sync {
         self.descriptor().files().ensure_absent(&path)?;
         Ok(path)
     }
+    /// La destinazione di un formato «un solo layer per file»: il dataset deve
+    /// essere assente, la sola destinazione pure se `rifiuta_esistente`, e il
+    /// piano porta un layer solo. L'ordine dei controlli e' quello che ogni
+    /// driver faceva da se': destinazione, poi piano.
+    /// # Errors
+    /// Destinazione o companion presenti, oppure piano con piu' di un layer
+    /// (`un_solo_layer` e' il testo del rifiuto, proprio del formato).
+    fn destinazione_a_un_layer(
+        &self,
+        sink: Sink,
+        plan: &WritePlan,
+        rifiuta_esistente: bool,
+        un_solo_layer: &'static str,
+    ) -> Result<std::path::PathBuf> {
+        let path = self.prepare_sink(sink)?;
+        if rifiuta_esistente && path.exists() {
+            return Err(PlenoraIoError::destinazione_esistente());
+        }
+        if plan.layers.len() != 1 {
+            return Err(PlenoraIoError::non_supportato_redatto(
+                &PublicMessage::Curated(un_solo_layer),
+            ));
+        }
+        Ok(path)
+    }
 
     fn descriptor(&self) -> &FormatDescriptor;
     /// Apre header, schema e CRS consumando le opzioni per valore affinché il preflight possa

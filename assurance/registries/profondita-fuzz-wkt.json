@@ -110,5 +110,13 @@
     }
   ],
   "non_e_qui": "la verifica semantica. Che un ramo sia raggiunto non dice che il suo contratto sia rispettato: a dirlo sono le sonde di `driver-common`, che chiamano lo stesso entry point e confrontano l'insieme accettato con quello del parser precedente.",
-  "regola_release_9": "Il replay finito non sostituisce questa misura: requisiti, impronta e confine GDAL restano obbligatori. Nessuna nuova misura attestata dalla modifica di policy."
+  "regola_release_9": "Il replay finito non sostituisce questa misura: requisiti, impronta e confine GDAL restano obbligatori. Nessuna nuova misura attestata dalla modifica di policy.",
+  "rimisurazione_dovuta": {
+    "perche": "Lotto colla del 06/12/2026 (piani/io-lotto-colla-resoconto-06-12.md): helper comuni in driver-common e code dei driver riscritte a comportamento invariato; il perimetro e' cambiato senza una nuova misura. Rinvio a scadenza (regola di famiglia del 05/12/2026): il notturno rimisura comunque.",
+    "impronta_della_misura": "b11cc3adadb26e805077a87dd2ca1b6576c001990c322b0e4ac40be09489f5ad",
+    "valida_fino_a": "2027-01-31",
+    "non_promette": "La misura del 05/12 (v12.1.0) non qualifica questo perimetro. Nessuna nuova misura fuzz/ASan eseguita.",
+    "quando": "Al prossimo notturno (job profondita): committare l'artefatto fresco e togliere il rinvio.",
+    "comando": "scripts/fuzz-profondita.sh wkt_parse"
+  }
 }

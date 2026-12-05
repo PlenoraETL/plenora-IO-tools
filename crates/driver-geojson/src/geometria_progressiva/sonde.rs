@@ -387,7 +387,7 @@ fn come_prima(testo: &str) -> plenora_io_model::Result<plenora_io_model::wkb::Wk
             "geometria GeoJSON non valida",
         ))
     })?;
-    crate::geometry::converti_per_confronto(&gj.value)
+    crate::sonde_geo::converti_per_confronto(&gj.value)
 }
 
 /// Il corpus, generato per combinazione.

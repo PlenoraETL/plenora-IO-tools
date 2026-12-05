@@ -103,6 +103,19 @@ class IlConteggioDiUnFile(unittest.TestCase):
         )
         self.assertEqual((prodotto, prove), (1, 4))
 
+    def test_la_forma_any_test_feature_e_prove(self) -> None:
+        """`#[cfg(any(test, feature = "sonde"))]` apre delle prove: il modulo e'
+        compilato solo nelle prove o in uno strumento di misura, mai nei
+        binari spediti (regola del 06/12/2026)."""
+        prodotto, prove = self.conta(
+            "#[cfg(any(test, feature = \"sonde\"))]\n"
+            "mod sonde {\n"
+            "    fn c() {}\n"
+            "}\n"
+            "fn dopo() {}\n"
+        )
+        self.assertEqual((prodotto, prove), (1, 4))
+
     def test_un_cfg_che_non_e_test_resta_prodotto(self) -> None:
         """`#[cfg(windows)]` non apre delle prove.
 

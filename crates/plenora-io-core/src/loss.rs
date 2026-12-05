@@ -480,6 +480,17 @@ impl LossReport {
 
     /// La porta degli esempi: filtro di ammissibilita', poi trattenimento
     /// canonico con sfratto della maggiore.
+    /// Una coercizione di tipo su un attributo, contata e con il suo esempio:
+    /// la stessa voce la registrano il piano di scrittura e la rilettura.
+    pub fn coercizione_di_tipo(&mut self, posizione: Posizione, contesto: &str) {
+        self.record("coercion tipo attributo", 1);
+        self.add_example(LossExample {
+            category: "coercion tipo attributo".to_owned(),
+            posizione,
+            context: contesto.to_owned(),
+        });
+    }
+
     pub fn add_example(&mut self, example: LossExample) {
         if !example.ammissibile() {
             self.esattezza_persa = true;

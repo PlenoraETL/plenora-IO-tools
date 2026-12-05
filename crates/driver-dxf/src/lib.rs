@@ -484,12 +484,7 @@ impl FormatDriver for DxfDriver {
         let crs = resolve_dxf_crs(&drawing, &opts)?;
         let loss = walker.loss.clone();
         let contract = dxf_contract(crs.clone(), stats.dimensions(), stats.geometry_types)?;
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&path);
         let mut layers = vec![LayerContract {
             id: LayerId(0),
             name,
@@ -551,15 +546,7 @@ impl FormatDriver for DxfDriver {
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
-        let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("DXF: un solo layer per file"),
-            ));
-        }
+        let path = self.destinazione_a_un_layer(sink, plan, true, "DXF: un solo layer per file")?;
         let mut drawing = Drawing::new();
         let geometry = plan.layers[0].contract.geometry.as_ref().ok_or_else(|| {
             err(&PublicMessage::Curated(

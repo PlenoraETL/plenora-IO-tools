@@ -358,12 +358,7 @@ impl FormatDriver for CsvDriver {
         }
         let schema: SchemaRef = Arc::new(Schema::new(fields));
         let contract = driver_common::schema_assembly::contract(schema, geometry_contract);
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&path);
         plenora_io_core::with_read_budget(
             Box::new(CsvDataset {
                 loss,
@@ -410,12 +405,8 @@ impl FormatDriver for CsvDriver {
                 }
             }
         }
-        let path = self.prepare_sink(sink)?;
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("CSV: un solo layer per file"),
-            ));
-        }
+        let path =
+            self.destinazione_a_un_layer(sink, plan, false, "CSV: un solo layer per file")?;
         // Prima: `matches!(..., Some("xy"))`, cioe' qualunque valore diverso
         // da "xy" — compreso "XY", "WKB" o un refuso — significava WKT senza
         // dirlo. Ora le due grafie ammesse sono trattate come due casi, e
@@ -427,13 +418,7 @@ impl FormatDriver for CsvDriver {
             FormatOptions::new(&DESCRIPTOR, &opts.format_options).text("geometry_encoding"),
             Some("xy")
         );
-        let staging = StagedFile::new(
-            &path,
-            opts.durable,
-            opts.max_output_bytes(),
-            opts.budget().context(),
-        )?
-        .for_dataset(*DESCRIPTOR.files())?;
+        let staging = StagedFile::per_dataset(&path, opts, &DESCRIPTOR)?;
         let writer = wire::Writer::new(
             staging.reopen()?,
             delimiter(&opts.format_options).ok_or_else(delimiter_non_valido)?,
@@ -507,15 +492,7 @@ impl OpenDatasetHandle for CsvDataset {
     ) -> Result<Box<dyn LayerReader>> {
         let (indices, layer) = verified.projection();
         let include_geometry = self.geom.is_some() && indices.binary_search(&0).is_ok();
-        let attrs = indices
-            .iter()
-            .filter_map(|&index| {
-                index
-                    .checked_sub(usize::from(self.geom.is_some()))
-                    .and_then(|attr_index| self.attrs.get(attr_index))
-                    .copied()
-            })
-            .collect();
+        let attrs = verified.colonne_proiettate(usize::from(self.geom.is_some()), &self.attrs);
         let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let reader = spawn_parser(
             SorgenteCsv {
@@ -1105,13 +1082,7 @@ impl FormatWriter for CsvWriter {
             plenora_io_core::loss_table::NativeDriver::Csv,
             self.staging.path()?,
         )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(self.loss)
     }
 }
 

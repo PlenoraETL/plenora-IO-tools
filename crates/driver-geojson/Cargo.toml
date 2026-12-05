@@ -25,3 +25,8 @@ serde.workspace = true
 # newtype `RawValue` che serde_json usa internamente.
 serde_json = { workspace = true, features = ["raw_value"] }
 tempfile.workspace = true
+
+[features]
+# Il modulo `sonde_geo` per il fuzzer: convertitore GeoJSON -> WKB e scrittore
+# geo_types -> GeoJSON, fuori dal prodotto.
+sonde = []

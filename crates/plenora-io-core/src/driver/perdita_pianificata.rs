@@ -156,16 +156,14 @@ fn record_attribute_loss(
         if unsupported_text_coercion
             || crate::loss_table::normalizes_type(descriptor.id(), field.data_type())
         {
-            loss.record("coercion tipo attributo", 1);
-            loss.add_example(LossExample {
-                category: "coercion tipo attributo".to_owned(),
-                posizione: Posizione {
+            loss.coercizione_di_tipo(
+                Posizione {
                     layer_index,
                     field_index: Some(saturating_u64(indice_campo)),
                     type_class: Some(type_class),
                 },
-                context: "il tipo dell'attributo richiede una coercizione".to_owned(),
-            });
+                "il tipo dell'attributo richiede una coercizione",
+            );
         }
     }
 }
@@ -568,16 +566,14 @@ pub fn observed_geometry_metadata_loss(
             changed_order |= index != output_index;
         }
         if !geometry && actual.data_type() != field.data_type() {
-            loss.record("coercion tipo attributo", 1);
-            loss.add_example(LossExample {
-                category: "coercion tipo attributo".to_owned(),
-                posizione: Posizione {
+            loss.coercizione_di_tipo(
+                Posizione {
                     layer_index: Some(layer_index),
                     field_index: Some(index as u64),
                     type_class: Some(crate::capabilities::arrow_type_class(field.data_type())),
                 },
-                context: "tipo dell'attributo diverso alla rilettura".to_owned(),
-            });
+                "tipo dell'attributo diverso alla rilettura",
+            );
         }
     }
     if let Some(native) = native {

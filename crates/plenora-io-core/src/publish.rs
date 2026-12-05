@@ -152,6 +152,42 @@ impl StagedFile {
     /// consumato, [`PlenoraIoError::LimitExceeded`] se l'output supera il
     /// limite fisico, [`PlenoraIoError::OutputExists`] se la destinazione
     /// esiste già, o l'errore di I/O di `fsync`/rename.
+    /// Lo staging di un dataset a file singolo con le quote delle opzioni di
+    /// scrittura e il perimetro dei file del descrittore: la forma che ogni
+    /// driver a un file componeva da se'.
+    /// # Errors
+    /// Quelli di [`StagedFile::new`] e di [`StagedFile::for_dataset`].
+    pub fn per_dataset(
+        destination: &Path,
+        opts: &crate::driver::WriteOptions,
+        descriptor: &crate::descriptor::FormatDescriptor,
+    ) -> Result<Self> {
+        Self::new(
+            destination,
+            opts.durable,
+            opts.max_output_bytes(),
+            opts.budget().context(),
+        )?
+        .for_dataset(*descriptor.files())
+    }
+
+    /// Pubblica e chiude con la fedelta' «senza perdite» del formato: il
+    /// rapporto di perdita e' quello che il writer ha accumulato.
+    /// # Errors
+    /// Quelli di [`StagedFile::publish`].
+    pub fn pubblica_senza_perdite(
+        &mut self,
+        loss: crate::loss::LossReport,
+    ) -> Result<crate::driver::Published> {
+        let (bytes, outcome) = self.publish()?;
+        Ok(crate::driver::Published {
+            bytes,
+            loss,
+            fidelity: crate::loss::FidelityAssessment::lossless(),
+            outcome,
+        })
+    }
+
     pub fn publish(&mut self) -> Result<(u64, PublishOutcome)> {
         let temp = self.temp.take().ok_or_else(Self::terminal_state_error)?;
         self.files.ensure_absent(&self.destination)?;

@@ -213,13 +213,7 @@ impl FormatDriver for IpcDriver {
             })
             .transpose()?;
         let schema = plenora_io_model::primary::emit(&schema, primary.position(&schema))?;
-        let name = aperto
-            .source
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&aperto.source);
         plenora_io_core::with_read_budget(
             Box::new(IpcDataset {
                 aperto,
@@ -242,12 +236,8 @@ impl FormatDriver for IpcDriver {
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
-        let path = self.prepare_sink(sink)?;
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("Arrow IPC: un solo layer per file"),
-            ));
-        }
+        let path =
+            self.destinazione_a_un_layer(sink, plan, false, "Arrow IPC: un solo layer per file")?;
         let layer = &plan.layers[0].contract;
         let schema = plenora_io_model::geometry::interchange_schema(layer)?;
         // Guardia del produttore: lo schema porta la versione, quindi vale la
@@ -267,13 +257,7 @@ impl FormatDriver for IpcDriver {
         // l'ultima operazione. Il flusso descrive **come** i byte sono
         // disposti, non quando diventano visibili -- la consegna resta atomica
         // sull'operazione in entrambe le forme.
-        let staging = StagedFile::new(
-            &path,
-            opts.durable,
-            opts.max_output_bytes(),
-            opts.budget().context(),
-        )?
-        .for_dataset(*DESCRIPTOR.files())?;
+        let staging = StagedFile::per_dataset(&path, opts, &DESCRIPTOR)?;
         let scrittore = if flusso {
             ScrittoreIpc::Flusso(
                 StreamWriter::try_new(BufWriter::new(staging.reopen()?), &schema)
@@ -583,13 +567,7 @@ impl FormatWriter for IpcWriter {
         let mut inner = w.chiudi()?;
         inner.flush()?;
         drop(inner);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(self.loss)
     }
 }
 

@@ -9,6 +9,7 @@ use geo_types::{
 };
 
 use super::*;
+use crate::sonde_geo::write_geo_geojson;
 
 #[test]
 fn geo_writer_rejects_empty_geometries_before_emitting_bytes() {

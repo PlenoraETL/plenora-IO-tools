@@ -837,15 +837,7 @@ fn project_gpkg_layer(
     let runtime_schema = layer.contract.schema.clone();
     let offset = usize::from(!meta.geom_col.is_empty());
     let geometry = offset == 1 && indices.first() == Some(&0);
-    let attrs = indices
-        .iter()
-        .filter_map(|&index| {
-            index
-                .checked_sub(offset)
-                .and_then(|attr_index| meta.attrs.get(attr_index))
-                .cloned()
-        })
-        .collect();
+    let attrs = verified.colonne_proiettate(offset, &meta.attrs);
     (
         ProjectedGpkgColumns { geometry, attrs },
         runtime_schema,
@@ -1280,13 +1272,7 @@ impl FormatWriter for GpkgWriter {
             NativeDriver::Gpkg,
             self.staging.path()?,
         )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss.clone(),
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(self.loss.clone())
     }
 }
 

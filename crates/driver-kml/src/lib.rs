@@ -21,7 +21,7 @@ use kml::types::{
 };
 use kml::{Kml, KmlWriter};
 
-use driver_common::{geometry_field, geometry_index, ValidatedArray, OGC_CRS84};
+use driver_common::{geometry_field, OGC_CRS84};
 use plenora_io_core::descriptor::FormatDescriptor;
 use plenora_io_core::driver::{
     FormatDriver, FormatWriter, LayerReader, OpenDatasetHandle, Published, ReadOptions, Sink,
@@ -354,12 +354,7 @@ impl FormatDriver for KmlDriver {
             stream.objects[index].2 = rows as u64;
         }
         let contract = stats.contract();
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            // Motivo fallback: Nome diagnostico stabile quando la sorgente non offre un nome UTF-8.
-            .unwrap_or("layer")
-            .to_owned();
+        let name = driver_common::nome_del_layer(&path);
         let mut layers = vec![LayerContract {
             id: LayerId(0),
             name,
@@ -418,22 +413,8 @@ impl FormatDriver for KmlDriver {
         opts: &WriteOptions,
     ) -> Result<Box<dyn FormatWriter>> {
         self.validate_plan(plan, opts)?;
-        let path = self.prepare_sink(sink)?;
-        if path.exists() {
-            return Err(PlenoraIoError::destinazione_esistente());
-        }
-        if plan.layers.len() != 1 {
-            return Err(PlenoraIoError::non_supportato_redatto(
-                &PublicMessage::Curated("KML: un solo layer per file"),
-            ));
-        }
-        let staging = StagedFile::new(
-            &path,
-            opts.durable,
-            opts.max_output_bytes(),
-            opts.budget().context(),
-        )?
-        .for_dataset(*DESCRIPTOR.files())?;
+        let path = self.destinazione_a_un_layer(sink, plan, true, "KML: un solo layer per file")?;
+        let staging = StagedFile::per_dataset(&path, opts, &DESCRIPTOR)?;
         let mut output = BufWriter::with_capacity(KML_IO_BUFFER_BYTES, staging.reopen()?);
         output.write_all(
             br#"<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>"#,
@@ -1473,18 +1454,7 @@ impl FormatWriter for KmlWriterState {
     // delle reiezioni per riga senza cambiarne il comportamento.
     #[allow(clippy::too_many_lines)]
     fn write(&mut self, batch: &RecordBatch) -> Result<()> {
-        let cells = ValidatedArray::columns(batch.columns())?;
-        let schema = batch.schema();
-        let geom_idx = geometry_index(&schema).ok_or_else(|| {
-            err(&PublicMessage::Curated(
-                "nessuna colonna geometria geoarrow.wkb",
-            ))
-        })?;
-        let geom_col = batch
-            .column(geom_idx)
-            .as_any()
-            .downcast_ref::<BinaryArray>()
-            .ok_or_else(|| err(&PublicMessage::Curated("colonna geometria non binaria")))?;
+        let (cells, schema, geom_idx, geom_col) = driver_common::celle_con_geometria(batch, "kml")?;
         let limits = self.wkb_limits;
         let name_idx = schema.index_of("name").ok();
         let desc_idx = schema.index_of("description").ok();
@@ -1592,13 +1562,7 @@ impl FormatWriter for KmlWriterState {
             plenora_io_core::loss_table::NativeDriver::Kml,
             self.staging.path()?,
         )?);
-        let (bytes, outcome) = self.staging.publish()?;
-        Ok(Published {
-            bytes,
-            loss: self.loss,
-            fidelity: plenora_io_core::FidelityAssessment::lossless(),
-            outcome,
-        })
+        self.staging.pubblica_senza_perdite(self.loss)
     }
 }
 

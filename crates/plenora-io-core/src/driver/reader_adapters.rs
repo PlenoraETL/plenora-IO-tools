@@ -83,6 +83,18 @@ impl VerifiedLayer {
     pub fn projection(&self) -> (Vec<usize>, LayerContract) {
         (self.indices.clone(), self.layer.clone())
     }
+    /// Le colonne native che la proiezione richiede, nell'ordine richiesto: gli
+    /// indici Arrow scalati dello scostamento della geometria (1 se il campo 0
+    /// e' la geometria, 0 altrimenti); un indice sotto lo scostamento o fuori
+    /// dalle colonne non seleziona niente.
+    #[must_use]
+    pub fn colonne_proiettate<T: Clone>(&self, scostamento: usize, colonne: &[T]) -> Vec<T> {
+        self.indices
+            .iter()
+            .filter_map(|&index| index.checked_sub(scostamento).and_then(|i| colonne.get(i)))
+            .cloned()
+            .collect()
+    }
 }
 
 pub(super) fn prepare_layer_index<D: OpenDatasetHandle + ?Sized>(

@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 plenora-io-model = { path = "../plenora-io-model" }
-driver-geojson = { path = "../driver-geojson" }
+driver-geojson = { path = "../driver-geojson", features = ["sonde"] }
 driver-geoparquet = { path = "../driver-geoparquet" }
 driver-common = { path = "../driver-common" }
 geo-types.workspace = true

@@ -5,6 +5,8 @@
 //! una riga la superficie pubblica del crate.
 
 use super::*;
+use crate::sonde_geo::{wkb_from_gj_value, write_geo_geojson};
+use driver_common::geometry_index;
 
 pub static APERTURE: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 use plenora_io_model::geometry::is_geometry_field;

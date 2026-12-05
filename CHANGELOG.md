@@ -1,5 +1,19 @@
 # Changelog
 
+## 12.1.1 - non rilasciata
+
+- Lotto «colla» (piani/io-lotto-colla-resoconto-06-12.md), comportamento invariato: le code di
+  `create`, `finish` e `open` dei driver passano agli helper del core
+  (`destinazione_a_un_layer`, `StagedFile::per_dataset`, `pubblica_senza_perdite`,
+  `colonne_proiettate`) e di driver-common (`nome_del_layer`, `celle_e_geometria`); la
+  coercizione di tipo e' un solo costruttore del rapporto di perdita.
+- Il codice usato solo da prove e fuzzer esce dal prodotto: convertitore e scrittore GeoJSON di
+  geo_types in `driver_geojson::sonde_geo` (feature `sonde`, accesa da plenora-fuzz); routine 2D
+  di DXF nel modulo di prove. `wkb_from_gj_value` e `write_geo_geojson` non sono piu' esportate
+  dal driver GeoJSON.
+- La dimensione del prodotto si misura in righe di codice (vuote e commenti esclusi) e i moduli
+  `cfg(any(test, ...))` sono prove; tetto alla misura esatta.
+
 ## 12.1.0 - 2026-12-05
 
 - Arrow IPC: un solo handle del sistema operativo per apertura e lettura. La

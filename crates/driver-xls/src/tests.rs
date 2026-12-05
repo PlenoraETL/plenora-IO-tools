@@ -9,6 +9,7 @@ fn wkt(testo: &str) -> plenora_io_model::Result<plenora_io_model::wkb::WkbGeomet
     super::parse_wkt_bounded(testo, &plenora_io_model::limits::WkbLimits::default())
 }
 use super::*;
+use arrow_array::BinaryArray;
 
 #[test]
 fn empty_string_rewrite_rejects_missing_cells_and_invalid_worksheet_content() {

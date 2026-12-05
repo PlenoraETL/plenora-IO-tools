@@ -859,15 +859,7 @@ impl OpenDatasetHandle for ShpDataset {
 
         let (indices, layer) = verified.projection();
         let include_geometry = indices.binary_search(&0).is_ok();
-        let cols = indices
-            .iter()
-            .filter_map(|&index| {
-                index
-                    .checked_sub(1)
-                    .and_then(|column_index| contenuto.cols.get(column_index))
-                    .cloned()
-            })
-            .collect();
+        let cols = verified.colonne_proiettate(1, &contenuto.cols);
         let batch_sizer = request.batch_sizer(layer.contract.schema.as_ref());
         let reader = spawn_parser_aperto(ParserAperto {
             aperto: contenuto.aperto.per_scope(request.scope)?,
